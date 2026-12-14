@@ -1,0 +1,8 @@
+/target/
+/dist/
+/test-output/
+*.log
+*.tmp
+*.pdb
+*.exe
+*.zip
