@@ -1,0 +1,38 @@
+"""Run with Python and Pillow after oreofx-studio.exe --test."""
+from pathlib import Path
+from PIL import Image
+
+base = Path("test-output")
+sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
+assert len(list(sequence.glob("*.png"))) == 6
+for k in range(6):
+    with Image.open(base / f"FX_{k+1:02}.png") as anim:
+        assert anim.n_frames == 60 and anim.mode == "RGBA" and anim.size == (512,512)
+        active = []
+        for i in range(60):
+            anim.seek(i)
+            assert abs(anim.info["duration"]-1000/30)<0.1
+            alpha = anim.getchannel("A")
+            if alpha.getbbox():
+                active.append(i)
+            if i in [0,4,9,15,22,34,45,54,59]:
+                assert Image.open(base / f"p{k}-{i}.png").tobytes() == anim.tobytes(), (k,i)
+            if k == 0 and 8 <= i <= 13:
+                assert Image.open(sequence / f"FX_{i-8:03}.png").tobytes() == anim.tobytes()
+            if k == 0 and i == 9:
+                assert Image.open(base / "still.png").tobytes() == anim.tobytes()
+            if i == 9:
+                assert sum(bool(x) for x in alpha.histogram()) > 180
+        assert active[0] == 0 and 48 <= active[-1] < 59
+        print(f"preset {k}: {len(active)} visible frames, 60 frames checked")
+for n in (256,384,512,768,1024):
+    im = Image.open(base/f"angle-{n}.png")
+    assert im.size == (n,n) and im.getbbox()
+assert not list(base.glob("*.tmp"))
+print("PASS")
+with Image.open(base / 'repacked.png') as packed:
+    assert packed.n_frames == 6
+    for i in range(6):
+        packed.seek(i)
+        assert packed.tobytes()==Image.open(sequence/f'FX_{i:03}.png').tobytes()
+print("Repacked sequence in correct order")

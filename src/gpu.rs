@@ -1,75 +1,213 @@
 use crate::project::Project;
-use wgpu::*;
 use std::sync::mpsc;
-const N:u32=112;
-const MAX:u64=1024*1024*4;
+use wgpu::*;
+const N: u32 = 112;
+const MAX: u64 = 1024 * 1024 * 4;
 
-struct Kernel {pipe:ComputePipeline, group:BindGroup}
+struct Kernel {
+    pipe: ComputePipeline,
+    group: BindGroup,
+}
 impl Kernel {
- fn dispatch(&self,e:&mut CommandEncoder,x:u32,z:u32){
-  let mut pass=e.begin_compute_pass(&ComputePassDescriptor::default());
-  pass.set_pipeline(&self.pipe);pass.set_bind_group(0,&self.group,&[]);pass.dispatch_workgroups(x,x,z);
- }
+    fn dispatch(&self, e: &mut CommandEncoder, x: u32, z: u32) {
+        let mut pass = e.begin_compute_pass(&ComputePassDescriptor::default());
+        pass.set_pipeline(&self.pipe);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.dispatch_workgroups(x, x, z);
+    }
 }
 pub struct Gpu {
- pub name:String, device:Device, queue:Queue, uniform:Buffer, output:Buffer, staging:Buffer,
- adv:[Kernel;2],div:Kernel,jac:[Kernel;2],project:Kernel,render:[Kernel;2]
+    pub name: String,
+    device: Device,
+    queue: Queue,
+    uniform: Buffer,
+    output: Buffer,
+    staging: Buffer,
+    adv: [Kernel; 2],
+    div: Kernel,
+    jac: [Kernel; 2],
+    project: Kernel,
+    render: [Kernel; 2],
 }
-impl Gpu{
-pub fn new()->Result<Self,String>{
- let instance=Instance::new(InstanceDescriptor{backends:Backends::PRIMARY,..InstanceDescriptor::new_without_display_handle()});
- let adapter=pollster::block_on(instance.request_adapter(&RequestAdapterOptions{power_preference:PowerPreference::HighPerformance,..Default::default()})).map_err(|e|e.to_string())?;
- let info=adapter.get_info();
- let name=format!("{} · {:?}",info.name,info.backend);
- let(device,queue)=pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).map_err(|e|e.to_string())?;
- let module=device.create_shader_module(ShaderModuleDescriptor{label:Some("Volume"),source:ShaderSource::Wgsl(include_str!("volume.wgsl").into())});
- let buf=|size,usage| device.create_buffer(&BufferDescriptor{label:None,size,usage,mapped_at_creation:false});
- let uniform=buf(62*16,BufferUsages::UNIFORM|BufferUsages::COPY_DST);
- let output=buf(MAX,BufferUsages::STORAGE|BufferUsages::COPY_SRC);
- let staging=buf(MAX,BufferUsages::COPY_DST|BufferUsages::MAP_READ);
- let pressures=[0,1].map(|_|buf(u64::from(N).pow(3)*8,BufferUsages::STORAGE));
- let sampler=device.create_sampler(&SamplerDescriptor{mag_filter:FilterMode::Linear,min_filter:FilterMode::Linear,..Default::default()});
- let tex=||device.create_texture(&TextureDescriptor{
-    label:None,size:Extent3d{width:N,height:N,depth_or_array_layers:N},mip_level_count:1,sample_count:1,
-    dimension:TextureDimension::D3,format:TextureFormat::Rgba16Float,usage:TextureUsages::TEXTURE_BINDING|TextureUsages::STORAGE_BINDING,view_formats:&[]
- }).create_view(&Default::default());
- let vel=tex();let tmp=tex();let inks=[tex(),tex()];
- let kernel=|name:&str,entries:&[(u32,BindingResource)]|{
-   let pipe=device.create_compute_pipeline(&ComputePipelineDescriptor{label:Some(name),layout:None,module:&module,entry_point:Some(name),compilation_options:Default::default(),cache:None});
-   let group=device.create_bind_group(&BindGroupDescriptor{label:Some(name),layout:&pipe.get_bind_group_layout(0),
-      entries:&entries.iter().map(|(binding,r)|BindGroupEntry{binding:*binding,resource:r.clone()}).collect::<Vec<_>>()});
-   Kernel{pipe,group}
- };
- use BindingResource::{TextureView as T,Sampler as S};
- let adv=[0,1].map(|i|kernel("advect",&[(0,uniform.as_entire_binding()),(1,S(&sampler)),(2,T(&vel)),(3,T(&inks[i])),(4,T(&tmp)),(5,T(&inks[1-i]))]));
- let div=kernel("divergence",&[(2,T(&tmp)),(7,pressures[0].as_entire_binding())]);
- let jac=[0,1].map(|i|kernel("jacobi",&[(6,pressures[i].as_entire_binding()),(7,pressures[1-i].as_entire_binding())]));
- let project=kernel("project",&[(2,T(&tmp)),(4,T(&vel)),(6,pressures[0].as_entire_binding())]);
- let render=[0,1].map(|i|kernel("render",&[(0,uniform.as_entire_binding()),(1,S(&sampler)),(3,T(&inks[1-i])),(8,output.as_entire_binding())]));
- Ok(Self{name,device,queue,uniform,output,staging,adv,div,jac,project,render})
-}
-pub fn frame(&self,p:&Project,i:usize,width:u32)->Result<Vec<u8>,String>{
- let mut e=self.device.create_command_encoder(&Default::default());
- self.queue.write_buffer(&self.uniform,0,bytemuck::cast_slice(&p.uniforms(i,width)));
- let g=N/4;
- self.adv[i%2].dispatch(&mut e,g,g);
- self.div.dispatch(&mut e,g,g);
- for j in 0..8{self.jac[j%2].dispatch(&mut e,g,g);}
- self.project.dispatch(&mut e,g,g);
- let bytes=u64::from(width).pow(2)*4;
- if width>0{
-    self.render[i%2].dispatch(&mut e,width/8,1);
-    e.copy_buffer_to_buffer(&self.output,0,&self.staging,0,bytes);
- }
- self.queue.submit([e.finish()]);
- if width==0{return Ok(vec![])}
- let slice=self.staging.slice(0..bytes);
- let(tx,rx)=mpsc::channel();
- slice.map_async(MapMode::Read,move |r|{let _=tx.send(r);});
- self.device.poll(PollType::wait_indefinitely()).map_err(|e|e.to_string())?;
- rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
- let bytes=slice.get_mapped_range().map_err(|e|e.to_string())?.to_vec();
- self.staging.unmap();
- Ok(bytes)
-}
+impl Gpu {
+    pub fn new() -> Result<Self, String> {
+        let instance = Instance::new(InstanceDescriptor {
+            backends: Backends::PRIMARY,
+            ..InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            power_preference: PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
+        let info = adapter.get_info();
+        let name = format!("{} · {:?}", info.name, info.backend);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .map_err(|e| e.to_string())?;
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("Volume"),
+            source: ShaderSource::Wgsl(include_str!("volume.wgsl").into()),
+        });
+        let buf = |size, usage| {
+            device.create_buffer(&BufferDescriptor {
+                label: None,
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let uniform = buf(62 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
+        let pressures = [0, 1].map(|_| buf(u64::from(N).pow(3) * 8, BufferUsages::STORAGE));
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let tex = || {
+            device
+                .create_texture(&TextureDescriptor {
+                    label: None,
+                    size: Extent3d {
+                        width: N,
+                        height: N,
+                        depth_or_array_layers: N,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D3,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let vel = tex();
+        let tmp = tex();
+        let inks = [tex(), tex()];
+        let kernel = |name: &str, entries: &[(u32, BindingResource)]| {
+            let pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(name),
+                layout: None,
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some(name),
+                layout: &pipe.get_bind_group_layout(0),
+                entries: &entries
+                    .iter()
+                    .map(|(binding, r)| BindGroupEntry {
+                        binding: *binding,
+                        resource: r.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            });
+            Kernel { pipe, group }
+        };
+        use BindingResource::{Sampler as S, TextureView as T};
+        let adv = [0, 1].map(|i| {
+            kernel(
+                "advect",
+                &[
+                    (0, uniform.as_entire_binding()),
+                    (1, S(&sampler)),
+                    (2, T(&vel)),
+                    (3, T(&inks[i])),
+                    (4, T(&tmp)),
+                    (5, T(&inks[1 - i])),
+                ],
+            )
+        });
+        let div = kernel(
+            "divergence",
+            &[(2, T(&tmp)), (7, pressures[0].as_entire_binding())],
+        );
+        let jac = [0, 1].map(|i| {
+            kernel(
+                "jacobi",
+                &[
+                    (6, pressures[i].as_entire_binding()),
+                    (7, pressures[1 - i].as_entire_binding()),
+                ],
+            )
+        });
+        let project = kernel(
+            "project",
+            &[
+                (2, T(&tmp)),
+                (4, T(&vel)),
+                (6, pressures[0].as_entire_binding()),
+            ],
+        );
+        let render = [0, 1].map(|i| {
+            kernel(
+                "render",
+                &[
+                    (0, uniform.as_entire_binding()),
+                    (1, S(&sampler)),
+                    (3, T(&inks[1 - i])),
+                    (8, output.as_entire_binding()),
+                ],
+            )
+        });
+        Ok(Self {
+            name,
+            device,
+            queue,
+            uniform,
+            output,
+            staging,
+            adv,
+            div,
+            jac,
+            project,
+            render,
+        })
+    }
+    pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
+        let mut e = self.device.create_command_encoder(&Default::default());
+        self.queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::cast_slice(&p.uniforms(i, width)),
+        );
+        let g = N / 4;
+        self.adv[i % 2].dispatch(&mut e, g, g);
+        self.div.dispatch(&mut e, g, g);
+        for j in 0..8 {
+            self.jac[j % 2].dispatch(&mut e, g, g);
+        }
+        self.project.dispatch(&mut e, g, g);
+        let bytes = u64::from(width).pow(2) * 4;
+        if width > 0 {
+            self.render[i % 2].dispatch(&mut e, width / 8, 1);
+            e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
+        }
+        self.queue.submit([e.finish()]);
+        if width == 0 {
+            return Ok(vec![]);
+        }
+        let slice = self.staging.slice(0..bytes);
+        let (tx, rx) = mpsc::channel();
+        slice.map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        rx.recv()
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let bytes = slice
+            .get_mapped_range()
+            .map_err(|e| e.to_string())?
+            .to_vec();
+        self.staging.unmap();
+        Ok(bytes)
+    }
 }

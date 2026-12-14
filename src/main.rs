@@ -1,4 +1,68 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod editor;
 mod gpu;
+mod icon;
+mod output;
 mod project;
 mod render_test;
-fn main() {render_test::run().unwrap();}
+mod sequence;
+mod worker;
+use project::Project;
+use std::path::PathBuf;
+fn main() {
+    let log = std::env::temp_dir().join("OreoFX-Studio.log");
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::write(&log, info.to_string());
+        eprintln!("{info}");
+    }));
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        let _ = std::fs::write(std::env::temp_dir().join("OreoFX-Studio.log"), &e);
+        if std::env::args_os().len() == 1 {
+            rfd::MessageDialog::new()
+                .set_title("Oreo FX Studio")
+                .set_description(e)
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+        std::process::exit(1)
+    }
+}
+fn run() -> Result<(), String> {
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--test") {
+        return render_test::run();
+    }
+    let shot = if args.get(1).map(String::as_str) == Some("--screenshot") {
+        args.get(2).map(PathBuf::from)
+    } else {
+        None
+    };
+    let p = if let Some(file) = args.get(1).filter(|s| s.ends_with(".json")) {
+        editor::load_project(std::path::Path::new(file))?
+    } else {
+        Project::default()
+    };
+    let viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size(if args.iter().any(|s| s == "--compact") {
+            [980., 600.]
+        } else {
+            [1280., 850.]
+        })
+        .with_min_inner_size([980., 600.])
+        .with_icon(eframe::egui::IconData {
+            rgba: icon::rgba(64),
+            width: 64,
+            height: 64,
+        });
+    let opts = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Oreo FX Studio  ·  0.2.0",
+        opts,
+        Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, shot, p)))),
+    )
+    .map_err(|e| e.to_string())
+}

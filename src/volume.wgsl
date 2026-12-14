@@ -53,16 +53,21 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         var src=0.;var impulse=vec3f(0);var amount=0.;
         for(var i=0;i<56;i+=2){
             let a=u.sources[i];let b=u.sources[i+1];
-            let rel=(p-a.xyz)/a.w;
+            // Feed a tapered trail from the shared origin to each advancing lobe.
+            let axis=a.xyz-vec3f(0.,-0.36,0.);
+            let h=clamp(dot(p-a.xyz,axis)/max(dot(axis,axis),0.00001),-0.93,0.);
+            let trail=select(0.,u.look.y,i>=26);
+            let radius=a.w*mix(1.,0.52-h*1.46,trail);
+            let rel=(p-a.xyz-axis*h*trail)/radius;
             let w=max(0.,1.-dot(rel,rel)*0.52);
-            let s=w*w*b.w;
+            let s=w*w*b.w*(1.+h*trail*0.23);
             src=max(src,s);
-            impulse+=s*(b.xyz+rel*0.006);
+            impulse+=s*(b.xyz+rel*(0.006-0.004*trail));
             amount+=s;
         }
         if amount>0.{
-            let grain=noise(p*18.+u.time.z%47.);
-            let m=fade*src*(0.67+grain*0.67);
+            let grain=noise(p*26.+u.time.z%47.);
+            let m=fade*src*(0.48+grain*0.97);
             let hot=1.-smoothstep(4.,12.,t);
             dye=max(dye,vec4f(m*1.12,m*1.55*hot,m*grain,m));
             vel=mix(vel,impulse/amount,min(1.,amount*2.3)*fade*0.82);
@@ -130,10 +135,12 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let warp=vec3f(noise(q),noise(q+19.),noise(q+41.))-0.5;
         let f=q*2.34+warp*2.4;
         let fold=vec3f(noise(f),noise(f+13.),noise(f-8.))-0.5;
-        let loc=p+(warp*0.125+fold*0.064)*u.time.w;
-        let s=sampleInk(loc);
         let g=f*1.85+fold*2.0;
-        let detail=fold.x*0.35+(noise(g)-0.5)*0.31+(noise(g*2.14)-0.5)*0.21+(noise(g*4.37)-0.5)*0.13;
+        let fine=vec3f(noise(g),noise(g+23.),noise(g+71.))-0.5;
+        let micro=noise(g*2.14+fine*1.32)-0.5;
+        let loc=p+(warp*0.112+fold*0.052+fine*0.029+micro*0.018)*u.time.w;
+        let s=sampleInk(loc);
+        let detail=fold.x*0.31+fine.x*0.29+micro*0.23+(noise(g*4.37)-0.5)*0.17;
         let grain=max(0.,1.+(detail*5.2+warp.y*1.2)*u.time.w);
         let density=max(0.,s.x*(0.22+grain*0.78)-0.055)*endFade*smoothstep(0.,0.025,m.x);
         let heat=s.y*max(0.,0.44+grain*0.56+detail*2.7*u.time.w)*u.flame.w;
@@ -141,7 +148,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let ext=density*(u.ash.w*10.+fire*13.);
         if ext<0.001 {continue;}
         let light=shade(loc);
-        let ambient=(0.23+light*1.12)*u.look.x;
+        let ambient=(0.25+light*1.09)*u.look.x;
         let soot=u.ash.xyz*ambient*(0.78+0.22*grain);
         let hot=mix(u.flame.xyz*mix(vec3f(0.55,0.4,0.32),vec3f(1.),smoothstep(0.6,1.48,heat)),vec3f(1.,0.96,0.84),smoothstep(1.4,2.5,heat));
         let color=soot*(1.-fire)+hot*(fire*1.58+0.08*heat*heat);

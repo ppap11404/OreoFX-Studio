@@ -1,0 +1,982 @@
+use crate::{
+    output::{self, Format},
+    project::*,
+    worker::*,
+};
+use eframe::egui::*;
+use std::{
+    path::PathBuf,
+    sync::atomic::Ordering::Relaxed,
+    time::{Duration, Instant},
+};
+
+const HOT: Color32 = Color32::from_rgb(255, 162, 88);
+const BASE: Color32 = Color32::from_rgb(18, 20, 25);
+const PANEL: Color32 = Color32::from_rgb(27, 30, 37);
+const CARD: Color32 = Color32::from_rgb(40, 45, 54);
+const MUTED: Color32 = Color32::from_rgb(163, 174, 190);
+const TEXT: Color32 = Color32::from_rgb(235, 237, 243);
+const BG: [Color32; 5] = [
+    Color32::from_rgb(35, 40, 51),
+    Color32::from_rgb(8, 10, 15),
+    Color32::from_rgb(95, 104, 70),
+    Color32::from_rgb(221, 224, 228),
+    Color32::from_rgb(65, 70, 80),
+];
+const BG_NAMES: [&str; 5] = ["石墨", "夜色", "草地", "雪地", "透明格"];
+fn title(ui: &mut Ui, s: &str) {
+    ui.add_space(5.);
+    ui.label(RichText::new(s).strong().color(HOT).size(15.));
+    ui.add_space(1.);
+}
+fn action(label: &str) -> Button<'_> {
+    Button::new(RichText::new(label).color(BASE).strong())
+        .fill(HOT)
+        .corner_radius(6)
+}
+fn uv() -> Rect {
+    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.))
+}
+fn slider(ui: &mut Ui, label: &str, x: &mut f32, min: f32, max: f32) {
+    ui.horizontal(|ui| {
+        ui.add_sized([68., 23.], Label::new(label).halign(Align::Min));
+        ui.spacing_mut().slider_width = ui.available_width() - 61.;
+        ui.add(Slider::new(x, min..=max).fixed_decimals(2).step_by(0.01));
+    });
+}
+fn frame() -> Frame {
+    Frame::new().fill(PANEL).inner_margin(14)
+}
+use crate::sequence::Pack;
+pub struct Editor {
+    pack: Option<Pack>,
+    p: Project,
+    saved: Project,
+    history: Vec<Project>,
+    redo: Vec<Project>,
+    pending: Option<Project>,
+    worker: Worker,
+    revision: u64,
+    frames: Vec<Option<TextureHandle>>,
+    cards: Vec<Option<TextureHandle>>,
+    last: Option<TextureHandle>,
+    playhead: usize,
+    playing: bool,
+    repeat: bool,
+    tick: Instant,
+    bg: usize,
+    adapter: String,
+    clip: bool,
+    status: String,
+    progress: Option<(usize, usize)>,
+    file: Option<PathBuf>,
+    output: Option<PathBuf>,
+    config: String,
+    dead: bool,
+    format: usize,
+    shot: Option<PathBuf>,
+    requested: bool,
+    changed: Instant,
+}
+impl Editor {
+    pub fn new(ctx: &Context, shot: Option<PathBuf>, p: Project) -> Self {
+        let mut fonts = FontDefinitions::default();
+        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+        for name in ["msyh.ttc", "simhei.ttf", "simsun.ttc", "Deng.ttf"] {
+            if let Ok(b) = std::fs::read(PathBuf::from(&windir).join("Fonts").join(name)) {
+                fonts
+                    .font_data
+                    .insert("zh".into(), FontData::from_owned(b).into());
+                fonts
+                    .families
+                    .get_mut(&FontFamily::Proportional)
+                    .unwrap()
+                    .insert(0, "zh".into());
+                break;
+            }
+        }
+        ctx.set_fonts(fonts);
+        ctx.set_visuals(Visuals::dark());
+        ctx.global_style_mut(|s| {
+            s.spacing.item_spacing = vec2(7., 5.);
+            s.spacing.button_padding = vec2(11., 6.);
+            s.spacing.interact_size.y = 25.;
+            s.visuals.panel_fill = PANEL;
+            s.visuals.window_fill = PANEL;
+            s.visuals.extreme_bg_color = BASE;
+            s.visuals.override_text_color = Some(TEXT);
+            s.visuals.widgets.inactive.bg_fill = CARD;
+            s.visuals.widgets.inactive.weak_bg_fill = CARD;
+            s.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(68, 74, 86);
+            s.visuals.widgets.active.bg_fill = HOT;
+            s.visuals.selection.bg_fill = Color32::from_rgb(118, 65, 37);
+            s.visuals.selection.stroke = Stroke::new(1., HOT);
+            s.visuals.widgets.inactive.fg_stroke.color = HOT;
+            for t in [TextStyle::Body, TextStyle::Button] {
+                s.text_styles.insert(t, FontId::proportional(14.));
+            }
+        });
+        let mut me = Self {
+            p,
+            saved: p,
+            history: vec![],
+            redo: vec![],
+            pending: None,
+            worker: Worker::new(ctx.clone()),
+            revision: 0,
+            pack: None,
+            frames: vec![None; FRAMES],
+            cards: vec![None; PRESETS.len()],
+            last: None,
+            playhead: 10usize.clamp(p.first, p.last),
+            playing: false,
+            repeat: true,
+            tick: Instant::now(),
+            bg: 0,
+            adapter: "正在连接显卡".into(),
+            clip: false,
+            status: "拖动预览旋转视角，滚轮缩放，双击复位".into(),
+            progress: None,
+            file: None,
+            output: None,
+            config: String::new(),
+            dead: false,
+            format: 0,
+            shot,
+            requested: false,
+            changed: Instant::now(),
+        };
+        me.refresh();
+        me
+    }
+    fn refresh(&mut self) {
+        self.revision += 1;
+        self.frames.fill(None);
+        self.clip = false;
+        self.changed = Instant::now();
+        self.worker.revision.store(self.revision, Relaxed);
+        let _ = self
+            .worker
+            .tx
+            .send(Job::Preview(self.revision, self.p, self.playhead));
+    }
+    fn poll(&mut self, ctx: &Context) {
+        while let Ok(msg) = self.worker.rx.try_recv() {
+            match msg {
+                Reply::Adapter(s) => self.adapter = s,
+                Reply::Card(n, img) => {
+                    self.cards[n] =
+                        Some(ctx.load_texture(format!("card-{n}"), img, TextureOptions::LINEAR))
+                }
+                Reply::Frame(r, i, img, clip) if r == self.revision => {
+                    self.frames[i] =
+                        Some(ctx.load_texture(format!("frame-{i}"), img, TextureOptions::LINEAR));
+                    self.clip |= clip;
+                    if self.playhead == i {
+                        self.last = self.frames[i].clone();
+                    }
+                }
+                Reply::Draft(img) => {
+                    self.last = Some(ctx.load_texture("interactive", img, TextureOptions::LINEAR))
+                }
+                Reply::Progress(i, n) => self.progress = Some((i, n)),
+                Reply::Done(result) => {
+                    self.progress = None;
+                    self.status = match result {
+                        Ok(clip) => format!(
+                            "已导出 {}{}",
+                            self.output.as_ref().unwrap().display(),
+                            if clip { "  ·  边缘有像素" } else { "" }
+                        ),
+                        Err(e) => {
+                            self.config.clear();
+                            self.output = None;
+                            e
+                        }
+                    };
+                }
+                Reply::Error(e) => {
+                    self.status = e;
+                    self.progress = None;
+                    self.dead = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    fn seek(&mut self, i: usize) {
+        self.playhead = i.clamp(self.p.first, self.p.last);
+        self.tick = Instant::now();
+    }
+    fn toggle(&mut self) {
+        if !self.playing && self.playhead == self.p.last {
+            self.seek(self.p.first);
+        }
+        self.playing = !self.playing;
+        self.tick = Instant::now();
+    }
+    fn save(&mut self) {
+        self.playing = false;
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Oreo FX 工程", &["json"])
+            .set_file_name("OreoFX.json");
+        if let Some(path) = &self.file {
+            if let Some(dir) = path.parent() {
+                dialog = dialog
+                    .set_directory(dir)
+                    .set_file_name(path.file_name().unwrap_or_default().to_string_lossy());
+            }
+        }
+        if let Some(path) = dialog.save_file() {
+            let data = serde_json::to_string_pretty(&self.p).unwrap();
+            self.status = match std::fs::write(&path, data) {
+                Ok(_) => {
+                    self.saved = self.p;
+                    self.file = Some(path.clone());
+                    format!("工程已保存  {}", path.display())
+                }
+                Err(e) => e.to_string(),
+            };
+        }
+    }
+    fn open(&mut self) {
+        self.playing = false;
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Oreo FX 工程", &["json"])
+            .pick_file()
+        {
+            match load_project(&path) {
+                Ok(p) => {
+                    self.p = p;
+                    self.saved = p;
+                    self.seek(10);
+                    self.file = Some(path);
+                    self.status = "已打开工程".into();
+                }
+                Err(e) => self.status = e,
+            }
+        }
+    }
+    fn export(&mut self) {
+        self.playing = false;
+        let fmt = match self.format {
+            1 => Format::Sequence,
+            2 => Format::Still(self.playhead),
+            _ => Format::Animation,
+        };
+        let base = format!("FX_{:02}_{}", self.p.preset + 1, self.p.seed);
+        let path = if fmt == Format::Sequence {
+            rfd::FileDialog::new()
+                .set_title("选择父目录，将新建独立的序列文件夹")
+                .pick_folder()
+                .map(|root| {
+                    let mut dir = root.join(&base);
+                    let mut k = 2;
+                    while dir.exists() {
+                        dir = root.join(format!("{base}_{k}"));
+                        k += 1;
+                    }
+                    dir
+                })
+        } else {
+            let name = if self.format == 2 {
+                format!("{base}_F{:02}.png", self.playhead)
+            } else {
+                format!("{base}.png")
+            };
+            rfd::FileDialog::new()
+                .add_filter("PNG", &["png"])
+                .set_file_name(name)
+                .save_file()
+        };
+        if let Some(path) = path {
+            self.config = if fmt == Format::Animation {
+                output::config(&path, self.p.size)
+            } else {
+                String::new()
+            };
+            self.output = Some(path.clone());
+            self.progress = Some((0, 1));
+            self.status = "正在输出透明帧".into();
+            self.worker.cancel.store(false, Relaxed);
+            let _ = self.worker.tx.send(Job::Export(self.p, fmt, path));
+        }
+    }
+    fn reset_view(&mut self) {
+        self.p.yaw = 0.;
+        self.p.elevation = 30.;
+        self.p.zoom = 1.12;
+        self.p.offset = 0.;
+    }
+    fn presets(&mut self, ui: &mut Ui) {
+        title(ui, "效果预设");
+        ui.add_space(5.);
+        for (j, s) in PRESETS.iter().enumerate() {
+            let (r, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 65.), Sense::click());
+            let selected = j == self.p.preset;
+            let painter = ui.painter_at(r);
+            painter.rect_filled(
+                r,
+                7,
+                if selected {
+                    Color32::from_rgb(64, 45, 37)
+                } else if response.hovered() {
+                    CARD
+                } else {
+                    BASE
+                },
+            );
+            if let Some(tex) = &self.cards[j] {
+                painter.image(
+                    tex.id(),
+                    Rect::from_center_size(
+                        pos2(r.left() + 33., r.center().y - 7.),
+                        Vec2::splat(85.),
+                    ),
+                    uv(),
+                    Color32::WHITE,
+                );
+            }
+            if selected {
+                painter.rect_stroke(r, 7, Stroke::new(1., HOT), StrokeKind::Inside);
+            }
+            painter.text(
+                pos2(r.left() + 71., r.center().y),
+                Align2::LEFT_CENTER,
+                *s,
+                FontId::proportional(14.),
+                if selected { HOT } else { TEXT },
+            );
+            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                let (size, fps) = (self.p.size, self.p.fps);
+                self.p = Project::preset(j);
+                self.p.size = size;
+                self.p.fps = fps;
+                self.playing = false;
+                self.seek(10);
+                self.status = "已应用预设，可撤销".into();
+            }
+        }
+        ui.add_space(9.);
+        ui.separator();
+        title(ui, "变体种子");
+        ui.horizontal(|ui| {
+            ui.add(DragValue::new(&mut self.p.seed).range(0..=999999));
+            if ui.button("换一个").clicked() {
+                self.p.seed = (self.p.seed * 73 + 17197) % 1000000;
+            }
+        });
+        ui.add_space(6.);
+        ui.label(
+            RichText::new("相同种子可复现形态。切换预设会重置参数。")
+                .color(MUTED)
+                .size(12.),
+        );
+    }
+    fn properties(&mut self, ui: &mut Ui) {
+        title(ui, "形态与运动");
+        slider(ui, "扩散", &mut self.p.spread, 0.5, 1.4);
+        slider(ui, "升腾", &mut self.p.lift, 0., 1.6);
+        slider(ui, "翻滚", &mut self.p.curl, 0., 2.);
+        slider(ui, "放射", &mut self.p.spikes, 0., 1.);
+        slider(ui, "侧风", &mut self.p.wind, -1., 1.);
+        ui.separator();
+        title(ui, "烟火着色");
+        ui.horizontal(|ui| {
+            ui.label("火焰");
+            ui.color_edit_button_srgb(&mut self.p.flame);
+            ui.add_space(14.);
+            ui.label("烟雾");
+            ui.color_edit_button_srgb(&mut self.p.ash);
+        });
+        slider(ui, "火光", &mut self.p.fire, 0., 1.6);
+        slider(ui, "烟量", &mut self.p.smoke, 0., 2.);
+        slider(ui, "消散", &mut self.p.decay, 0.5, 1.6);
+        slider(ui, "细节", &mut self.p.detail, 0., 1.8);
+        slider(ui, "受光", &mut self.p.light, 0.2, 2.);
+        ui.separator();
+        ui.collapsing("正交镜头", |ui| {
+            slider(ui, "水平角", &mut self.p.yaw, -180., 180.);
+            slider(ui, "俯角", &mut self.p.elevation, 0., 90.);
+            slider(ui, "缩放", &mut self.p.zoom, 0.5, 2.);
+            slider(ui, "垂直偏移", &mut self.p.offset, -0.5, 0.5);
+            if ui.button("恢复游戏视角").clicked() {
+                self.reset_view();
+            }
+        });
+        ui.separator();
+        title(ui, "导出设置");
+        ui.horizontal(|ui| {
+            ui.label("格式");
+            ComboBox::from_id_salt("fmt")
+                .width(165.)
+                .selected_text(["APNG 动画", "PNG 序列", "PNG 当前帧"][self.format])
+                .show_ui(ui, |ui| {
+                    for (j, s) in ["APNG 动画", "PNG 序列", "PNG 当前帧"].iter().enumerate()
+                    {
+                        ui.selectable_value(&mut self.format, j, *s);
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label("画布");
+            ComboBox::from_id_salt("size")
+                .width(112.)
+                .selected_text(format!("{} × {}", self.p.size, self.p.size))
+                .show_ui(ui, |ui| {
+                    for n in SIZES {
+                        ui.selectable_value(&mut self.p.size, n, format!("{n} × {n}"));
+                    }
+                });
+            ui.add(DragValue::new(&mut self.p.fps).range(6..=60).suffix(" fps"));
+        });
+        ui.horizontal(|ui| {
+            ui.label("帧段");
+            ui.add(DragValue::new(&mut self.p.first).range(0..=self.p.last - 1));
+            ui.label("至");
+            ui.add(DragValue::new(&mut self.p.last).range(self.p.first + 1..=59));
+            if ui.small_button("全部").clicked() {
+                self.p.first = 0;
+                self.p.last = 59;
+            }
+        });
+        let n = if self.format == 2 {
+            1
+        } else {
+            self.p.last + 1 - self.p.first
+        };
+        ui.label(
+            RichText::new(format!(
+                "{n} 帧   ·   RGBA 展开 {:.1} MiB",
+                n as f32 * (self.p.size as f32).powi(2) / 262144.
+            ))
+            .color(MUTED)
+            .size(12.),
+        );
+        if ui
+            .add_enabled(
+                !self.config.is_empty() && self.progress.is_none(),
+                Button::new("复制上次 APNG 配置"),
+            )
+            .on_hover_text(format!("使用半尺寸游戏画布\n{}", self.config))
+            .clicked()
+        {
+            ui.ctx().copy_text(self.config.clone());
+            self.status = "已复制 Picture 与 PictureSize".into();
+        }
+    }
+    fn canvas(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (j, name) in BG_NAMES.iter().enumerate() {
+                ui.selectable_value(&mut self.bg, j, *name);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("复位").clicked() {
+                    self.reset_view();
+                }
+                let label = if ui.available_width() < 150. {
+                    format!("{:.0}%", 100. * self.p.zoom)
+                } else {
+                    format!(
+                        "{:.0}° / {:.0}°    {:.0}%",
+                        self.p.yaw,
+                        self.p.elevation,
+                        100. * self.p.zoom
+                    )
+                };
+                ui.label(RichText::new(label).color(MUTED));
+            });
+        });
+        let dim = ui.available_size().min_elem().max(40.);
+        let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let r = Rect::from_center_size(area.center(), Vec2::splat(dim));
+        let response = ui
+            .interact(r, ui.id().with("camera"), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::Grab);
+        if response.dragged() {
+            let d = response.drag_delta();
+            self.p.yaw = (self.p.yaw + d.x * 0.62 + 180.).rem_euclid(360.) - 180.;
+            self.p.elevation = (self.p.elevation + d.y * 0.42).clamp(0., 90.);
+        }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            self.p.zoom = (self.p.zoom + scroll * 0.0015).clamp(0.5, 2.);
+        }
+        if response.double_clicked() {
+            self.reset_view();
+        }
+        let paint = ui.painter_at(area);
+        paint.rect_filled(r, 4, BG[self.bg]);
+        if self.bg == 4 {
+            let size = dim / 32.;
+            for x in 0..32 {
+                for y in 0..32 {
+                    if (x + y) % 2 == 0 {
+                        paint.rect_filled(
+                            Rect::from_min_size(
+                                r.min + vec2(x as f32, y as f32) * size,
+                                Vec2::splat(size),
+                            ),
+                            0,
+                            Color32::from_gray(90),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(tex) = &self.frames[self.playhead] {
+            self.last = Some(tex.clone());
+        }
+        if let Some(tex) = &self.last {
+            paint.image(tex.id(), r, uv(), Color32::WHITE);
+        }
+        let edge = if self.clip { HOT } else { CARD };
+        paint.rect_stroke(r, 4, Stroke::new(1., edge), StrokeKind::Inside);
+        let count = self.frames.iter().filter(|f| f.is_some()).count();
+        let status = if self.dead {
+            "显卡不可用".into()
+        } else if count < 60 {
+            format!("正在更新   {count} / 60")
+        } else if self.clip {
+            "烟雾触边，请缩小构图".into()
+        } else {
+            "实时预览   512²".into()
+        };
+        let badge = Rect::from_min_size(
+            r.min + Vec2::splat(10.),
+            vec2(if self.clip { 165. } else { 138. }, 26.),
+        );
+        paint.rect_filled(badge, 5, BASE);
+        paint.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            status,
+            FontId::proportional(12.),
+            if self.clip { HOT } else { MUTED },
+        );
+    }
+    fn timeline(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("上帧").clicked() {
+                self.playing = false;
+                self.seek(self.playhead.saturating_sub(1));
+            }
+            if ui
+                .add(action(if self.playing { "暂停" } else { "播放" }))
+                .clicked()
+            {
+                self.toggle();
+            }
+            if ui.button("下帧").clicked() {
+                self.playing = false;
+                self.seek(self.playhead + 1);
+            }
+            ui.checkbox(&mut self.repeat, "循环");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{:02} / {:02}    {:.2} s",
+                        self.playhead,
+                        self.p.last,
+                        (self.playhead - self.p.first) as f32 / self.p.fps as f32
+                    ))
+                    .color(HOT)
+                    .monospace(),
+                );
+            });
+        });
+        let (r, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 60.), Sense::click_and_drag());
+        let paint = ui.painter_at(r);
+        let w = r.width() / 10.;
+        for j in 0..10 {
+            let cell = Rect::from_min_size(r.min + vec2(w * j as f32, 0.), vec2(w - 2., 60.));
+            paint.rect_filled(cell, 3, BASE);
+            let index = j * 6 + 3;
+            if let Some(t) = &self.frames[index] {
+                let dim = cell.width().min(72.);
+                ui.painter_at(cell).image(
+                    t.id(),
+                    Rect::from_center_size(cell.center() - vec2(0., 3.), Vec2::splat(dim)),
+                    uv(),
+                    Color32::WHITE,
+                );
+            }
+            paint.text(
+                cell.left_top() + vec2(4., 3.),
+                Align2::LEFT_TOP,
+                format!("{:02}", j * 6),
+                FontId::monospace(10.),
+                MUTED,
+            );
+        }
+        if (resp.dragged() || resp.clicked())
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            self.playing = false;
+            self.seek(((p.x - r.left()) * 60. / r.width()).floor() as usize);
+        }
+        let x = |n: usize| r.left() + r.width() * n as f32 / 60.;
+        for (a, b) in [(0, self.p.first), (self.p.last + 1, 60)] {
+            if b > a {
+                paint.rect_filled(
+                    Rect::from_min_max(pos2(x(a), r.top()), pos2(x(b), r.bottom())),
+                    0,
+                    Color32::from_black_alpha(170),
+                );
+            }
+        }
+        let cursor = x(self.playhead) + r.width() / 120.;
+        paint.vline(cursor, r.y_range(), Stroke::new(2., HOT));
+        paint.circle_filled(pos2(cursor, r.top() + 3.), 3., HOT);
+    }
+}
+pub fn load_project(path: &std::path::Path) -> Result<Project, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let p: Project = serde_json::from_slice(&data).map_err(|e| format!("无法读取工程  {e}"))?;
+    if p.valid() {
+        Ok(p)
+    } else {
+        Err("工程版本或参数范围不受支持".into())
+    }
+}
+impl Editor {
+    fn layout(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        self.poll(&ctx);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.progress.is_some() || self.pack.as_ref().is_some_and(Pack::saving) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.status = "导出中，请等待完成或点击取消导出再退出".into();
+            } else if self.p != self.saved {
+                use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+                let answer = MessageDialog::new()
+                    .set_title("Oreo FX Studio")
+                    .set_description("工程有未保存的修改，退出前保存吗？")
+                    .set_buttons(MessageButtons::YesNoCancel)
+                    .show();
+                if answer == MessageDialogResult::Yes {
+                    self.save();
+                }
+                if answer != MessageDialogResult::No && self.p != self.saved {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+            }
+        }
+        let files = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_owned())
+                .collect::<Vec<_>>()
+        });
+        if !files.is_empty() && !self.pack.as_ref().is_some_and(Pack::saving) {
+            self.playing = false;
+            self.pack = Some(Pack::open(files, self.p.fps));
+        }
+        let before = self.p;
+        let active = self.pack.is_none();
+        let key = |k| active && ctx.input(|i| i.key_pressed(k));
+        let ctrl = ctx.input(|i| i.modifiers.command);
+        let mut undo = ctrl && key(Key::Z);
+        let mut redo = ctrl && key(Key::Y);
+        if ctrl && key(Key::S) {
+            self.save();
+        }
+        if ctrl && key(Key::O) {
+            self.open();
+        }
+        if !ctx.egui_wants_keyboard_input() {
+            if key(Key::Space) {
+                self.toggle();
+            }
+            if key(Key::ArrowLeft) {
+                self.playing = false;
+                self.seek(self.playhead.saturating_sub(1));
+            }
+            if key(Key::ArrowRight) {
+                self.playing = false;
+                self.seek(self.playhead + 1);
+            }
+        }
+        if self.playing {
+            let step = Duration::from_secs_f64(1. / self.p.fps as f64);
+            if self.tick.elapsed() >= step && self.frames[self.playhead].is_some() {
+                if self.playhead == self.p.last {
+                    if self.repeat {
+                        self.seek(self.p.first)
+                    } else {
+                        self.playing = false;
+                    }
+                } else if self.frames[self.playhead + 1].is_some() {
+                    self.playhead += 1;
+                    self.tick += step;
+                    if self.tick.elapsed() > step * 2 {
+                        self.tick = Instant::now();
+                    }
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(6));
+        }
+        Panel::top("top").frame(frame()).show(root, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("OREO").size(21.).strong());
+                ui.label(RichText::new("FX").size(21.).color(HOT).strong());
+                ui.label(RichText::new("STUDIO   /   0.2").size(13.).color(MUTED));
+                ui.add_space(18.);
+                if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
+                    self.open();
+                }
+                if ui
+                    .add_enabled(
+                        !self.pack.as_ref().is_some_and(Pack::saving),
+                        Button::new("PNG 序列"),
+                    )
+                    .on_hover_text("也可以直接拖入一组连续编号的 PNG")
+                    .clicked()
+                {
+                    self.playing = false;
+                    if let Some(files) = rfd::FileDialog::new()
+                        .add_filter("PNG 序列", &["png"])
+                        .pick_files()
+                    {
+                        self.pack = Some(Pack::open(files, self.p.fps));
+                    }
+                }
+                if ui
+                    .button(if self.p == self.saved {
+                        "保存工程"
+                    } else {
+                        "保存工程 *"
+                    })
+                    .on_hover_text("Ctrl + S")
+                    .clicked()
+                {
+                    self.save();
+                }
+                ui.separator();
+                undo |= ui
+                    .add_enabled(!self.history.is_empty(), Button::new("撤销"))
+                    .clicked();
+                redo |= ui
+                    .add_enabled(!self.redo.is_empty(), Button::new("重做"))
+                    .clicked();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some((done, n)) = self.progress {
+                        if ui.button("取消导出").clicked() {
+                            self.worker.cancel.store(true, Relaxed);
+                        }
+                        ui.add(
+                            ProgressBar::new(done as f32 / n as f32)
+                                .desired_width(120.)
+                                .show_percentage(),
+                        );
+                    } else if ui
+                        .add_enabled(
+                            !self.dead,
+                            action(["导出 APNG", "导出 PNG 序列", "导出当前帧"][self.format]),
+                        )
+                        .clicked()
+                    {
+                        self.export();
+                    }
+                });
+            });
+        });
+        if undo && !self.history.is_empty() {
+            self.redo.push(self.p);
+            self.p = self.history.pop().unwrap();
+            self.pending = None;
+        } else if redo && !self.redo.is_empty() {
+            self.history.push(self.p);
+            self.p = self.redo.pop().unwrap();
+            self.pending = None;
+        }
+        self.playhead = self.playhead.clamp(self.p.first, self.p.last);
+        Panel::bottom("status")
+            .frame(Frame::new().fill(BASE).inner_margin(9))
+            .show(root, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&self.adapter).color(MUTED).size(12.));
+                    ui.separator();
+                    ui.add(
+                        Label::new(
+                            RichText::new(&self.status)
+                                .color(if self.dead { HOT } else { TEXT })
+                                .size(12.),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&self.status);
+                });
+            });
+        Panel::left("presets")
+            .exact_size(192.)
+            .resizable(false)
+            .frame(frame())
+            .show(root, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("presets-scroll")
+                    .show(ui, |ui| self.presets(ui));
+            });
+        Panel::right("properties")
+            .exact_size(316.)
+            .resizable(false)
+            .frame(frame())
+            .show(root, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("props-scroll")
+                    .show(ui, |ui| self.properties(ui));
+            });
+        self.playhead = self.playhead.clamp(self.p.first, self.p.last);
+        Panel::bottom("timeline")
+            .frame(frame())
+            .show(root, |ui| self.timeline(ui));
+        CentralPanel::default()
+            .frame(frame().fill(BASE))
+            .show(root, |ui| self.canvas(ui));
+        if self.p != before && !undo && !redo {
+            self.pending.get_or_insert(before);
+        }
+        if !ctx.input(|i| i.pointer.any_down())
+            && let Some(p) = self.pending.take()
+            && p != self.p
+        {
+            self.history.push(p);
+            self.redo.clear();
+            if self.history.len() > 100 {
+                self.history.remove(0);
+            }
+        }
+        if before.visual() != self.p.visual() {
+            self.refresh();
+        }
+        if let Some(pack) = &mut self.pack
+            && !pack.ui(&ctx, BG[self.bg])
+        {
+            self.pack = None;
+        }
+        if self.shot.is_some() {
+            if !self.requested
+                && self.frames.iter().all(Option::is_some)
+                && self.changed.elapsed() > Duration::from_millis(900)
+            {
+                ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+                self.requested = true;
+            }
+            if let Some(img) = ctx.input(|i| {
+                i.events.iter().find_map(|e| {
+                    if let Event::Screenshot { image, .. } = e {
+                        Some(image.clone())
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                let path = self.shot.take().unwrap();
+                output::still(
+                    &path,
+                    img.width() as u32,
+                    img.height() as u32,
+                    bytemuck::cast_slice(&img.pixels),
+                )
+                .unwrap();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            if self.changed.elapsed().as_secs() > 20 {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
+    }
+}
+
+impl eframe::App for Editor {
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        self.layout(root)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn interaction() {
+        let ctx = Context::default();
+        let mut app = Editor::new(&ctx, None, Project::default());
+        let input = |app: &mut Editor, events: Vec<Event>, modifiers: Modifiers| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| app.layout(ui));
+        };
+        for _ in 0..3 {
+            input(&mut app, vec![], Modifiers::NONE);
+        }
+        let click = |app: &mut Editor, pos: Pos2| {
+            for pressed in [true, false] {
+                input(
+                    app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    Modifiers::NONE,
+                );
+            }
+        };
+        let key = |app: &mut Editor, key: Key, ctrl: bool| {
+            let modifiers = Modifiers {
+                command: ctrl,
+                ctrl,
+                ..Default::default()
+            };
+            for pressed in [true, false] {
+                input(
+                    app,
+                    vec![Event::Key {
+                        key,
+                        pressed,
+                        physical_key: None,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    modifiers,
+                );
+            }
+        };
+        click(&mut app, pos2(65., 204.));
+        assert_eq!(app.p.preset, 1);
+        key(&mut app, Key::Z, true);
+        assert_eq!(app.p.preset, 0);
+        key(&mut app, Key::Y, true);
+        assert_eq!(app.p.preset, 1);
+        click(&mut app, pos2(462., 526.));
+        assert!((31..=37).contains(&app.playhead));
+        let old = app.playhead;
+        key(&mut app, Key::ArrowRight, false);
+        assert_eq!(app.playhead, old + 1);
+        key(&mut app, Key::Space, false);
+        assert!(app.playing);
+        let start = Instant::now();
+        while !app.frames.iter().all(Option::is_some) && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(Duration::from_millis(20));
+            input(&mut app, vec![], Modifiers::NONE);
+        }
+        assert!(!app.dead);
+        assert!(app.frames.iter().all(Option::is_some));
+        std::thread::sleep(Duration::from_millis(80));
+        input(&mut app, vec![], Modifiers::NONE);
+        assert_ne!(app.playhead, old + 1);
+    }
+}

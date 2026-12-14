@@ -1,0 +1,24 @@
+$ErrorActionPreference = "Stop"
+Set-Location -LiteralPath $PSScriptRoot
+$version = "0.2.0"
+$name = "OreoFX-Studio-v$version-win64"
+$root = Join-Path $PSScriptRoot "dist/$name"
+$exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"
+if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Unexpected application version." }
+$examples = Join-Path $root "Examples"
+New-Item -ItemType Directory -Path $examples -Force | Out-Null
+Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'OreoFX-Studio.exe')
+Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
+foreach ($index in 1..6) {
+    $stem = 'FX_{0:00}' -f $index
+    foreach ($ext in 'json','png') {
+        Copy-Item -LiteralPath "test-output/$stem.$ext" -Destination $examples
+    }
+}
+$files = Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object { $_.Name -ne "SHA256.txt" }
+$files | Sort-Object FullName | ForEach-Object {
+    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    '{0}  {1}' -f $hash, $_.FullName.Substring($root.Length+1)
+} | Set-Content -LiteralPath (Join-Path $root 'SHA256.txt') -Encoding ascii
+Compress-Archive -LiteralPath $root -DestinationPath "dist/$name.zip" -Force
+Get-FileHash -LiteralPath "dist/$name.zip", (Join-Path $root 'OreoFX-Studio.exe') | Format-List
