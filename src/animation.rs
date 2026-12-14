@@ -97,7 +97,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 39] = [
+pub const NAMES: [&str; 42] = [
     "火光",
     "烟量",
     "辉光",
@@ -137,6 +137,9 @@ pub const NAMES: [&str; 39] = [
     "三段强度",
     "三段规模",
     "涡旋细节",
+    "分支变化",
+    "烟内透光",
+    "暗部层次",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -144,7 +147,7 @@ pub fn tracks() -> Curves {
     vec![Track::default(); NAMES.len()]
 }
 pub fn simulation(i: usize) -> bool {
-    (SIM..20).contains(&i) || i >= 32
+    (SIM..20).contains(&i) || (32..=39).contains(&i)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +264,9 @@ impl Project {
             p.fx.scale[n] = (p.fx.scale[n] * k(35 + 2 * n)).max(0.01);
         }
         p.vortex *= k(38);
+        p.variation *= k(39);
+        p.scatter *= k(40);
+        p.depth *= k(41);
         p
     }
 }

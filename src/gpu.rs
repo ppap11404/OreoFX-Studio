@@ -74,6 +74,7 @@ impl Gpu {
             source: ShaderSource::Wgsl(
                 include_str!("volume.wgsl")
                     .replace("GRID_SIZE", &grid.to_string())
+                    .replace("STAGE_WORDS", &crate::project::STAGE_WORDS.to_string())
                     .into(),
             ),
         });
@@ -85,7 +86,10 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         };
-        let uniform = buf(182 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        let uniform = buf(
+            crate::project::UNIFORM_WORDS as u64 * 16,
+            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        );
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
         let scalar = || buf(u64::from(grid).pow(3) * 4, BufferUsages::STORAGE);

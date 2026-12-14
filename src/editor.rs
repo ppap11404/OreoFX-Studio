@@ -162,6 +162,7 @@ pub struct Editor {
     repeat: bool,
     tick: Instant,
     bg: usize,
+    ground: bool,
     tab: usize,
     curve: curves::CurveEditor,
     reused: usize,
@@ -238,6 +239,7 @@ impl Editor {
             repeat: true,
             tick: Instant::now(),
             bg: 0,
+            ground: std::env::args().any(|v| v == "--ground"),
             tab: 0,
             curve: curves::CurveEditor {
                 open: std::env::args().any(|v| v == "--curves"),
@@ -575,6 +577,7 @@ impl Editor {
             title(ui, "火焰与余烬");
             controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 8.);
             controls.slider(ui, 20, "余热时长", &mut self.p.shading.warmth, 0.1, 8.);
+            controls.slider(ui, 39, "分支变化", &mut self.p.variation, 0., 5.);
             controls.slider(ui, 8, "火舌破碎", &mut self.p.shading.breakup, 0., 10.);
             controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 10.);
             controls.slider(ui, 3, "火星数量", &mut self.p.shading.sparks, 0., 10.);
@@ -638,6 +641,8 @@ impl Editor {
             controls.slider(ui, 21, "光源方位", &mut self.p.shading.sun, -900., 900.);
             controls.slider(ui, 11, "烟雾受光", &mut self.p.light, 0.04, 10.);
             controls.slider(ui, 22, "自阴影", &mut self.p.shading.shadow, 0., 10.);
+            controls.slider(ui, 40, "烟内透光", &mut self.p.scatter, 0., 5.);
+            controls.slider(ui, 41, "暗部层次", &mut self.p.depth, 0., 5.);
             controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 10.);
             controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 8.);
         } else if self.tab == 2 {
@@ -784,9 +789,12 @@ impl Editor {
     }
     fn canvas(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            if ui.available_width()<540. {ui.spacing_mut().item_spacing.x=4.;ui.spacing_mut().button_padding.x=4.;}
             for (j, name) in BG_NAMES.iter().enumerate() {
                 ui.selectable_value(&mut self.bg, j, *name);
             }
+            let size=crate::ground::game_side(self.p.size);
+            ui.toggle_value(&mut self.ground,"地格").on_hover_text(format!("G  红警 2 地面网格，每格 60 × 30 像素\n游戏画布 {size} × {size}，仅用于对比，不导出"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("复位").clicked() {
                     self.reset_view();
@@ -842,11 +850,27 @@ impl Editor {
                 }
             }
         }
+        if self.ground {
+            let side = crate::ground::game_side(self.p.size);
+            crate::ground::draw(&paint, r, Vec2::splat(side as f32), BG[self.bg]);
+        }
         if let Some(tex) = self.frames.get(self.playhead).and_then(Option::as_ref) {
             self.last = Some(tex.clone());
         }
         if let Some(tex) = &self.last {
             paint.image(tex.id(), r, uv(), Color32::WHITE);
+        }
+        if self.ground && dim > 190. {
+            let side = crate::ground::game_side(self.p.size);
+            let note = Rect::from_min_size(r.left_bottom() + vec2(9., -31.), vec2(175., 22.));
+            paint.rect_filled(note, 4, BASE);
+            paint.text(
+                note.center(),
+                Align2::CENTER_CENTER,
+                format!("地格 60×30   ·   画布 {side}×{side}"),
+                FontId::proportional(12.),
+                Color32::from_rgb(112, 215, 192),
+            );
         }
         let edge = if self.clip { HOT } else { CARD };
         paint.rect_stroke(r, 4, Stroke::new(1., edge), StrokeKind::Inside);
@@ -1026,6 +1050,9 @@ impl Editor {
             self.open();
         }
         if !ctx.egui_wants_keyboard_input() {
+            if key(Key::G) && !ctrl {
+                self.ground = !self.ground;
+            }
             if key(Key::C) && !ctrl {
                 self.curve.open = !self.curve.open;
             }
@@ -1070,7 +1097,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.7").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.8").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1312,6 +1339,14 @@ mod tests {
                 );
             }
         };
+        let original = app.p.clone();
+        let initial = app.ground;
+        key(&mut app, Key::G, false);
+        assert_ne!(app.ground, initial);
+        assert_eq!(app.p, original);
+        assert!(app.history.is_empty());
+        key(&mut app, Key::G, false);
+        assert_eq!(app.ground, initial);
         click(&mut app, pos2(65., 204.));
         assert_eq!(app.p.preset, 1);
         assert_eq!(app.p.grid, 128);

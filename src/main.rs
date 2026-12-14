@@ -2,6 +2,7 @@
 mod animation;
 mod editor;
 mod gpu;
+mod ground;
 mod icon;
 mod output;
 mod project;
@@ -62,7 +63,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  0.7.0",
+        "Oreo FX Studio  ·  0.8.0",
         opts,
         Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, shot, p)))),
     )

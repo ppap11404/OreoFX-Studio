@@ -131,6 +131,7 @@ pub struct Pack {
     message: String,
     config: String,
     scale: usize,
+    ground: bool,
 }
 impl Pack {
     pub fn open(files: Vec<PathBuf>, fps: u16) -> Self {
@@ -149,6 +150,7 @@ impl Pack {
             message: String::new(),
             config: String::new(),
             scale: 1,
+            ground: false,
         }
     }
     pub fn saving(&self) -> bool {
@@ -215,6 +217,14 @@ impl Pack {
                 ui.painter().rect_filled(r, 4, bg);
                 let dim =
                     vec2(w as f32, h as f32) * (r.width() / w as f32).min(r.height() / h as f32);
+                if self.ground {
+                    crate::ground::draw(
+                        ui.painter(),
+                        Rect::from_center_size(r.center(), dim),
+                        vec2(w as f32, h as f32) / self.scale as f32,
+                        bg,
+                    );
+                }
                 ui.painter().image(
                     tex.id(),
                     Rect::from_center_size(r.center(), dim),
@@ -228,7 +238,9 @@ impl Pack {
                     {
                         self.playing = !self.playing;
                     }
-                    ui.spacing_mut().slider_width = 230.;
+                    ui.toggle_value(&mut self.ground, "地格")
+                        .on_hover_text("按下方游戏画布对比 60 × 30 地格，仅用于预览");
+                    ui.spacing_mut().slider_width = 174.;
                     if ui.add(Slider::new(&mut self.idx, 0..=len - 1)).changed() {
                         self.playing = false;
                     }

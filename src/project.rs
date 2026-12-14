@@ -1,12 +1,14 @@
 use crate::animation::{Curves, Effects, SIM, Track};
 use serde::{Deserialize, Serialize};
 
+pub const BRANCHES: usize = 28;
+pub const STAGE_WORDS: usize = 1 + 3 * BRANCHES;
+pub const UNIFORM_WORDS: usize = 12 + 3 * STAGE_WORDS;
 pub const GRIDS: [u32; 4] = [128, 192, 256, 320];
 pub const DEFAULT_GRID: u32 = 256;
 fn legacy_grid() -> u32 {
     192
 }
-pub const DEFAULT_FRAMES: usize = 96;
 pub const MAX_FRAMES: usize = 20480;
 fn legacy_frames() -> usize {
     60
@@ -80,6 +82,12 @@ pub struct Project {
     pub vortex: f32,
     #[serde(default = "one")]
     pub emission: f32,
+    #[serde(default = "one")]
+    pub variation: f32,
+    #[serde(default = "one")]
+    pub scatter: f32,
+    #[serde(default = "one")]
+    pub depth: f32,
     #[serde(default)]
     pub fx: Effects,
     #[serde(default)]
@@ -116,38 +124,17 @@ impl Default for Project {
 }
 impl Project {
     pub fn preset(n: usize) -> Self {
-        let mut p = Self {
-            version: 7,
-            grid: DEFAULT_GRID,
-            frames: DEFAULT_FRAMES,
-            vortex: 1.,
-            emission: 1.,
-            fx: Effects::default(),
-            curves: crate::animation::tracks(),
-            shading: Shading::default(),
-            preset: n,
-            seed: 297,
-            spread: 1.,
-            lift: 0.9,
-            curl: 1.,
-            spikes: 0.5,
-            wind: 0.,
-            fire: 1.15,
-            smoke: 1.,
-            decay: 1.,
-            detail: 1.,
-            flame: [255, 100, 16],
-            ash: [78, 75, 74],
-            light: 1.,
-            yaw: 0.,
-            elevation: 30.,
-            zoom: 1.06,
-            offset: 0.,
-            fps: 30,
-            size: 512,
-            first: 0,
-            last: DEFAULT_FRAMES - 1,
-        };
+        // Embed the art preset so portable builds use identical parameters offline.
+        static BASE: std::sync::OnceLock<Project> = std::sync::OnceLock::new();
+        let mut p = BASE
+            .get_or_init(|| {
+                serde_json::from_str(include_str!("orange.json")).expect("invalid orange preset")
+            })
+            .clone();
+        p.preset = n;
+        if n == 0 {
+            return p;
+        }
         match n {
             1 => {
                 p.seed = 614;
@@ -161,16 +148,17 @@ impl Project {
                 p.curl = 1.14;
                 p.vortex = 1.16;
                 p.detail = 1.10;
+                p.decay = 1.5;
                 p.flame = [255, 111, 29];
                 p.ash = [83, 79, 77];
             }
             2 => {
                 p.seed = 136;
-                p.fire = 0.87;
-                p.lift = 1.56;
+                p.fire = 0.94;
+                p.lift = 1.84;
                 p.ash = [73, 70, 71];
                 p.smoke = 1.35;
-                p.decay = 0.96;
+                p.decay = 1.21;
                 p.curl = 1.25;
             }
             3 => {
@@ -208,24 +196,33 @@ impl Project {
             }
             _ => {}
         }
-        p.shading = Shading::for_color(p.flame);
+        if p.flame[2] > p.flame[0] {
+            let colors = Shading::for_color(p.flame);
+            p.shading.ember = colors.ember;
+            p.shading.core = colors.core;
+        }
         match n {
             1 => {
-                p.shading.sparks = 0.81;
+                p.shading.sparks = 0.73;
                 p.shading.breakup = 1.14;
-                p.shading.glow = 1.06;
-                p.shading.warmth = 1.11;
+                p.shading.glow = 1.18;
+                p.shading.warmth = 1.16;
                 p.shading.core = [255, 209, 131];
                 p.shading.ember = [181, 37, 7];
             }
             2 => {
                 p.shading.billows = 1.17;
-                p.detail = 1.09;
-                p.spikes = 0.21;
+                p.depth = 1.18;
+                p.scatter = 1.15;
+                p.fx.wave = false;
+                p.fx.delay[0] = 7;
+                p.fx.gain[0] = 0.57;
+                p.detail = 1.04;
+                p.spikes = 0.32;
                 p.shading.breakup = 1.19;
                 p.zoom = 0.74;
                 p.offset = -0.27;
-                p.shading.shadow = 0.84;
+                p.shading.shadow = 1.12;
                 p.shading.sparks = 0.22;
             }
             3 => {
@@ -237,27 +234,21 @@ impl Project {
             }
             _ => {}
         }
-        p.fx.wave = matches!(n, 0 | 1 | 3 | 4 | 5);
-        p.curves[0] = Track::shape(&[(0, 125), (5, 106), (12, 100), (22, 88), (36, 60)]);
         match n {
-            0 => {
-                p.fx.enabled[0] = true;
-                p.fx.gain[0] = 0.87;
-                p.fx.delay[0] = 10;
-                p.curves[0] = Track::shape(&[(0, 130), (7, 89), (12, 118), (18, 98), (30, 70)]);
-                p.curves[1] = Track::shape(&[(0, 63), (12, 88), (27, 113), (53, 100)]);
-            }
             1 => {
+                p.variation = 1.28;
+                p.fx.gain[0] = 0.40;
+                p.fx.scale[0] = 0.55;
                 p.fx.fan = 0.87;
                 p.fx.trail = 1.04;
                 p.curves[1] =
-                    Track::shape(&[(0, 62), (10, 89), (19, 120), (26, 110), (36, 61), (52, 34)]);
+                    Track::shape(&[(0, 62), (10, 87), (19, 116), (26, 73), (34, 12), (46, 4)]);
                 p.curves[4] = Track::shape(&[(0, 64), (5, 94), (10, 154), (17, 42), (28, 24)]);
                 p.fx.radius = 0.97;
-                p.fx.intensity = 0.24;
+                p.fx.intensity = 0.23;
                 p.fx.size = 0.94;
                 p.curves[0] =
-                    Track::shape(&[(0, 89), (5, 88), (11, 79), (16, 101), (22, 84), (28, 49)]);
+                    Track::shape(&[(0, 99), (5, 91), (11, 74), (16, 93), (22, 80), (28, 42)]);
             }
             2 => {
                 p.curves[0] =
@@ -268,14 +259,15 @@ impl Project {
                     (10, 42),
                     (17, 90),
                     (22, 83),
-                    (34, 57),
-                    (48, 16),
-                    (72, 11),
+                    (34, 38),
+                    (48, 9),
+                    (72, 6),
                 ]);
                 p.curves[16] = Track::shape(&[(0, 111), (20, 108), (50, 68), (92, 41)]);
             }
             3 => {
                 p.curves[0] = Track::default();
+                p.fx.enabled = [false, false];
                 p.fx.width = 1.9;
                 p.fx.duration = 23;
             }
@@ -322,7 +314,9 @@ impl Project {
             self.frames = 60;
             self.version = 5;
         }
-        if self.version == 4 && self.curves.len() == crate::animation::NAMES.len() {
+        if self.version == 4
+            && (self.curves.len() == crate::animation::NAMES.len() || self.curves.len() == 39)
+        {
             self.version = 5;
         }
         if self.version == 5 {
@@ -331,6 +325,13 @@ impl Project {
         }
         if self.version == 6 {
             self.version = 7;
+        }
+        if self.version == 7 {
+            if self.curves.len() == 39 {
+                self.curves
+                    .resize_with(crate::animation::NAMES.len(), Track::default);
+            }
+            self.version = 8;
         }
         self
     }
@@ -367,6 +368,7 @@ impl Project {
             && self.fx.delay == b.fx.delay
             && self.fx.gain == b.fx.gain
             && self.fx.scale == b.fx.scale
+            && self.variation == b.variation
             && self.vortex == b.vortex
             && self.emission == b.emission
             && self
@@ -377,7 +379,7 @@ impl Project {
                 .all(|(i, (a, b))| !crate::animation::simulation(i) || a == b)
     }
     pub fn valid(&self) -> bool {
-        self.version == 7
+        self.version == 8
             && GRIDS.contains(&self.grid)
             && self.curves.len() == crate::animation::NAMES.len()
             && (8..=MAX_FRAMES).contains(&self.frames)
@@ -392,6 +394,9 @@ impl Project {
             && SIZES.contains(&self.size)
             && (1..=300).contains(&self.fps)
             && [
+                (self.variation, 0., 5.),
+                (self.scatter, 0., 5.),
+                (self.depth, 0., 5.),
                 (self.shading.warmth, 0.1, 8.),
                 (self.shading.glow, 0., 10.),
                 (self.shading.breakup, 0., 10.),
@@ -481,88 +486,152 @@ impl Project {
             let t = frame as f32 - start as f32;
             data.push([t, gain, scale, 0.]);
             if gain == 0. || t < 0. || t > 32. {
-                data.resize(data.len() + 56, [0.; 4]);
+                data.resize(data.len() + STAGE_WORDS - 1, [0.; 4]);
                 continue;
             }
             self.sources(&mut data, t, scale, n);
         }
+        data.push([self.variation, self.scatter, self.depth, 0.]);
         data
     }
+    // Each source occupies three vec4s: tip/radius, velocity/strength, root/heat.
+    // All random choices depend on the stage and seed, never on evaluation order or time.
     fn sources(&self, data: &mut Vec<[f32; 4]>, t: f32, scale: f32, n: usize) {
-        let mut seed = self.seed.wrapping_add(1 + 2179 * n as u32);
+        let mut seed = (self.seed + 1 + 2179 * n as u32).wrapping_mul(0x9e3779b9);
         let mut rand = || {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
             (seed >> 8) as f32 / 16777216.
         };
-        // Keep source widths positive even for animated values above 100%.
         let excess = (self.spikes - 1.).max(0.);
         let taper = self.spikes.min(1.) + excess / (1. + excess * 1.5);
-        for j in 0..28 {
-            let a = rand() * std::f32::consts::TAU + j as f32 * 2.4;
-            let branch = j >= 13;
-            let y = if self.preset == 3 {
-                rand() * 0.29
-            } else if j < 4 {
-                0.55 + rand() * 0.44
-            } else if self.preset == 1 {
-                0.09 + rand() * 0.90
+        let variance = self.variation * 1.6 / (0.6 + self.variation);
+        let spray = self.preset == 1;
+        let dust = self.preset == 3;
+        let count = if spray {
+            5 + (rand() * 4.) as usize
+        } else {
+            13
+        };
+        let tilt = (rand() - 0.5) * 0.35 * variance;
+        let mut roots = [[0f32; 5]; 13];
+        let origin = [0., -0.36, 0.];
+        for j in 0..BRANCHES {
+            let child = j >= count;
+            let fork = child && (spray || (!dust && j % 3 != 0));
+            let parent = if child {
+                (rand() * count as f32) as usize
             } else {
-                rand() * 1.01 - 0.09
+                j
             };
-            let r = (1. - y * y).sqrt();
-            let s = if branch {
-                0.65 + 0.35 * rand()
-            } else {
-                0.24 + 0.5 * rand()
-            };
-            let length = self.spread * s * (if branch { 0.52 + 0.42 * taper } else { 0.56 });
-            let mut dir = [a.cos() * r, y, a.sin() * r];
-            let rad = if branch {
-                (0.046 + rand() * 0.051) * (1.12 - taper * 0.44)
-            } else {
-                (0.11 + rand() * 0.092) * (1. - taper * 0.48)
-            };
-            let (length, rad) = if self.preset == 1 {
-                let k = j % 7;
-                let lean = [-1.36f32, -0.78, -0.31, 0.29, 0.79, 1.19, 1.44][k]
-                    + (rand() - 0.5) * if j < 7 { 0.19 } else { 0.54 };
-                let z =
-                    [0.19f32, -0.31, -0.01, -0.13, 0.09, -0.15, 0.48][k] + (rand() - 0.5) * 0.27;
-                let xy = (1. - z * z).sqrt();
-                dir = [lean.sin() * xy, lean.cos() * xy, z];
-                let strength = [0.55f32, 0.95, 1.04, 1.01, 1.00, 0.68, 0.54][k];
-                let scale = if j < 7 { 1. } else { 0.57 + rand() * 0.61 };
+            // Mix short rising tongues into the crown as well as side branches.
+            let crown = fork && !spray && j % 3 == 1;
+            let [px, py, pz, angle, z0] = roots[if crown { parent % 4 } else { parent }];
+            let mut start = origin;
+            let (mut lean, z, mut length, rad) = if spray {
+                // Stratify only the parent directions. Children split from random
+                // points along a moving stem, with their own direction and lifetime.
+                let a = if fork {
+                    angle + (rand() - 0.5) * (0.24 + 0.99 * variance)
+                } else {
+                    let unit = (j as f32 + 0.5 + (rand() - 0.5) * 0.87 * variance) / count as f32;
+                    (unit - 0.5) * 3.12 + tilt
+                };
+                let depth = if fork {
+                    z0 + (rand() - 0.5) * 0.71 * variance
+                } else {
+                    (rand() - 0.5) * 0.9 * variance
+                };
+                let l = if fork {
+                    0.22 + rand() * 0.50
+                } else {
+                    (0.59 + 0.45 * a.cos()) * (1. + (rand() - 0.5) * 0.42 * variance)
+                };
                 (
-                    strength * self.spread * scale * (0.6 + 0.4 * taper),
-                    if j < 7 {
-                        0.047 + 0.020 * rand()
-                    } else if j < 14 {
-                        0.051
+                    a,
+                    depth.clamp(-0.78, 0.78),
+                    l * (0.6 + 0.4 * taper),
+                    if child {
+                        0.027 + rand() * 0.035
                     } else {
-                        0.026 + rand() * 0.037
+                        0.055 + rand() * 0.029
                     },
                 )
             } else {
-                (length, rad)
+                let a = rand() * std::f32::consts::TAU + j as f32 * 2.4;
+                let y = if dust {
+                    rand() * 0.29
+                } else if j < 4 {
+                    0.68 + rand() * 0.31
+                } else {
+                    rand() * 1.01 - 0.09
+                };
+                let r = (1. - y * y).sqrt();
+                let mut angle0 = (a.cos() * r).atan2(y);
+                let mut depth = a.sin() * r;
+                if fork {
+                    angle0 = angle
+                        + (rand() - 0.5) * (0.56 + 1.19 * variance) * if crown { 0.72 } else { 1. };
+                    depth = (z0 + (rand() - 0.5) * 0.93 * variance).clamp(-0.94, 0.94);
+                }
+                let l = if child {
+                    (0.65 + rand() * 0.44) * (0.54 + 0.47 * taper) * if fork { 0.93 } else { 1. }
+                } else {
+                    (0.24 + rand() * 0.51) * if j < 4 && !dust { 0.74 } else { 0.56 }
+                };
+                let width = if child {
+                    (0.05 + rand() * 0.052) * (1.12 - 0.44 * taper) * if crown { 0.72 } else { 1. }
+                } else {
+                    (0.11 + rand() * 0.092) * (1. - 0.48 * taper)
+                };
+                (angle0, depth, l, width)
             };
-            let lean = dir[0].atan2(dir[1]) * self.fx.fan;
-            let xy = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
-            dir[0] = xy * lean.sin();
-            dir[1] = xy * lean.cos();
-            let length = length * scale;
-            let rad = rad * scale.sqrt();
-            let d = (1. - (-0.137 * (t + 0.45)).exp()) * length;
-            let radius = (0.32 + 0.68 * (1. - (-0.38 * t).exp())) * rad * self.spread;
-            data.push([dir[0] * d, -0.36 + dir[1] * d, dir[2] * d, radius]);
-            let speed = length * 0.056 * (-0.14 * t).exp();
-            let weight = if branch {
-                (0.3 + taper * 0.82) * (0.7 + rand() * 0.52)
+            if fork {
+                let split = 0.26 + 0.48 * rand();
+                start = [px * split, origin[1] + py * split, pz * split];
+            }
+            let delay = if child {
+                rand() * 3.3 * variance
+            } else if j >= 3 {
+                rand() * 1.25 * variance
             } else {
-                0.86 + rand() * 0.44
+                0.
             };
+            let age = (t - delay).max(0.);
+            let rate = 0.137 * (1. + (rand() - 0.5) * 0.48 * variance);
+            let bend = (rand() - 0.5) * 0.39 * variance;
+            let rest = lean;
+            lean = lean * self.fx.fan + bend * (1. - (-age * 0.19).exp());
+            let xy = (1. - z * z).max(0.).sqrt();
+            let dir = [lean.sin() * xy, lean.cos() * xy, z];
+            length *= self.spread * scale;
+            let d = (1. - (-rate * (age + 0.45)).exp()) * length;
+            let tip: [f32; 3] = std::array::from_fn(|i| start[i] + dir[i] * d);
+            if !child {
+                roots[j] = [tip[0], tip[1] - origin[1], tip[2], rest, z];
+            }
+            let speed = length * rate * 0.426 * (-rate * age).exp();
+            let pulse = 1. + 0.21 * variance * (age * 0.73 + rand() * std::f32::consts::TAU).sin();
+            let width = (0.32 + 0.68 * (1. - (-0.38 * age).exp()))
+                * rad
+                * self.spread
+                * scale.sqrt()
+                * pulse;
+            let power = if crown {
+                0.55 + taper * 0.78
+            } else if child && !spray {
+                0.3 + taper * 0.82
+            } else {
+                1.04
+            };
+            let start_fade = if delay > 0. { age.min(1.) } else { 1. };
+            let end_fade = 1. - ((age - 4. - rand() * 6.) * 0.26).clamp(0., 1.) * 0.75;
+            let weight = power * start_fade * end_fade * (1. + (rand() - 0.5) * 0.58 * variance);
+            let heat = 1. + (rand() - 0.5) * 0.76 * variance;
+            data.push([tip[0], tip[1], tip[2], width]);
             data.push([dir[0] * speed, dir[1] * speed, dir[2] * speed, weight]);
+            data.push([start[0], start[1], start[2], heat]);
         }
     }
 }
@@ -578,7 +647,53 @@ mod tests {
                 p,
                 serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap()
             );
-            assert_eq!(p.uniforms(10, 512).len(), 182);
+            assert_eq!(p.uniforms(10, 512).len(), UNIFORM_WORDS);
+        }
+    }
+    #[test]
+    fn branches_are_seeded_and_fork_from_moving_stems() {
+        let mut p = Project::preset(1);
+        let mut counts = std::collections::BTreeSet::new();
+        for seed in 0..32 {
+            p.seed = seed;
+            let at = |frame| p.uniforms(frame, 512)[12..11 + STAGE_WORDS].to_vec();
+            let first = at(5);
+            let later = at(9);
+            assert_eq!(at(5), first);
+            let mut parents = 0;
+            for (a, b) in first.chunks_exact(3).zip(later.chunks_exact(3)) {
+                assert_eq!(a[2][3], b[2][3], "heat identity must persist");
+                if a[2][..3] == [0., -0.36, 0.] {
+                    parents += 1;
+                } else {
+                    assert_ne!(a[2][..3], b[2][..3]);
+                }
+            }
+            assert!((5..=8).contains(&parents));
+            counts.insert(parents);
+        }
+        assert_eq!(counts.len(), 4);
+    }
+    #[test]
+    fn base_art_direction() {
+        let saved: Project = serde_json::from_str(include_str!("orange.json")).unwrap();
+        assert_eq!(Project::default(), saved);
+        assert_eq!(saved.seed, 297);
+        assert_eq!(saved.fx.stage(1), (10, 0.87, 0.77));
+        assert_eq!(saved.curves[0].percent(12), 118);
+        for n in 1..PRESETS.len() {
+            let p = Project::preset(n);
+            assert_eq!(
+                (p.grid, p.size, p.frames, p.fps, p.elevation, p.yaw),
+                (
+                    saved.grid,
+                    saved.size,
+                    saved.frames,
+                    saved.fps,
+                    saved.elevation,
+                    saved.yaw
+                )
+            );
         }
     }
     #[test]
@@ -628,7 +743,7 @@ mod tests {
         assert_eq!(q.fx.duration, 1800);
         let data = q.uniforms(12, 512);
         assert!(data.iter().flatten().all(|v| v.is_finite()));
-        assert!((12..68).step_by(2).all(|i| data[i][3] > 0.));
+        assert!((12..12 + BRANCHES * 3).step_by(3).all(|i| data[i][3] > 0.));
         p.fire = 8.01;
         assert!(!p.valid());
     }

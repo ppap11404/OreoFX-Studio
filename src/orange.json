@@ -1,0 +1,180 @@
+{
+  "version": 8,
+  "grid": 256,
+  "frames": 96,
+  "vortex": 1,
+  "emission": 1,
+  "fx": {
+    "wave": true,
+    "intensity": 0.76,
+    "radius": 0.78,
+    "width": 1,
+    "duration": 16,
+    "fan": 1,
+    "size": 1,
+    "trail": 1,
+    "gravity": 1,
+    "enabled": [
+      true,
+      false
+    ],
+    "delay": [
+      10,
+      24
+    ],
+    "gain": [
+      0.87,
+      0.8
+    ],
+    "scale": [
+      0.77,
+      0.58
+    ]
+  },
+  "curves": [
+    [
+      {
+        "frame": 0,
+        "percent": 130,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 7,
+        "percent": 89,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 12,
+        "percent": 118,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 18,
+        "percent": 98,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 30,
+        "percent": 70,
+        "ease": "Smooth"
+      }
+    ],
+    [
+      {
+        "frame": 0,
+        "percent": 63,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 12,
+        "percent": 88,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 27,
+        "percent": 113,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 53,
+        "percent": 100,
+        "ease": "Smooth"
+      }
+    ],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    []
+  ],
+  "shading": {
+    "ember": [
+      199,
+      43,
+      9
+    ],
+    "core": [
+      255,
+      244,
+      195
+    ],
+    "warmth": 1,
+    "glow": 0.85,
+    "breakup": 1,
+    "billows": 1,
+    "shadow": 1,
+    "sun": -52,
+    "sparks": 0.45,
+    "show_fire": true,
+    "show_smoke": true,
+    "show_sparks": true
+  },
+  "preset": 0,
+  "seed": 297,
+  "spread": 1,
+  "lift": 0.9,
+  "curl": 1,
+  "spikes": 0.5,
+  "wind": 0,
+  "fire": 1.15,
+  "smoke": 1,
+  "decay": 1,
+  "detail": 1,
+  "flame": [
+    255,
+    100,
+    16
+  ],
+  "ash": [
+    78,
+    75,
+    74
+  ],
+  "light": 1,
+  "yaw": 0,
+  "elevation": 30,
+  "zoom": 1.06,
+  "offset": 0,
+  "fps": 30,
+  "size": 512,
+  "first": 0,
+  "last": 95,
+  "variation": 1,
+  "depth": 1,
+  "scatter": 1
+}

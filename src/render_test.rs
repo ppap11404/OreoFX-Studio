@@ -263,7 +263,69 @@ pub fn run() -> Result<(), String> {
             }
             log.push_str(&format!("All presets passed border check at {grid}^3\n"));
         }
+        if grid == DEFAULT_GRID {
+            // Changing only light controls must change smoke without moving its silhouette.
+            let mut cloud = Project::preset(2);
+            cloud.shading.glow = 0.;
+            cloud.shading.show_sparks = false;
+            for f in 0..35 {
+                gpu.frame(&cloud, f, 0)?;
+            }
+            for (i, frame) in [(40, 16), (41, 34)] {
+                let full = gpu.frame(&cloud, frame, 512)?;
+                let mut flat = cloud.clone();
+                flat.curves[i] = crate::animation::Track::shape(&[(frame, 0)]);
+                assert_eq!(gpu.cached_frames(&flat), 35);
+                let other = gpu.frame(&flat, frame, 512)?;
+                assert!(
+                    full.chunks_exact(4)
+                        .zip(other.chunks_exact(4))
+                        .all(|(a, b)| a[3] == b[3])
+                );
+                let affected = full
+                    .chunks_exact(4)
+                    .zip(other.chunks_exact(4))
+                    .filter(|(a, b)| a[3] > 40 && a[0].abs_diff(b[0]) > 2)
+                    .count();
+                assert!(
+                    affected > 200,
+                    "lighting track {i} affected only {affected} pixels"
+                );
+                for (key, image) in [("on", full), ("off", other)] {
+                    output::still(&dir.join(format!("light-{i}-{key}.png")), 512, 512, &image)?;
+                }
+                log.push_str(&format!(
+                    "Light track {i} at {frame} changed {affected} pixels with identical alpha.\n"
+                ));
+            }
+        }
         if grid == 128 {
+            let mut samples = Vec::new();
+            for seed in [614, 19, 201, 5721, 614] {
+                let mut branches = Project::preset(1);
+                branches.seed = seed;
+                branches.grid = grid;
+                branches.shading.show_sparks = false;
+                branches.fx.wave = false;
+                for i in 0..11 {
+                    gpu.frame(&branches, i, 0)?;
+                }
+                let bytes = gpu.frame(&branches, 11, 384)?;
+                output::still(&dir.join(format!("branch-{seed}.png")), 384, 384, &bytes)?;
+                samples.push(bytes);
+            }
+            assert_eq!(samples[0], samples[4], "seed repeatability");
+            for a in 0..4 {
+                for b in 0..a {
+                    let changed = samples[a]
+                        .chunks_exact(4)
+                        .zip(samples[b].chunks_exact(4))
+                        .filter(|(x, y)| x[3].abs_diff(y[3]) > 40)
+                        .count();
+                    assert!(changed > 1200, "only {changed} silhouette changes");
+                }
+            }
+            log.push_str("Four distinct seeded silhouettes and exact repeat passed.\n");
             let mut wide = Project::preset(1);
             wide.grid = grid;
             wide.fire = 8.;

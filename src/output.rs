@@ -127,8 +127,8 @@ pub fn config(path: &Path, size: u32) -> String {
     format!(
         "Picture={}\nPictureSize={},{}",
         path.file_name().unwrap_or_default().to_string_lossy(),
-        size / 2,
-        size / 2
+        crate::ground::game_side(size),
+        crate::ground::game_side(size)
     )
 }
 #[cfg(test)]

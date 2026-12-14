@@ -71,7 +71,7 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
         return;
     }
     for n in 0..3 {
-        let base = 11 + n * 57;
+        let base = 11 + n * crate::project::STAGE_WORDS;
         let [t, gain, span, _] = uniforms[base];
         if t <= 0. || gain <= 0. || t > 32. {
             continue;
@@ -99,8 +99,9 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
         let wanted = count * p.shading.sparks * gain;
         for k in 0..wanted.min(budget) as usize {
             let j = if p.preset == 1 { k % 28 } else { 13 + k % 15 };
-            let s = uniforms[base + 1 + 2 * j];
-            let axis = [s[0], s[1] + 0.36, s[2]];
+            let s = uniforms[base + 1 + 3 * j];
+            let root = uniforms[base + 3 + 3 * j];
+            let axis = [s[0] - root[0], s[1] - root[1], s[2] - root[2]];
             let filament = if spray { k % 3 != 0 } else { k % 5 == 0 };
             let skew = if filament {
                 0.048 + rand() * 0.196
@@ -130,15 +131,16 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
             let spin = (rand() - 0.5) * 0.00058;
             let phase = rand() * 6.28;
             let age = t - birth;
-            if age < 0. || age >= life {
+            if age < 0. || age >= life || uniforms[base + 2 + 3 * j][3] <= 0. {
                 continue;
             }
 
             let pos = |a: f32| {
                 let factor = extent * (1. - (-a * 0.176).exp());
-                let x = dir[0] * factor + p.wind * a * 0.006 + spin * a * a;
-                let y = dir[1] * factor - 0.36 - gravity * a * a;
-                let z = dir[2] * factor;
+                let emerge = smooth(a * 0.58);
+                let x = root[0] * emerge + dir[0] * factor + p.wind * a * 0.006 + spin * a * a;
+                let y = (root[1] + 0.36) * emerge + dir[1] * factor - 0.36 - gravity * a * a;
+                let z = root[2] * emerge + dir[2] * factor;
                 let horizontal = x * ca - z * sa;
                 let vertical = y * ce - (z * ca + x * sa) * se;
                 [
