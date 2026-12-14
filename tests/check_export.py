@@ -7,9 +7,9 @@ sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
 assert len(list(sequence.glob("*.png"))) == 6
 for k in range(6):
     with Image.open(base / f"FX_{k+1:02}.png") as anim:
-        assert anim.n_frames == 60 and anim.mode == "RGBA" and anim.size == (512,512)
+        assert anim.n_frames == 96 and anim.mode == "RGBA" and anim.size == (512,512)
         active = []
-        for i in range(60):
+        for i in range(96):
             anim.seek(i)
             assert abs(anim.info["duration"]-1000/30)<0.1
             alpha = anim.getchannel("A")
@@ -18,7 +18,7 @@ for k in range(6):
                 assert min(box[:2])>0 and max(box[2:])<512,(k,i,box)
             if alpha.getbbox():
                 active.append(i)
-            if i in [0,4,9,15,22,34,45,54,59]:
+            if i in [0,4,9,15,22,34,45,54,59,71,84,95]:
                 assert Image.open(base / f"p{k}-{i}.png").tobytes() == anim.tobytes(), (k,i)
             if k == 0 and 8 <= i <= 13:
                 assert Image.open(sequence / f"FX_{i-8:03}.png").tobytes() == anim.tobytes()
@@ -26,8 +26,8 @@ for k in range(6):
                 assert Image.open(base / "still.png").tobytes() == anim.tobytes()
             if i == 9:
                 assert sum(bool(x) for x in alpha.histogram()) > 180
-        assert active[0] == 0 and 48 <= active[-1] < 59
-        print(f"preset {k}: {len(active)} visible frames, 60 frames checked")
+        assert active[0] == 0 and 65 <= active[-1] < 95
+        print(f"preset {k}: {len(active)} visible frames, 96 frames checked")
 for n in (256,384,512,768,1024):
     im = Image.open(base/f"angle-{n}.png")
     assert im.size == (n,n) and im.getbbox()
@@ -49,3 +49,14 @@ for i in range(5):
         for chan in "RGB":
             assert ImageChops.multiply(empty,im.getchannel(chan)).getbbox() is None
 print("Layers and alpha OK")
+with Image.open(base / "long.png") as anim, Image.open(base / "rewind.png") as rewind:
+    assert anim.n_frames==320 and rewind.n_frames==11
+    for i in range(70,81):
+        anim.seek(i)
+        rewind.seek(i-70)
+        assert anim.tobytes()==rewind.tobytes()
+    anim.seek(270)
+    assert anim.tobytes()==Image.open(base/"late.png").tobytes()
+    anim.seek(319)
+    assert anim.getbbox() is None
+print("Late burst and rewind match original 320-frame animation")

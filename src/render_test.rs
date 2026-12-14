@@ -11,8 +11,8 @@ pub fn run() -> Result<(), String> {
     for k in 0..6 {
         let p = Project::preset(k);
         let start = std::time::Instant::now();
-        for i in 0..FRAMES {
-            let draw = [0, 4, 9, 15, 22, 34, 45, 54, 59].contains(&i);
+        for i in 0..p.frames {
+            let draw = [0, 4, 9, 15, 22, 34, 45, 54, 59, 71, 84, 95].contains(&i);
             let bytes = gpu.frame(&p, i, if draw { 512 } else { 0 })?;
             if draw {
                 let mut enc = png::Encoder::new(
@@ -28,7 +28,7 @@ pub fn run() -> Result<(), String> {
                     .unwrap();
             }
         }
-        let mut p = p;
+        let mut p = p.clone();
         let dest = dir.join(format!("FX_0{}.png", k + 1));
         let clip = output::render(&gpu, &p, &dest, Format::Animation, |_, _| true)?;
         assert!(!clip, "preset {} touches the frame", k);
@@ -40,33 +40,33 @@ pub fn run() -> Result<(), String> {
             start.elapsed()
         ));
         if k == 0 {
-            let mut test = p;
+            let mut test = p.clone();
             let t = std::time::Instant::now();
-            assert_eq!(gpu.cached_frames(&test), 60);
-            let cached = gpu.frame(&test, 15, 512)?;
+            assert_eq!(gpu.cached_frames(&test), p.frames);
+            let cached = gpu.frame(&test, 34, 512)?;
             let cached_time = t.elapsed();
             test.shading.sun = 70.;
             test.yaw = 45.;
             test.shading.billows = 1.4;
-            assert_eq!(gpu.cached_frames(&test), 60);
-            assert_ne!(gpu.frame(&test, 15, 512)?, cached);
-            test = p;
+            assert_eq!(gpu.cached_frames(&test), p.frames);
+            assert_ne!(gpu.frame(&test, 34, 512)?, cached);
+            test = p.clone();
             test.wind = 0.3;
             assert_eq!(gpu.cached_frames(&test), 0);
             gpu.clear_cache();
             let cold = std::time::Instant::now();
-            for i in 0..15 {
+            for i in 0..34 {
                 gpu.frame(&p, i, 0)?;
             }
-            let recalculated = gpu.frame(&p, 15, 512)?;
+            let recalculated = gpu.frame(&p, 34, 512)?;
             assert_eq!(cached, recalculated, "cached and recomputed frames differ");
             log.push_str(&format!(
-                "Frame 15: from reset {:?}, cached {:?}\n",
+                "Frame 34: from reset {:?}, cached {:?}\n",
                 cold.elapsed(),
                 cached_time
             ));
             for layer in 0..5 {
-                let mut trial = p;
+                let mut trial = p.clone();
                 trial.fx.wave = layer == 4;
                 trial.shading.show_fire = layer == 0;
                 trial.shading.show_smoke = layer == 1;
@@ -78,24 +78,24 @@ pub fn run() -> Result<(), String> {
                 output::still(&dir.join(format!("layer-{layer}.png")), 512, 512, &pixels)?;
             }
             // Shader and particle passes must sample the same frame as the graph.
-            let mut ring = p;
+            let mut ring = p.clone();
             ring.shading.show_fire = false;
             ring.shading.show_smoke = false;
             ring.shading.show_sparks = false;
             ring.curves[5] = crate::animation::Track::shape(&[(6, 0), (9, 180)]);
-            assert_eq!(gpu.cached_frames(&ring), 16);
+            assert_eq!(gpu.cached_frames(&ring), 35);
             assert!(gpu.frame(&ring, 6, 512)?.iter().all(|x| *x == 0));
             assert!(gpu.frame(&ring, 9, 512)?.chunks_exact(4).any(|x| x[3] > 80));
-            let mut single = p;
+            let mut single = p.clone();
             single.fx.enabled = [false; 2];
             single.shading.show_sparks = false;
             single.fx.wave = false;
-            let mut multiple = single;
+            let mut multiple = single.clone();
             multiple.fx.enabled = [true, true];
-            let mut two = multiple;
+            let mut two = multiple.clone();
             two.fx.enabled[1] = false;
             let mut samples = Vec::new();
-            for q in [single, two, multiple] {
+            for q in [single, two, multiple.clone()] {
                 assert_eq!(gpu.cached_frames(&q), 0);
                 let mut keys = Vec::new();
                 for i in 0..=29 {
@@ -108,7 +108,7 @@ pub fn run() -> Result<(), String> {
             }
             assert!(samples[0][0] == samples[1][0] && samples[0][1] != samples[1][1]);
             assert!(samples[1][1] == samples[2][1] && samples[1][2] != samples[2][2]);
-            let mut gated = multiple;
+            let mut gated = multiple.clone();
             gated.curves[14] = crate::animation::Track::shape(&[(0, 0), (10, 0), (12, 100)]);
             for i in 0..=15 {
                 let image = gpu.frame(&gated, i, if matches!(i, 8 | 15) { 256 } else { 0 })?;
@@ -170,12 +170,67 @@ pub fn run() -> Result<(), String> {
             }
         }
     }
+    // Cross the snapshot ring several times, including a burst beyond u8 frame indices.
+    let mut long = Project::preset(4);
+    long.resize(320);
+    long.size = 256;
+    long.fx.delay = [72, 262];
+    long.curves[0] = crate::animation::Track::shape(&[(0, 100), (240, 65), (268, 140), (300, 85)]);
+    long.curves[16] = crate::animation::Track::shape(&[(0, 100), (160, 45), (268, 120)]);
+    long.curves[5].set(270, 160, crate::animation::Ease::Hold);
+    assert!(long.valid());
+    let path = dir.join("long.json");
+    std::fs::write(&path, serde_json::to_vec(&long).unwrap()).unwrap();
+    assert_eq!(crate::editor::load_project(&path)?, long);
+    output::render(
+        &gpu,
+        &long,
+        &dir.join("long.png"),
+        Format::Animation,
+        |_, _| true,
+    )?;
+    let late = gpu.frame(&long, 270, 256)?;
+    assert!(late.chunks_exact(4).any(|px| px[3] > 190));
+    output::still(&dir.join("late.png"), 256, 256, &late)?;
+    long.first = 70;
+    long.last = 80;
+    output::render(
+        &gpu,
+        &long,
+        &dir.join("rewind.png"),
+        Format::Animation,
+        |_, _| true,
+    )?;
+    log.push_str("320 frames, late keys, stage at 262 and rewind passed.\n");
+    if std::env::args().any(|s| s == "--stress") {
+        let mut extreme = Project::preset(1);
+        extreme.resize(MAX_FRAMES);
+        extreme.fx.enabled[1] = true;
+        extreme.fx.delay[1] = 4080;
+        extreme.curves[0] = crate::animation::Track::shape(&[(0, 100), (4079, 90), (4086, 115)]);
+        let start = std::time::Instant::now();
+        for i in 0..MAX_FRAMES {
+            let bytes = gpu.frame(&extreme, i, if matches!(i, 4087 | 4095) { 256 } else { 0 })?;
+            if i == 4087 {
+                assert!(bytes.chunks_exact(4).any(|px| px[3] > 120));
+                output::still(&dir.join("late-4087.png"), 256, 256, &bytes)?;
+            }
+            if i == 4095 {
+                assert!(bytes.iter().all(|&x| x == 0));
+            }
+        }
+        log.push_str(&format!(
+            "4096 steps and late burst in {:?}\n",
+            start.elapsed()
+        ));
+    }
     // An optional previous release exercises real-world project migration.
-    if let Some(folder) = std::env::args_os().nth(2) {
+    if let Some(folder) = std::env::args_os().nth(2).filter(|v| v != "--stress") {
         for n in 1..=6 {
             let name = format!("FX_{n:02}.json");
             let legacy = crate::editor::load_project(&std::path::Path::new(&folder).join(name))?;
-            assert_eq!(legacy.version, 4);
+            assert_eq!(legacy.version, 5);
+            assert_eq!(legacy.frames, 60);
             output::render(
                 &gpu,
                 &legacy,

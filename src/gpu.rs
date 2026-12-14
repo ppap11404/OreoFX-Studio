@@ -1,8 +1,10 @@
-use crate::project::{FRAMES, Project};
-use std::cell::Cell;
+use crate::project::Project;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 use wgpu::*;
-const N: u32 = 144;
+const N: u32 = 192;
+// Even size preserves the solver's ping-pong parity on wrap.
+pub const CACHE: usize = 96;
 const MAX: u64 = 1024 * 1024 * 4;
 
 struct Kernel {
@@ -24,6 +26,7 @@ pub struct Gpu {
     uniform: Buffer,
     output: Buffer,
     staging: Buffer,
+    predict: [Kernel; 2],
     adv: [Kernel; 2],
     div: Kernel,
     jac: [Kernel; 2],
@@ -32,7 +35,7 @@ pub struct Gpu {
     render: Vec<Kernel>,
     blur: Kernel,
     composite: Kernel,
-    cached: Cell<Option<Project>>,
+    cached: RefCell<Option<Project>>,
     ready: Cell<usize>,
 }
 impl Gpu {
@@ -104,6 +107,7 @@ impl Gpu {
         let vel = flow();
         let tmp = flow();
         let inks = [flow(), flow()];
+        let predicted = flow();
         let volume_noise = tex(128, TextureFormat::Rgba8Unorm);
         let kernel = |name: &str, entries: &[(u32, BindingResource)]| {
             let pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -132,6 +136,17 @@ impl Gpu {
         let mut init_cmd = device.create_command_encoder(&Default::default());
         init.dispatch(&mut init_cmd, 32, 32);
         queue.submit([init_cmd.finish()]);
+        let predict = [0, 1].map(|i| {
+            kernel(
+                "predict",
+                &[
+                    (1, S(&sampler)),
+                    (2, T(&vel)),
+                    (3, T(&inks[i])),
+                    (5, T(&predicted)),
+                ],
+            )
+        });
         let adv = [0, 1].map(|i| {
             kernel(
                 "advect",
@@ -142,6 +157,7 @@ impl Gpu {
                     (3, T(&inks[i])),
                     (4, T(&tmp)),
                     (5, T(&inks[1 - i])),
+                    (14, T(&predicted)),
                     (10, T(&volume_noise)),
                     (11, S(&repeat)),
                 ],
@@ -171,7 +187,7 @@ impl Gpu {
         // Capture density, heat and advected tracers once. Render-only edits reuse these fields.
         let mut capture = Vec::new();
         let mut render = Vec::new();
-        for i in 0..FRAMES {
+        for i in 0..CACHE {
             let sample = tex(N, TextureFormat::Rgba8Unorm);
             capture.push(kernel(
                 "snapshot",
@@ -213,6 +229,7 @@ impl Gpu {
             uniform,
             output,
             staging,
+            predict,
             adv,
             div,
             jac,
@@ -222,22 +239,36 @@ impl Gpu {
             blur,
             composite,
             ready: Cell::new(0),
-            cached: Cell::new(None),
+            cached: RefCell::new(None),
         })
     }
     pub fn cached_frames(&self, p: &Project) -> usize {
-        if self.cached.get().is_some_and(|x| x.same_simulation(p)) {
+        if self
+            .cached
+            .borrow()
+            .as_ref()
+            .is_some_and(|x| x.same_simulation(p))
+        {
             self.ready.get()
         } else {
             0
         }
     }
     pub fn clear_cache(&self) {
-        self.cached.set(None);
+        self.cached.replace(None);
         self.ready.set(0);
+    }
+    // Before sequential traversal, rewind only if the requested start was evicted.
+    pub fn prepare(&self, p: &Project, first: usize) {
+        if self.cached_frames(p) > first + CACHE {
+            self.clear_cache();
+        }
     }
     pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
         let ready = self.cached_frames(p);
+        if width > 0 && i + CACHE < ready {
+            return Err("请从头重新计算已移出缓存的帧".into());
+        }
         if i < ready && width == 0 {
             return Ok(vec![]);
         }
@@ -251,25 +282,35 @@ impl Gpu {
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
         if i == ready {
             let g = N / 4;
+            if i > 0 {
+                self.predict[i % 2].dispatch(&mut e, g, g);
+            }
             self.adv[i % 2].dispatch(&mut e, g, g);
             self.div.dispatch(&mut e, g, g);
-            for j in 0..8 {
+            for j in 0..16 {
                 self.jac[j % 2].dispatch(&mut e, g, g);
             }
             self.project.dispatch(&mut e, g, g);
-            self.capture[i].dispatch(&mut e, g, g);
-            self.cached.set(Some(*p));
+            self.capture[i % CACHE].dispatch(&mut e, g, g);
+            if ready == 0 {
+                self.cached.replace(Some(p.clone()));
+            }
             self.ready.set(i + 1);
         }
         let bytes = u64::from(width).pow(2) * 4;
         if width > 0 {
-            self.render[i].dispatch(&mut e, width / 8, 1);
+            self.render[i % CACHE].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
             self.composite.dispatch(&mut e, width / 8, 1);
             e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
         }
         self.queue.submit([e.finish()]);
         if width == 0 {
+            if i % 12 == 11 {
+                self.device
+                    .poll(PollType::wait_indefinitely())
+                    .map_err(|e| e.to_string())?;
+            }
             return Ok(vec![]);
         }
         let slice = self.staging.slice(0..bytes);

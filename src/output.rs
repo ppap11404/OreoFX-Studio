@@ -59,7 +59,7 @@ pub fn render(
         return Err("工程参数无效".into());
     }
     let (first, last) = match fmt {
-        Format::Still(i) if i < FRAMES => (i, i),
+        Format::Still(i) if i < p.frames => (i, i),
         Format::Still(_) => return Err("帧号超出范围".into()),
         _ => (p.first, p.last),
     };
@@ -81,6 +81,7 @@ pub fn render(
         } else {
             None
         };
+        gpu.prepare(p, first);
         for i in 0..=last {
             if !progress(i.saturating_sub(first), count) {
                 return Err("已取消导出".into());

@@ -1,7 +1,14 @@
 use crate::animation::{Curves, Effects, SIM, Track};
 use serde::{Deserialize, Serialize};
 
-pub const FRAMES: usize = 60;
+pub const DEFAULT_FRAMES: usize = 96;
+pub const MAX_FRAMES: usize = 4096;
+fn legacy_frames() -> usize {
+    60
+}
+fn one() -> f32 {
+    1.
+}
 pub const PRESETS: [&str; 6] = [
     "橙焰爆发",
     "放射烟火",
@@ -56,10 +63,16 @@ impl Shading {
         style
     }
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub version: u32,
+    #[serde(default = "legacy_frames")]
+    pub frames: usize,
+    #[serde(default = "one")]
+    pub vortex: f32,
+    #[serde(default = "one")]
+    pub emission: f32,
     #[serde(default)]
     pub fx: Effects,
     #[serde(default)]
@@ -97,9 +110,12 @@ impl Default for Project {
 impl Project {
     pub fn preset(n: usize) -> Self {
         let mut p = Self {
-            version: 4,
+            version: 5,
+            frames: DEFAULT_FRAMES,
+            vortex: 1.,
+            emission: 1.,
             fx: Effects::default(),
-            curves: Curves::default(),
+            curves: crate::animation::tracks(),
             shading: Shading::default(),
             preset: n,
             seed: 297,
@@ -122,7 +138,7 @@ impl Project {
             fps: 30,
             size: 512,
             first: 0,
-            last: 59,
+            last: DEFAULT_FRAMES - 1,
         };
         match n {
             1 => {
@@ -180,14 +196,16 @@ impl Project {
         p.shading = Shading::for_color(p.flame);
         match n {
             1 => {
-                p.shading.sparks = 1.52;
+                p.shading.sparks = 1.28;
                 p.shading.glow = 1.05;
                 p.shading.warmth = 1.14;
                 p.shading.core = [255, 221, 144];
                 p.shading.ember = [181, 37, 7];
             }
             2 => {
-                p.shading.billows = 1.07;
+                p.shading.billows = 0.98;
+                p.zoom = 0.97;
+                p.shading.shadow = 0.84;
                 p.shading.sparks = 0.22;
             }
             3 => {
@@ -218,10 +236,13 @@ impl Project {
                 p.fx.intensity = 0.56;
                 p.fx.size = 1.04;
                 p.curves[0] =
-                    Track::shape(&[(0, 96), (5, 88), (11, 110), (16, 113), (22, 89), (28, 59)]);
+                    Track::shape(&[(0, 96), (5, 88), (11, 110), (16, 105), (22, 76), (28, 50)]);
             }
             2 => {
                 p.curves[0] = Track::default();
+                p.curves[38] = Track::shape(&[(0, 62), (15, 126), (31, 102), (67, 48)]);
+                p.curves[1] = Track::shape(&[(0, 96), (22, 90), (39, 64), (72, 38)]);
+                p.curves[16] = Track::shape(&[(0, 111), (20, 108), (50, 68), (92, 41)]);
             }
             3 => {
                 p.curves[0] = Track::default();
@@ -262,10 +283,36 @@ impl Project {
         }
         if self.version == 3 {
             self.fx = Effects::default();
-            self.curves = Curves::default();
+            self.curves = crate::animation::tracks();
             self.version = 4;
         }
+        if self.version == 4 && self.curves.len() == 20 {
+            self.curves
+                .resize_with(crate::animation::NAMES.len(), Track::default);
+            self.frames = 60;
+            self.version = 5;
+        }
+        if self.version == 4 && self.curves.len() == crate::animation::NAMES.len() {
+            self.version = 5;
+        }
         self
+    }
+    pub fn resize(&mut self, n: usize) {
+        let n = n.clamp(8, MAX_FRAMES);
+        if self.last == self.frames - 1 || self.last >= n {
+            self.last = n - 1;
+        }
+        self.first = self.first.min(self.last - 1);
+        self.frames = n;
+        self.fx.delay[1] = self.fx.delay[1].min(n - 2);
+        self.fx.delay[0] = self.fx.delay[0].min(self.fx.delay[1] - 1);
+    }
+    pub fn preview_size(&self) -> u32 {
+        match self.frames {
+            0..=256 => 512,
+            257..=1024 => 256,
+            _ => 128,
+        }
     }
     pub fn same_simulation(&self, b: &Self) -> bool {
         self.seed == b.seed
@@ -281,15 +328,27 @@ impl Project {
             && self.fx.delay == b.fx.delay
             && self.fx.gain == b.fx.gain
             && self.fx.scale == b.fx.scale
-            && self.curves[SIM..] == b.curves[SIM..]
+            && self.vortex == b.vortex
+            && self.emission == b.emission
+            && self
+                .curves
+                .iter()
+                .zip(&b.curves)
+                .enumerate()
+                .all(|(i, (a, b))| !crate::animation::simulation(i) || a == b)
     }
     pub fn valid(&self) -> bool {
-        self.version == 4
+        self.version == 5
+            && self.curves.len() == crate::animation::NAMES.len()
+            && (8..=MAX_FRAMES).contains(&self.frames)
+            && self.fx.delay[1] < self.frames - 1
+            && (0.0..=2.).contains(&self.vortex)
+            && (0.0..=2.).contains(&self.emission)
             && self.fx.valid()
             && self.preset < PRESETS.len()
             && self.seed <= 999999
             && self.first < self.last
-            && self.last < FRAMES
+            && self.last < self.frames
             && SIZES.contains(&self.size)
             && (6..=60).contains(&self.fps)
             && [
@@ -320,7 +379,7 @@ impl Project {
     }
     pub fn visual(mut self) -> Self {
         self.first = 0;
-        self.last = 59;
+        self.last = self.frames - 1;
         self.size = 512;
         self.fps = 30;
         self
@@ -365,7 +424,12 @@ impl Project {
         data.push(rgb(sh.ember, sh.warmth));
         data.push(rgb(sh.core, sh.glow));
         data.push([sh.breakup, sh.billows, sh.shadow, sh.sun.to_radians()]);
-        data.push([self.curves[SIM].sample(frame as f32) * 0.01, 0., 0., 0.]);
+        data.push([
+            self.emission * self.curves[SIM].sample(frame as f32) * 0.01,
+            self.vortex,
+            (self.frames - 1) as f32,
+            0.,
+        ]);
         data.push([
             if self.fx.wave { self.fx.intensity } else { 0. },
             self.fx.radius,
@@ -483,7 +547,7 @@ mod tests {
     #[test]
     fn shading_cache_key() {
         let a = Project::default();
-        let mut b = a;
+        let mut b = a.clone();
         b.flame = [128, 32, 18];
         b.shading.sun = 81.;
         b.yaw = -120.;
@@ -497,14 +561,38 @@ mod tests {
     #[test]
     fn legacy() {
         let a = Project::preset(4);
-        let mut raw = serde_json::to_value(a).unwrap();
+        let mut raw = serde_json::to_value(&a).unwrap();
         raw["version"] = 2.into();
         raw.as_object_mut().unwrap().remove("shading");
         let b = serde_json::from_value::<Project>(raw).unwrap().upgrade();
-        assert_eq!(b.version, 4);
+        assert_eq!(b.version, 5);
         assert!(b.valid());
         assert_eq!(a.flame, b.flame);
         assert_eq!(b.shading.sparks, 0.);
+    }
+    #[test]
+    fn dynamic_length() {
+        let mut p = Project::preset(4);
+        p.resize(MAX_FRAMES);
+        assert_eq!(p.last, 4095);
+        p.fx.delay = [170, 4078];
+        p.curves[25] = Track::shape(&[(1200, 65), (4095, 140)]);
+        assert!(p.valid());
+        let loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(p, loaded);
+        assert_eq!(loaded.evaluated(4095).fx.size, 1.4);
+        p.resize(8);
+        assert_eq!(p.fx.delay, [5, 6]);
+        assert!(p.valid());
+        p.resize(144);
+        p.first = 12;
+        p.last = 123;
+        p.resize(200);
+        assert_eq!((p.first, p.last), (12, 123));
+        p.resize(MAX_FRAMES);
+        assert_eq!(p.curves[25].percent(4095), 140);
+        p.frames = 4097;
+        assert!(!p.valid());
     }
     #[test]
     fn invalid_ranges() {

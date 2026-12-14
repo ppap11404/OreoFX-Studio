@@ -53,7 +53,7 @@ fn line(
     }
 }
 pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &mut [u8]) {
-    if p.shading.sparks == 0. || !p.shading.show_sparks || frame >= 59 || frame == 0 {
+    if p.shading.sparks == 0. || !p.shading.show_sparks || frame >= p.frames - 1 || frame == 0 {
         return;
     }
     for n in 0..3 {
@@ -62,7 +62,7 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
         if t <= 0. || gain <= 0. || t > 32. {
             continue;
         }
-        let end = smooth((59 - frame) as f32 / 8.);
+        let end = smooth((p.frames - 1 - frame) as f32 / 8.);
         let extension = 1. - (-0.137 * (t + 0.45)).exp();
         let (sa, ca) = p.yaw.to_radians().sin_cos();
         let (se, ce) = p.elevation.to_radians().sin_cos();

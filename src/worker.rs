@@ -12,7 +12,7 @@ use std::{
         mpsc::{Receiver, Sender, channel},
     },
 };
-pub const SIDE: u32 = 512;
+
 pub enum Job {
     Preview(u64, Project, usize),
     Export(Project, Format, PathBuf),
@@ -57,29 +57,34 @@ impl Worker {
                 let gpu = Gpu::new()?;
                 send(Reply::Adapter(gpu.name.clone()));
                 let mut make_cards = true;
-                for job in requests {
+                'jobs: for job in requests {
                     match job {
                         Job::Preview(rev, p, key) => {
                             if rev != revision.load(Relaxed) {
                                 continue;
                             }
-                            send(Reply::Cache(rev, gpu.cached_frames(&p)));
-                            // A short pass gives immediate feedback at the playhead before filling the timeline.
-                            for i in 0..=key {
-                                let bytes = gpu.frame(&p, i, if i == key { SIDE } else { 0 })?;
-                                if i == key {
-                                    if rev == revision.load(Relaxed) {
-                                        send(Reply::Frame(
-                                            rev,
-                                            i,
-                                            image(SIDE, &bytes),
-                                            output::border(&bytes, SIDE),
-                                        ));
-                                    } else {
-                                        send(Reply::Draft(image(SIDE, &bytes)));
-                                    }
+                            let side = p.preview_size();
+                            // Resolve the exact playhead first, even for keys beyond the ring.
+                            gpu.prepare(&p, key);
+                            let ready = gpu.cached_frames(&p);
+                            send(Reply::Cache(rev, ready.min(crate::gpu::CACHE)));
+                            for i in ready..key {
+                                if rev != revision.load(Relaxed) {
+                                    continue 'jobs;
                                 }
+                                gpu.frame(&p, i, 0)?;
                             }
+                            let bytes = gpu.frame(&p, key, side)?;
+                            if rev != revision.load(Relaxed) {
+                                send(Reply::Draft(image(side, &bytes)));
+                                continue;
+                            }
+                            send(Reply::Frame(
+                                rev,
+                                key,
+                                image(side, &bytes),
+                                output::border(&bytes, side),
+                            ));
                             if make_cards && revision.load(Relaxed) == rev {
                                 for n in 0..PRESETS.len() {
                                     let preset = Project::preset(n);
@@ -93,17 +98,18 @@ impl Worker {
                                 }
                                 make_cards = false;
                             }
-                            for i in 0..FRAMES {
+                            gpu.prepare(&p, 0);
+                            for i in 0..p.frames {
                                 if revision.load(Relaxed) != rev {
                                     break;
                                 }
-                                let data = gpu.frame(&p, i, if i == key { 0 } else { SIDE })?;
+                                let data = gpu.frame(&p, i, if i == key { 0 } else { side })?;
                                 if i != key {
                                     send(Reply::Frame(
                                         rev,
                                         i,
-                                        image(SIDE, &data),
-                                        output::border(&data, SIDE),
+                                        image(side, &data),
+                                        output::border(&data, side),
                                     ));
                                 }
                             }

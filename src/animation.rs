@@ -1,5 +1,5 @@
-//! A compact, copyable timeline for undo snapshots. JSON stores sparse keys.
-use crate::project::{FRAMES, Project};
+//! Sorted sparse keys keep long timelines and undo snapshots compact.
+use crate::project::{MAX_FRAMES, Project};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -9,90 +9,84 @@ pub enum Ease {
     Linear,
     Hold,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Key {
     frame: usize,
     percent: u16,
     ease: Ease,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(try_from = "Vec<Key>", into = "Vec<Key>")]
-pub struct Track([u16; FRAMES]);
-impl Default for Track {
-    fn default() -> Self {
-        Self([0; FRAMES])
-    }
-}
+pub struct Track(Vec<Key>);
 impl TryFrom<Vec<Key>> for Track {
     type Error = String;
-    fn try_from(keys: Vec<Key>) -> Result<Self, String> {
-        let mut t = Self::default();
-        for k in keys {
-            if k.frame >= FRAMES || k.percent > 200 || t.has(k.frame) {
-                return Err("关键帧越界或重复".into());
-            }
-            t.set(k.frame, k.percent, k.ease);
+    fn try_from(mut keys: Vec<Key>) -> Result<Self, String> {
+        keys.sort_by_key(|k| k.frame);
+        if keys
+            .iter()
+            .any(|k| k.frame >= MAX_FRAMES || k.percent > 200)
+            || keys.windows(2).any(|pair| pair[0].frame == pair[1].frame)
+        {
+            return Err("关键帧越界或重复".into());
         }
-        Ok(t)
+        Ok(Self(keys))
     }
 }
 impl From<Track> for Vec<Key> {
     fn from(t: Track) -> Self {
-        t.frames()
-            .map(|frame| Key {
-                frame,
-                percent: t.percent(frame),
-                ease: t.ease(frame),
-            })
-            .collect()
+        t.0
     }
 }
 impl Track {
+    fn lookup(&self, f: usize) -> Result<usize, usize> {
+        self.0.binary_search_by_key(&f, |k| k.frame)
+    }
     pub fn has(&self, f: usize) -> bool {
-        self.0[f] != 0
+        self.lookup(f).is_ok()
     }
     pub fn frames(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        (0..FRAMES).filter(|&f| self.has(f))
+        self.0.iter().map(|k| k.frame)
     }
-    pub fn set(&mut self, f: usize, v: u16, e: Ease) {
-        self.0[f] = 1 + v.min(200) + 256 * (e as u16);
+    pub fn set(&mut self, f: usize, v: u16, ease: Ease) {
+        let key = Key {
+            frame: f,
+            percent: v.min(200),
+            ease,
+        };
+        match self.lookup(f) {
+            Ok(i) => self.0[i] = key,
+            Err(i) => self.0.insert(i, key),
+        }
     }
     pub fn remove(&mut self, f: usize) {
-        self.0[f] = 0;
+        if let Ok(i) = self.lookup(f) {
+            self.0.remove(i);
+        }
     }
     pub fn ease(&self, f: usize) -> Ease {
-        match self.0[f] >> 8 {
-            1 => Ease::Linear,
-            2 => Ease::Hold,
-            _ => Ease::Smooth,
-        }
+        self.lookup(f).map_or(Ease::Smooth, |i| self.0[i].ease)
     }
     pub fn percent(&self, f: usize) -> u16 {
-        (self.0[f] & 255).saturating_sub(1)
+        self.lookup(f).map_or(0, |i| self.0[i].percent)
     }
     pub fn sample(&self, f: f32) -> f32 {
-        let mut last = None;
-        for k in self.frames() {
-            if f <= k as f32 {
-                let b = self.percent(k) as f32;
-                let Some(i) = last else { return b };
-                if f == k as f32 {
-                    return b;
-                }
-                let a = self.percent(i) as f32;
-                let u = (f - i as f32) / (k - i) as f32;
-                return a
-                    + (b - a)
-                        * match self.ease(i) {
-                            Ease::Linear => u,
-                            Ease::Hold => 0.,
-                            Ease::Smooth => u * u * (3. - 2. * u),
-                        };
-            }
-            last = Some(k);
+        let n = self.0.partition_point(|k| k.frame as f32 <= f);
+        if n == 0 {
+            return self.0.first().map_or(100., |k| k.percent as f32);
         }
-        last.map_or(100., |k| self.percent(k) as f32)
+        let a = &self.0[n - 1];
+        let Some(b) = self.0.get(n) else {
+            return a.percent as f32;
+        };
+        let u = (f - a.frame as f32) / (b.frame - a.frame) as f32;
+        a.percent as f32
+            + (b.percent as f32 - a.percent as f32)
+                * match a.ease {
+                    Ease::Linear => u,
+                    Ease::Hold => 0.,
+                    Ease::Smooth => u * u * (3. - 2. * u),
+                }
     }
     pub fn shape(points: &[(usize, u16)]) -> Self {
         let mut t = Self::default();
@@ -102,7 +96,7 @@ impl Track {
         t
     }
 }
-pub const NAMES: [&str; 20] = [
+pub const NAMES: [&str; 39] = [
     "火光",
     "烟量",
     "辉光",
@@ -123,9 +117,34 @@ pub const NAMES: [&str; 20] = [
     "翻滚",
     "放射",
     "侧风偏移",
+    "余热时长",
+    "光源方位偏移",
+    "自阴影",
+    "俯角偏移",
+    "垂直偏移",
+    "粒径",
+    "下坠",
+    "波环持续帧数",
+    "余烬亮度",
+    "中焰亮度",
+    "火芯亮度",
+    "烟色亮度",
+    "消散速度",
+    "张角",
+    "二段强度",
+    "二段规模",
+    "三段强度",
+    "三段规模",
+    "涡旋细节",
 ];
 pub const SIM: usize = 14;
-pub type Curves = [Track; NAMES.len()];
+pub type Curves = Vec<Track>;
+pub fn tracks() -> Curves {
+    vec![Track::default(); NAMES.len()]
+}
+pub fn simulation(i: usize) -> bool {
+    (SIM..20).contains(&i) || i >= 32
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,7 +159,7 @@ pub struct Effects {
     pub trail: f32,
     pub gravity: f32,
     pub enabled: [bool; 2],
-    pub delay: [u8; 2],
+    pub delay: [usize; 2],
     pub gain: [f32; 2],
     pub scale: [f32; 2],
 }
@@ -166,8 +185,8 @@ impl Default for Effects {
 impl Effects {
     pub fn valid(&self) -> bool {
         (5..=36).contains(&self.duration)
-            && (3..=43).contains(&self.delay[0])
-            && (self.delay[0] + 1..=44).contains(&self.delay[1])
+            && (3..MAX_FRAMES - 1).contains(&self.delay[0])
+            && (self.delay[0] + 1..MAX_FRAMES).contains(&self.delay[1])
             && self.gain.iter().all(|v| (0.01..=1.6).contains(v))
             && self.scale.iter().all(|v| (0.3..=1.2).contains(v))
             && [
@@ -200,7 +219,7 @@ impl Effects {
 }
 impl Project {
     pub fn evaluated(&self, frame: usize) -> Self {
-        let mut p = *self;
+        let mut p = self.clone();
         let k = |i: usize| self.curves[i].sample(frame as f32) * 0.01;
         p.fire *= k(0);
         p.smoke *= k(1);
@@ -220,7 +239,27 @@ impl Project {
         p.lift *= k(16);
         p.curl = (p.curl * k(17)).min(2.5);
         p.spikes = (p.spikes * k(18)).min(1.);
-        p.wind = (p.wind + k(19) - 1.).clamp(-1., 1.);
+        p.wind = (p.wind + (k(19) - 1.)).clamp(-1., 1.);
+        p.shading.warmth = (p.shading.warmth * k(20)).clamp(0.25, 2.);
+        p.shading.sun += (k(21) - 1.) * 180.;
+        p.shading.shadow *= k(22);
+        p.elevation = (p.elevation + (k(23) - 1.) * 90.).clamp(0., 90.);
+        p.offset += (k(24) - 1.) * 0.5;
+        p.fx.size *= k(25);
+        p.fx.gravity *= k(26);
+        p.fx.duration = (p.fx.duration as f32 * k(27)).round().max(1.) as u8;
+        let tint = |c: [u8; 3], i| c.map(|v| (v as f32 * k(i)).round() as u8);
+        p.shading.ember = tint(p.shading.ember, 28);
+        p.flame = tint(p.flame, 29);
+        p.shading.core = tint(p.shading.core, 30);
+        p.ash = tint(p.ash, 31);
+        p.decay *= k(32);
+        p.fx.fan = (p.fx.fan * k(33)).min(1.5);
+        for n in 0..2 {
+            p.fx.gain[n] *= k(34 + 2 * n);
+            p.fx.scale[n] = (p.fx.scale[n] * k(35 + 2 * n)).clamp(0.05, 1.4);
+        }
+        p.vortex *= k(38);
         p
     }
 }
@@ -248,7 +287,7 @@ mod tests {
         let raw = serde_json::to_string(&t).unwrap();
         assert_eq!(t, serde_json::from_str(&raw).unwrap());
         for bad in [
-            raw.replace("28", "60"),
+            raw.replace("28", "4096"),
             raw.replace("28,", "20,"),
             raw.replace("200", "201"),
         ] {
@@ -259,11 +298,11 @@ mod tests {
     fn cache_and_stages() {
         let p = Project::default();
         for i in 0..NAMES.len() {
-            let mut b = p;
+            let mut b = p.clone();
             b.curves[i].set(33, 0, Ease::Linear);
-            assert_eq!(p.same_simulation(&b), i < SIM);
+            assert_eq!(p.same_simulation(&b), !simulation(i));
         }
-        let mut b = p;
+        let mut b = p.clone();
         b.fx.delay = [20, 12];
         assert!(!b.valid());
         b.fx.delay = [12, 25];
