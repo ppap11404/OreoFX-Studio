@@ -23,6 +23,9 @@ pub struct Electric {
     pub glow: f32,
     pub speed: f32,
     pub count: f32,
+    pub cloud: f32,
+    pub occlusion: f32,
+    pub scatter: f32,
 }
 impl Default for Electric {
     fn default() -> Self {
@@ -42,6 +45,9 @@ impl Default for Electric {
             glow: 1.,
             speed: 1.,
             count: 12.,
+            cloud: 0.,
+            occlusion: 1.,
+            scatter: 1.,
         }
     }
 }
@@ -60,13 +66,16 @@ impl Electric {
             && (0.0..=6.).contains(&self.glow)
             && (0.0..=5.).contains(&self.speed)
             && (1.0..=32.).contains(&self.count)
+            && (0.0..=3.).contains(&self.cloud)
+            && (0.0..=4.).contains(&self.occlusion)
+            && (0.0..=6.).contains(&self.scatter)
     }
     pub fn active(&self) -> bool {
         self.enabled
             && self.power > 0.
             && self.width > 0.
             && self.count > 0.
-            && (self.ring > 0. || self.radial > 0. || self.shell > 0.)
+            && (self.ring > 0. || self.radial > 0. || self.shell > 0. || self.cloud > 0.)
     }
 }
 struct Random(u32);
@@ -79,10 +88,69 @@ impl Random {
         Vec3::new(self.unit(), self.unit(), self.unit()) * 2. - Vec3::ONE
     }
 }
-struct Canvas<'a> {
+// Two distinct ray depths keep a bright rear arc from erasing a nearer one.
+// The grid stores a square-root encoded world-space light field.
+pub const LIGHT_SIZE: u32 = 64;
+pub struct Discharge {
+    pub strands: Vec<[f32; 4]>,
+    pub field: Vec<u8>,
+}
+impl Discharge {
+    fn new(n: usize) -> Self {
+        Self {
+            strands: vec![[0.; 4]; n * n],
+            field: vec![0; LIGHT_SIZE.pow(3) as usize],
+        }
+    }
+    fn insert(&mut self, i: usize, z: f32, strength: f32) {
+        let pair = &mut self.strands[i];
+        if strength > pair[0] {
+            if (z - pair[1]).abs() > 0.025 {
+                pair[2] = pair[0];
+                pair[3] = pair[1];
+            }
+            pair[0] = strength;
+            pair[1] = z;
+        } else if strength > pair[2] && (z - pair[1]).abs() > 0.025 {
+            pair[2] = strength;
+            pair[3] = z;
+        }
+    }
+    fn light(&mut self, v: Vec3, power: f32) {
+        if power < 0.002 {
+            return;
+        }
+        let n = LIGHT_SIZE as usize;
+        let center = (v + Vec3::ONE) * (n as f32 * 0.5) - Vec3::splat(0.5);
+        let lo = (center - Vec3::splat(7.)).ceil().max(Vec3::ZERO).as_uvec3();
+        let hi = (center + Vec3::splat(8.))
+            .min(Vec3::splat(n as f32))
+            .max(Vec3::ZERO)
+            .as_uvec3();
+        let peak = power.sqrt() * 125.;
+        for z in lo.z..hi.z {
+            let dz = (z as f32 - center.z).powi(2);
+            for y in lo.y..hi.y {
+                let d2 = dz + (y as f32 - center.y).powi(2);
+                if d2 >= 49. {
+                    continue;
+                }
+                let row = (z as usize * n + y as usize) * n;
+                for x in lo.x..hi.x {
+                    let d = d2 + (x as f32 - center.x).powi(2);
+                    if d < 49. {
+                        let value = peak * (1. - d / 49.) / (1. + 0.155 * d);
+                        let k = row + x as usize;
+                        self.field[k] = self.field[k].max(value as u8);
+                    }
+                }
+            }
+        }
+    }
+}
+struct Canvas {
     e: Electric,
-    base: &'a [u8],
-    grid: Vec<f32>,
+    discharge: Discharge,
     n: usize,
     scale: f32,
     center: Vec2,
@@ -93,13 +161,24 @@ struct Canvas<'a> {
 fn polar(a: f32) -> Vec3 {
     Vec3::new(a.cos(), 0., a.sin())
 }
-impl Canvas<'_> {
+impl Canvas {
     fn project(&self, v: Vec3) -> Vec2 {
         self.center + Vec2::new(self.right.dot(v), -self.up.dot(v)) * self.scale
     }
     // Integrate thin strands over a pixel. Max prevents bright beads at joints.
     fn stroke(&mut self, a: Vec3, b: Vec3, width: f32, energy: f32) {
-        let depth = self.front.dot((a + b) * 0.5 - Vec3::Y * self.e.height);
+        let origin = Vec3::from(crate::mesh::ORIGIN);
+        let z = self.front.dot(a + origin);
+        let dz = self.front.dot(b - a);
+        if self.e.scatter > 0. {
+            let samples = (b.distance(a) * 38.).ceil().clamp(1., 12.) as usize;
+            for j in 0..samples {
+                self.discharge.light(
+                    origin + a.lerp(b, (j as f32 + 0.5) / samples as f32),
+                    energy * width.min(3.),
+                );
+            }
+        }
         let a = self.project(a);
         let b = self.project(b);
         let r = width.min(12.) * self.n as f32 / 1024.;
@@ -114,14 +193,13 @@ impl Canvas<'_> {
         for y in lo.y as usize..hi.y as usize {
             for x in lo.x as usize..hi.x as usize {
                 let v = Vec2::new(x as f32, y as f32) - a;
-                let f = (v - d * (v.dot(d) * norm).clamp(0., 1.)).length_squared() * falloff;
+                let t = (v.dot(d) * norm).clamp(0., 1.);
+                let f = (v - d * t).length_squared() * falloff;
                 if f > 3.5 {
                     continue;
                 }
                 let i = y * self.n + x;
-                let visible =
-                    1. - (-depth * 13.).clamp(0., 1.) * self.base[4 * i + 3] as f32 / 267.;
-                self.grid[i] = self.grid[i].max(intensity * (-f).exp() * visible);
+                self.discharge.insert(i, z + dz * t, intensity * (-f).exp());
             }
         }
     }
@@ -184,6 +262,27 @@ impl Canvas<'_> {
             let radius = e.radius * (0.965 + 0.066 * rng.unit());
             let span = radius * arc.min(1.);
             // Keep the three random streams independent of layer toggles.
+            // A short localized discharge, with a moving, intensely lit knot.
+            if e.cloud > 0. && e.shell_radius > 0. {
+                let mut storm = Random(rng.0 ^ 0x27b41e7d);
+                let pulse = (1. - age).powi(3);
+                let flash = e.power * e.cloud * pulse * (0.11 + storm.unit().powi(3) * 2.5);
+                let r = e.shell_radius;
+                let head = Vec3::Y * e.height
+                    + polar(angle) * r * (0.26 + 0.63 * storm.unit())
+                    + Vec3::Y * (storm.unit() - 0.5) * r * 0.87;
+                let drift = storm.jitter() * r * 0.19;
+                let at = head + drift * (phase.fract() - next as f32);
+                let length = drift.length().max(0.02);
+                self.bolt(
+                    &mut storm,
+                    |t| at + drift * (t - 0.42),
+                    length * 0.16,
+                    flash,
+                    1.28,
+                );
+                self.stroke(at, at, e.width * 2.55, flash * 1.93);
+            }
             let mut ground = Random(rng.0 ^ 0xc169436b);
             let mut contact = Random(rng.0 ^ 0x753a6c51);
             let knot = 0.09 + ground.unit().powi(2) * 1.82;
@@ -282,11 +381,8 @@ impl Halo {
         at(b) * (1. - f.y) + at((b + 1).min(self.n - 1)) * f.y
     }
 }
-pub fn draw(p: &Project, source: &Project, frame: usize, w: u32, pixels: &mut [u8]) {
+pub fn raster(p: &Project, source: &Project, frame: usize, w: u32) -> Discharge {
     let e = p.electric;
-    if !e.active() {
-        return;
-    }
     let n = w as usize;
     let (sa, ca) = p.yaw.to_radians().sin_cos();
     let (se, ce) = p.elevation.to_radians().sin_cos();
@@ -296,8 +392,7 @@ pub fn draw(p: &Project, source: &Project, frame: usize, w: u32, pixels: &mut [u
     let mut ink = Canvas {
         e,
         n,
-        base: pixels,
-        grid: vec![0.; n * n],
+        discharge: Discharge::new(n),
         right,
         up,
         front: right.cross(up),
@@ -316,8 +411,12 @@ pub fn draw(p: &Project, source: &Project, frame: usize, w: u32, pixels: &mut [u
     for id in 0..count {
         ink.group(p.seed, id, count, phase * 0.245);
     }
-    let core = ink.grid;
-    let mut mip = Halo::down(n, &core);
+    ink.discharge
+}
+// Bloom is built from the surviving strands only, after smoke extinction.
+pub fn composite(e: Electric, w: u32, core: &[f32], pixels: &mut [u8]) {
+    let n = w as usize;
+    let mut mip = Halo::down(n, core);
     while mip.n > 128 {
         mip = Halo::down(mip.n, &mip.data);
     }
@@ -349,7 +448,12 @@ mod tests {
     use super::*;
     fn render(p: &Project, f: usize) -> Vec<u8> {
         let mut bytes = vec![0; 128 * 128 * 4];
-        draw(&p.evaluated(f), p, f, 128, &mut bytes);
+        let sample = p.evaluated(f);
+        if sample.electric.active() {
+            let map = raster(&sample, p, f, 128);
+            let core = map.strands.iter().map(|p| p[0]).collect::<Vec<_>>();
+            composite(sample.electric, 128, &core, &mut bytes);
+        }
         bytes
     }
     #[test]
@@ -374,10 +478,15 @@ mod tests {
     fn independent_channels() {
         let mut p = Project::preset(0);
         p.electric.enabled = true;
-        for i in 0..3 {
-            let mut values = [0.; 3];
+        for i in 0..4 {
+            let mut values = [0.; 4];
             values[i] = 1.;
-            [p.electric.ring, p.electric.radial, p.electric.shell] = values;
+            [
+                p.electric.ring,
+                p.electric.radial,
+                p.electric.shell,
+                p.electric.cloud,
+            ] = values;
             assert!(render(&p, 6).iter().any(|v| *v > 140));
         }
         p.electric.count = 33.;

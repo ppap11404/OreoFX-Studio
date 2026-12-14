@@ -3,7 +3,7 @@
 struct Settings {
     time: vec4f, motion: vec4f, camera: vec4f, flame: vec4f, ash: vec4f, look: vec4f,
     ember:vec4f, core:vec4f, pyro:vec4f, accents:vec4f,
-    wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f
+    wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var filt: sampler;
@@ -26,6 +26,8 @@ struct Settings {
 @group(0) @binding(17) var history:texture_3d<f32>;
 @group(0) @binding(18) var historyOut:texture_storage_3d<rgba16float,write>;
 @group(0) @binding(19) var packedHistory:texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(21) var<storage,read> strands:array<vec4f>;
+@group(0) @binding(22) var arcField:texture_3d<f32>;
 @group(0) @binding(20) var<storage,read> cells:array<u32>;
 const N=GRID_SIZE;
 fn occupied(p:vec3i)->bool{
@@ -368,6 +370,11 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let sun=vec3f(sin(u.pyro.w)*0.72,0.694,cos(u.pyro.w)*0.72);
     let start=(right*uv.x-up*(uv.y-u.camera.w))/u.camera.z;
     var alpha=0.;var rgb=vec3f(0);
+    let pixel=id.x+id.y*n;
+    let arcing=u.arcOptions.x>0.;
+    var strand=vec4f(0.);
+    if arcing{strand=strands[pixel];}
+    var transmission=vec2f(1.);
     let stepSize=select(0.0068,0.0043,n>=512u)*min(1.15,210./f32(N));
     let seed=(u.time.z%127.)*0.223;
     let finish=u.accents.z;
@@ -473,6 +480,21 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let color=(soot*smoke*21.+hot*glowEdge*burning*24.)/ext;
         let a=(1.-alpha)*(1.-exp(-ext*stepSize));
         rgb+=a*color;alpha+=a;
+        if arcing{
+            // Integrate only the path in front of each filament. Both share
+            // the volume ray's world origin, basis and jittered step length.
+            transmission=select(transmission,vec2f(1.-alpha),vec2f(dist+stepSize)>=strand.yw);
+            if u.arcTint.w>0. && smoke>0.{
+                let light=textureSampleLevel(arcField,filt,p*0.5+0.5,0.).r;
+                let tint=u.arcTint.rgb*u.arcTint.rgb;
+                let cool=tint+vec3f(0.18*light*light);
+                rgb+=a*(smoke*21./ext)*cool*(light*light*4.2*u.arcTint.w);
+            }
+        }
+    }
+    if arcing{
+        let energy=strand.xz*pow(max(vec2f(0.00001),transmission),vec2f(u.arcOptions.y));
+        image[pixel+n*n]=bitcast<u32>(max(energy.x,energy.y));
     }
     // Ground plane projected through the same camera. The opaque volume occludes
     // the rear arc. Vary the dust front in world space so it follows the camera.

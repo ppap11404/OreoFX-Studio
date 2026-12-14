@@ -456,22 +456,68 @@ impl Editor {
             .add_filter("Oreo FX 工程", &["json"])
             .pick_file()
         {
-            match load_project(&path) {
-                Ok(p) => {
-                    self.p = p.clone();
-                    self.saved = p;
-                    if self.p.electric.enabled {
-                        self.tab = 5;
-                        self.seek(self.p.frames / 3);
-                    } else {
-                        self.seek(10);
+            self.open_path(path);
+        }
+    }
+    fn open_path(&mut self, path: PathBuf) {
+        if self.loading.is_some()
+            || self.progress.is_some()
+            || self.pack.as_ref().is_some_and(Pack::saving)
+        {
+            self.status = "请等转换或导出结束后再打开工程".into();
+            return;
+        }
+        let p = match load_project(&path) {
+            Ok(p) => p,
+            Err(err) => {
+                self.status = err;
+                return;
+            }
+        };
+        self.playing = false;
+        if self.p != self.saved {
+            use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
+            match MessageDialog::new()
+                .set_title("切换工程")
+                .set_description(
+                    "当前工程有未保存的修改。打开新工程前保存吗？\n选择“否”会放弃当前修改。",
+                )
+                .set_buttons(MessageButtons::YesNoCancel)
+                .show()
+            {
+                MessageDialogResult::Yes => {
+                    self.save();
+                    if self.p != self.saved {
+                        return;
                     }
-                    self.file = Some(path);
-                    self.status = "已打开工程".into();
+                    if self.file.as_ref() == Some(&path) {
+                        return;
+                    }
                 }
-                Err(e) => self.status = e,
+                MessageDialogResult::No => {}
+                _ => return,
             }
         }
+        self.p = p.clone();
+        self.saved = p;
+        self.pack = None;
+        self.curve = Default::default();
+        self.history.clear();
+        self.redo.clear();
+        self.pending = None;
+        self.output = None;
+        self.config.clear();
+        self.last = None;
+        if self.p.electric.enabled {
+            self.tab = 5;
+            self.seek(self.p.frames / 3);
+        } else {
+            self.tab = 0;
+            self.seek(10);
+        }
+        self.status = format!("已打开工程  {}", path.display());
+        self.file = Some(path);
+        self.refresh();
     }
     fn export(&mut self) {
         if self.loading.is_some() {
@@ -921,18 +967,19 @@ impl Editor {
             });
             ui.horizontal(|ui| {
                 for (name, values) in [
-                    ("复合", [1., 0.8, 0.9]),
-                    ("电环", [1., 0., 0.]),
-                    ("落雷", [0., 1., 0.]),
-                    ("电球", [0., 0., 1.]),
+                    ("复合", [1., 0.8, 0.9, 0.]),
+                    ("电环", [1., 0., 0., 0.]),
+                    ("落雷", [0., 1., 0., 0.]),
+                    ("电球", [0., 0., 1., 0.]),
+                    ("云闪", [0., 0., 0., 1.]),
                 ] {
                     if ui
                         .button(name)
-                        .on_hover_text("启用电流并设置三类电弧的强度，保留现有曲线")
+                        .on_hover_text("启用电流并设置四类电弧的强度，保留现有曲线")
                         .clicked()
                     {
                         e.enabled = true;
-                        [e.ring, e.radial, e.shell] = values;
+                        [e.ring, e.radial, e.shell, e.cloud] = values;
                     }
                 }
             });
@@ -941,6 +988,15 @@ impl Editor {
             controls.slider(ui, 43, "地面电环", &mut e.ring, d.ring, 0., 3.);
             controls.slider(ui, 44, "落地电弧", &mut e.radial, d.radial, 0., 3.);
             controls.slider(ui, 45, "球面游丝", &mut e.shell, d.shell, 0., 3.);
+            controls.slider(ui, 56, "云内闪电", &mut e.cloud, d.cloud, 0., 3.);
+            title(ui, "烟雾与电光");
+            controls.slider(ui, 57, "烟雾遮挡", &mut e.occlusion, d.occlusion, 0., 4.);
+            controls.slider(ui, 58, "云内透光", &mut e.scatter, d.scatter, 0., 6.);
+            ui.label(
+                RichText::new("遮挡越高，越难看清烟后的电弧。透光控制附近烟团的亮度。")
+                    .size(12.)
+                    .color(MUTED),
+            );
             title(ui, "空间位置");
             controls.slider(ui, 46, "电环半径", &mut e.radius, d.radius, 0., 3.);
             controls.slider(ui, 47, "球心高度", &mut e.height, d.height, 0., 2.);
@@ -1430,7 +1486,17 @@ impl Editor {
                 .map(|f| f.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        if !files.is_empty() && !self.pack.as_ref().is_some_and(Pack::saving) {
+        let project_drop = files.iter().any(|p| {
+            p.extension()
+                .is_some_and(|v| v.eq_ignore_ascii_case("json"))
+        });
+        if project_drop {
+            if files.len() == 1 {
+                self.open_path(files[0].clone());
+            } else {
+                self.status = "请单独拖入一个 JSON 工程文件".into();
+            }
+        } else if !files.is_empty() && !self.pack.as_ref().is_some_and(Pack::saving) {
             self.playing = false;
             if let Some(path) = files.iter().find(|p| {
                 p.extension().is_some_and(|v| {
@@ -1442,6 +1508,7 @@ impl Editor {
                 self.pack = Some(Pack::open(files, self.p.fps));
             }
         }
+        let revision_before = self.revision;
         let before = self.p.clone();
         self.poll_mesh();
         let active = self.pack.is_none();
@@ -1503,7 +1570,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.1.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.2.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1645,7 +1712,7 @@ impl Editor {
         CentralPanel::default()
             .frame(frame().fill(BASE))
             .show(root, |ui| self.canvas(ui));
-        if self.p != before && !undo && !redo {
+        if self.revision == revision_before && self.p != before && !undo && !redo {
             self.pending.get_or_insert(before.clone());
         }
         if !ctx.input(|i| i.pointer.any_down())
@@ -1658,13 +1725,46 @@ impl Editor {
                 self.history.remove(0);
             }
         }
-        if before.visual() != self.p.clone().visual() {
+        if self.revision == revision_before && before.visual() != self.p.clone().visual() {
             self.refresh();
         }
         if let Some(pack) = &mut self.pack
             && !pack.ui(&ctx, BG[self.bg])
         {
             self.pack = None;
+        }
+        let hint = ctx.input(|i| {
+            let files = &i.raw.hovered_files;
+            files
+                .iter()
+                .any(|f| {
+                    f.path
+                        .as_ref()
+                        .and_then(|p| p.extension())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                })
+                .then_some(if files.len() == 1 {
+                    "松开以打开工程"
+                } else {
+                    "请单独拖入一个 JSON 工程文件"
+                })
+        });
+        if let Some(hint) = hint {
+            let pen = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("drop-project")));
+            let rect = ctx.content_rect();
+            pen.rect_filled(rect, 0, Color32::from_black_alpha(124));
+            pen.rect_filled(
+                Rect::from_center_size(rect.center(), vec2(330., 62.)),
+                10,
+                PANEL,
+            );
+            pen.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                hint,
+                FontId::proportional(18.),
+                HOT,
+            );
         }
         if self.shot.is_some() {
             if !self.requested
@@ -1719,6 +1819,62 @@ impl eframe::App for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn project_drops() {
+        #[derive(Debug)]
+        struct File(PathBuf);
+        impl DroppedFile for File {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                std::fs::read(&self.0).map_err(|err| err.to_string())
+            }
+        }
+        let ctx = Context::default();
+        let mut p = Project::default();
+        p.grid = 128;
+        let mut app = Editor::new(&ctx, None, p.clone(), None);
+        let dir = std::env::temp_dir().join(format!("oreofx-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("闪电风暴.JSON");
+        let bad = dir.join("bad.json");
+        let mut incoming = p.clone();
+        incoming.resize(39);
+        incoming.electric.enabled = true;
+        std::fs::write(&good, serde_json::to_vec(&incoming).unwrap()).unwrap();
+        std::fs::write(&bad, b"not JSON").unwrap();
+        let drop_files = |app: &mut Editor, paths: &[&PathBuf]| {
+            let mut raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+                ..Default::default()
+            };
+            for path in paths {
+                raw.dropped_files
+                    .push(std::sync::Arc::new(File(path.to_path_buf())));
+            }
+            let _ = ctx.run_ui(raw, |ui| app.layout(ui));
+        };
+        drop_files(&mut app, &[&good, &bad]);
+        assert_eq!(app.p, p);
+        assert!(app.pack.is_none());
+        app.playing = true;
+        app.history.push(p.clone());
+        let rev = app.revision;
+        drop_files(&mut app, &[&good]);
+        assert_eq!(app.file.as_ref(), Some(&good));
+        assert_eq!(app.p, incoming);
+        assert_eq!(app.saved, incoming);
+        assert!(app.history.is_empty() && !app.playing);
+        assert_eq!((app.tab, app.playhead, app.frames.len()), (5, 13, 39));
+        assert!(app.revision > rev);
+        app.p.fire = 0.23;
+        drop_files(&mut app, &[&bad]);
+        assert_eq!(app.p.fire, 0.23);
+        assert_eq!(app.file.as_ref(), Some(&good));
+        assert!(app.pack.is_none());
+    }
     #[test]
     #[ignore = "requires a GPU"]
     fn interaction() {

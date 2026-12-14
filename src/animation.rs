@@ -99,7 +99,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 56] = [
+pub const NAMES: [&str; 59] = [
     "火光",
     "烟量",
     "辉光",
@@ -156,6 +156,9 @@ pub const NAMES: [&str; 56] = [
     "跳动速率",
     "电弧组数",
     "电流颜色",
+    "云内闪电",
+    "烟雾遮挡",
+    "云内透光",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -297,6 +300,9 @@ impl Project {
         p.electric.speed *= k(53);
         p.electric.count *= k(54);
         p.electric.color = tint(p.electric.color, 55);
+        p.electric.cloud *= k(56);
+        p.electric.occlusion *= k(57);
+        p.electric.scatter *= k(58);
         p
     }
 }

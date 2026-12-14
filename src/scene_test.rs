@@ -179,3 +179,53 @@ fn gpu_scene() -> Result<(), String> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "requires a GPU"]
+fn arc_depth_and_scattering() -> Result<(), String> {
+    let mut p = Project::preset(0);
+    p.grid = 128;
+    p.fx.wave = false;
+    p.shading.show_sparks = false;
+    p.shading.show_fire = false;
+    p.smoke = 5.;
+    p.curves[1] = Default::default();
+    let g = Gpu::new(128)?;
+    for i in 0..14 {
+        g.frame(&p, i, 0)?;
+    }
+    let base = g.frame(&p, 14, 256)?;
+    p.electric.enabled = true;
+    p.electric.ring = 0.;
+    p.electric.shell = 0.;
+    p.electric.radial = 0.;
+    p.electric.cloud = 2.;
+    p.electric.count = 18.;
+    p.electric.height = 0.13;
+    p.electric.shell_radius = 0.15;
+    p.electric.scatter = 0.;
+    p.electric.occlusion = 0.;
+    let free = g.frame(&p, 14, 256)?;
+    p.electric.occlusion = 2.;
+    let covered = g.frame(&p, 14, 256)?;
+    p.electric.scatter = 2.;
+    let lit = g.frame(&p, 14, 256)?;
+    let delta = |frame: &[u8]| {
+        frame
+            .iter()
+            .zip(&base)
+            .map(|(a, b)| a.abs_diff(*b) as usize)
+            .sum::<usize>()
+    };
+    assert!(delta(&free) > delta(&covered));
+    assert!(delta(&lit) > delta(&covered));
+    assert_eq!(g.cached_frames(&p), 15);
+    p.shading.show_smoke = false;
+    let empty = g.frame(&p, 14, 256)?;
+    p.electric.scatter = 0.;
+    p.electric.occlusion = 0.;
+    assert_eq!(empty, g.frame(&p, 14, 256)?);
+    p.electric.enabled = false;
+    p.shading.show_smoke = true;
+    assert_eq!(base, g.frame(&p, 14, 256)?);
+    Ok(())
+}

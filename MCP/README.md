@@ -1,4 +1,4 @@
-# Oreo FX Studio 1.1 · AI 接入
+# Oreo FX Studio 1.2 · AI 接入
 
 程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 需要 Blender。可先让 AI 执行一条具体的任务。
 
@@ -52,3 +52,5 @@ compare_reference 对比图片第一帧和当前渲染的可见边界、平均�
 ## 电流
 
 用 `parameter_list` 查询 `electric.*`。用 `parameter_set` 设置 `electric.enabled` 为 true，再通过 `curve_set` 调整 `electric.radius` 和 `electric.power`。启用后 `render_layers` 增加独立的 electric 层。完整工程见便携包 Examples 下的 IonBloom.json，使用前将工程复制到 MCP 工作区内。
+
+云内闪电示例见 `Examples/StormBank.json`。设置 `electric.cloud` 控制短弧，`electric.occlusion` 控制烟火对弧线的遮挡，`electric.scatter` 控制烟团受光。这三项都可以打关键帧。检查遮挡与透光时应使用联合预览或 render_animation。单独的 electric 层不含前方烟雾。

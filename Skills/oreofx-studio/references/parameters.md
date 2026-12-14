@@ -20,3 +20,5 @@
 ```json
 {"name":"parameter_set","arguments":{"values":{"electric.enabled":true,"electric.ring":1.3,"electric.radial":0.8,"electric.shell":0.65,"electric.color":[50,161,255]}}}
 ```
+
+1.2 新增云内放电。先确认 parameter_list 包含 electric.cloud、electric.occlusion 和 electric.scatter。只需要云缝短闪时将 ring、radial 和 shell 调到 0，cloud 设为 1.3，通过 height 和 shell_radius 把短弧分布在烟内。occlusion 控制电弧前方的烟火遮挡，scatter 控制放电点照亮附近烟雾的程度。两者分别调节，检查时保持烟雾开启。看联合渲染，分层输出无法单独重现相互遮挡和透光。

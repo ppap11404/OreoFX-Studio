@@ -35,6 +35,9 @@
     ]
   },
   "electric": {
+    "cloud": 0.0,
+    "occlusion": 1.0,
+    "scatter": 1.0,
     "enabled": false,
     "color": [
       50,
@@ -153,6 +156,9 @@
         "ease": "Smooth"
       }
     ],
+    [],
+    [],
+    [],
     [],
     [],
     [],

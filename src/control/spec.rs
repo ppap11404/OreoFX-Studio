@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-pub const PARAMS: [&str; 56] = [
+pub const PARAMS: [&str; 59] = [
     "fire",
     "smoke",
     "shading.glow",
@@ -57,6 +57,9 @@ pub const PARAMS: [&str; 56] = [
     "electric.speed",
     "electric.count",
     "electric.color",
+    "electric.cloud",
+    "electric.occlusion",
+    "electric.scatter",
 ];
 pub const EXTRA: [&str; 10] = [
     "seed",
@@ -78,7 +81,7 @@ pub fn parameters(p: &Project) -> Value {
     plain.scene = Default::default();
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
-    let bounds: [(f64, f64); 56] = [
+    let bounds: [(f64, f64); 59] = [
         (0., 8.),
         (0., 10.),
         (0., 10.),
@@ -135,6 +138,9 @@ pub fn parameters(p: &Project) -> Value {
         (0., 5.),
         (1., 32.),
         (0., 255.),
+        (0., 3.),
+        (0., 4.),
+        (0., 6.),
     ];
     let more = [
         "随机种子",

@@ -16,7 +16,7 @@ pub fn cache_slots(grid: u32) -> usize {
 }
 pub fn memory_gib(grid: u32) -> f32 {
     // Eight RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
-    ((76 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.05) as f32
+    ((76 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.075) as f32
 }
 const MAX: u64 = 1024 * 1024 * 4;
 
@@ -42,6 +42,8 @@ pub struct Gpu {
     mask: RefCell<crate::mesh::Mask>,
     mask_key: RefCell<Option<(Vec<crate::mesh::Collider>, usize, u16)>>,
     output: Buffer,
+    strands: Buffer,
+    discharge: Texture,
     staging: Buffer,
     predict: [Kernel; 2],
     adv: [Kernel; 2],
@@ -99,8 +101,25 @@ impl Gpu {
             4 + u64::from(grid).pow(3) * 9 / 8,
             BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
-        let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
-        let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
+        let output = buf(2 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let staging = buf(2 * MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
+        let strands = buf(4 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_DST);
+        let dim = crate::electric::LIGHT_SIZE;
+        let discharge = device.create_texture(&TextureDescriptor {
+            label: Some("Arc radiance"),
+            size: Extent3d {
+                width: dim,
+                height: dim,
+                depth_or_array_layers: dim,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D3,
+            format: TextureFormat::R8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let glow_volume = discharge.create_view(&Default::default());
         let scalar = || buf(u64::from(grid).pow(3) * 4, BufferUsages::STORAGE);
         let pressures = [scalar(), scalar()];
         let divergence = scalar();
@@ -259,6 +278,9 @@ impl Gpu {
                     (10, T(&volume_noise)),
                     (11, S(&repeat)),
                     (12, lighting.as_entire_binding()),
+                    (8, output.as_entire_binding()),
+                    (21, strands.as_entire_binding()),
+                    (22, T(&glow_volume)),
                 ],
             ));
         }
@@ -289,6 +311,8 @@ impl Gpu {
             mask: RefCell::new(crate::mesh::Mask::bake(None, grid as usize, 0, 30)),
             mask_key: RefCell::new(None),
             output,
+            strands,
+            discharge,
             staging,
             predict,
             adv,
@@ -387,11 +411,31 @@ impl Gpu {
             self.ready.set(i + 1);
         }
         let bytes = u64::from(width).pow(2) * 4;
+        let electric = sample.electric.active();
+        let transfer = if electric { 2 * bytes } else { bytes };
         if width > 0 {
+            if electric {
+                let map = crate::electric::raster(&sample, p, i, width);
+                self.queue
+                    .write_buffer(&self.strands, 0, bytemuck::cast_slice(&map.strands));
+                if sample.electric.scatter > 0. {
+                    let dim = crate::electric::LIGHT_SIZE;
+                    self.queue.write_texture(
+                        self.discharge.as_image_copy(),
+                        &map.field,
+                        TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(dim),
+                            rows_per_image: Some(dim),
+                        },
+                        self.discharge.size(),
+                    );
+                }
+            }
             self.render[i % slots].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
             self.composite.dispatch(&mut e, width / 8, 1);
-            e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
+            e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, transfer);
         }
         self.queue.submit([e.finish()]);
         if width == 0 {
@@ -402,7 +446,7 @@ impl Gpu {
             }
             return Ok(vec![]);
         }
-        let slice = self.staging.slice(0..bytes);
+        let slice = self.staging.slice(0..transfer);
         let (tx, rx) = mpsc::channel();
         slice.map_async(MapMode::Read, move |r| {
             let _ = tx.send(r);
@@ -426,7 +470,16 @@ impl Gpu {
             &mut bytes,
             &self.mask.borrow(),
         );
-        crate::electric::draw(&sample, p, i, width, &mut bytes);
+        if electric {
+            let len = bytes.len() / 2;
+            let (rgba, values) = bytes.split_at_mut(len);
+            let core = values
+                .chunks_exact(4)
+                .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+                .collect::<Vec<_>>();
+            crate::electric::composite(sample.electric, width, &core, rgba);
+            bytes.truncate(len);
+        }
         Ok(bytes)
     }
 }
