@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v1.0.0-win64"
+name = "OreoFX-Studio-v1.1.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -19,6 +19,8 @@ print(root, flush=True)
 for line in (root / "SHA256.txt").read_text("ascii").splitlines():
     digest, rel = line.split("  ", 1)
     assert hashlib.sha256((root / rel).read_bytes()).hexdigest().lower() == digest.lower(), rel
+ion = json.loads((root / "Examples/IonBloom.json").read_bytes())
+assert ion['electric']['enabled'] and len(ion['curves']) == 56 and ion['frames'] == 79
 exe = root / "OreoFX-MCP.exe"
 
 

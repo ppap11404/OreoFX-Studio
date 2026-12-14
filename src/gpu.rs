@@ -426,6 +426,7 @@ impl Gpu {
             &mut bytes,
             &self.mask.borrow(),
         );
+        crate::electric::draw(&sample, p, i, width, &mut bytes);
         Ok(bytes)
     }
 }

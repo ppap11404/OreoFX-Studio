@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-pub const PARAMS: [&str; 42] = [
+pub const PARAMS: [&str; 56] = [
     "fire",
     "smoke",
     "shading.glow",
@@ -43,8 +43,22 @@ pub const PARAMS: [&str; 42] = [
     "variation",
     "scatter",
     "depth",
+    "electric.power",
+    "electric.ring",
+    "electric.radial",
+    "electric.shell",
+    "electric.radius",
+    "electric.height",
+    "electric.shell_radius",
+    "electric.width",
+    "electric.roughness",
+    "electric.branches",
+    "electric.glow",
+    "electric.speed",
+    "electric.count",
+    "electric.color",
 ];
-pub const EXTRA: [&str; 9] = [
+pub const EXTRA: [&str; 10] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -54,6 +68,7 @@ pub const EXTRA: [&str; 9] = [
     "shading.show_fire",
     "shading.show_smoke",
     "shading.show_sparks",
+    "electric.enabled",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -63,7 +78,7 @@ pub fn parameters(p: &Project) -> Value {
     plain.scene = Default::default();
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
-    let bounds: [(f64, f64); 42] = [
+    let bounds: [(f64, f64); 56] = [
         (0., 8.),
         (0., 10.),
         (0., 10.),
@@ -106,6 +121,20 @@ pub fn parameters(p: &Project) -> Value {
         (0., 5.),
         (0., 5.),
         (0., 5.),
+        (0., 8.),
+        (0., 3.),
+        (0., 3.),
+        (0., 3.),
+        (0., 3.),
+        (0., 2.),
+        (0., 2.),
+        (0.1, 6.),
+        (0., 3.),
+        (0., 3.),
+        (0., 6.),
+        (0., 5.),
+        (1., 32.),
+        (0., 255.),
     ];
     let more = [
         "随机种子",
@@ -117,29 +146,32 @@ pub fn parameters(p: &Project) -> Value {
         "显示火焰",
         "显示烟雾",
         "显示粒子",
+        "启用电流",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
         let path = ptr(k);
         let current = now.pointer(&path).unwrap();
-        let range = match i {
-            0..42 => json!(bounds[i]),
-            42 => json!([0, 999999]),
-            46 => json!([3, p.fx.delay[1] - 1]),
-            47 => json!([p.fx.delay[0] + 1, p.frames - 2]),
-            _ => Value::Null,
+        let range = match *k {
+            "seed" => json!([0, 999999]),
+            "fx.delay.0" => json!([3, p.fx.delay[1] - 1]),
+            "fx.delay.1" => json!([p.fx.delay[0] + 1, p.frames - 2]),
+            _ => json!(bounds.get(i)),
         };
-        let ty = match i {
-            27 | 42 | 46 | 47 => "integer",
-            28..=31 => "rgb",
-            43..=45 | 48.. => "boolean",
-            _ => "number",
+        let ty = if current.is_boolean() {
+            "boolean"
+        } else if current.is_array() {
+            "rgb"
+        } else if matches!(*k, "seed" | "fx.duration" | "fx.delay.0" | "fx.delay.1") {
+            "integer"
+        } else {
+            "number"
         };
         let name = crate::animation::NAMES
             .get(i)
             .copied()
-            .unwrap_or_else(|| more[i - 42]);
-        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<42,"simulation":if i<42{crate::animation::simulation(i)}else{matches!(i,42|44..=47)}});
+            .unwrap_or_else(|| more[i - PARAMS.len()]);
+        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1")}});
     }
     map
 }

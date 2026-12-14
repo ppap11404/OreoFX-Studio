@@ -34,6 +34,27 @@
       0.58
     ]
   },
+  "electric": {
+    "enabled": false,
+    "color": [
+      50,
+      158,
+      255
+    ],
+    "power": 1.0,
+    "ring": 1.0,
+    "radial": 0.8,
+    "shell": 0.9,
+    "radius": 0.62,
+    "height": 0.32,
+    "shell_radius": 0.24,
+    "width": 1.2,
+    "roughness": 1.0,
+    "branches": 1.0,
+    "glow": 1.0,
+    "speed": 1.0,
+    "count": 12.0
+  },
   "curves": [
     [
       {
@@ -132,6 +153,20 @@
         "ease": "Smooth"
       }
     ],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
     [],
     [],
     []

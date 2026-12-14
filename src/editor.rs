@@ -299,6 +299,8 @@ impl Editor {
             last: None,
             playhead: if shot.is_some() && std::env::args().any(|v| v == "--curves") {
                 12
+            } else if p.electric.enabled {
+                p.frames / 3
             } else {
                 10usize
             }
@@ -308,7 +310,11 @@ impl Editor {
             tick: Instant::now(),
             bg: 0,
             ground: std::env::args().any(|v| v == "--ground"),
-            tab: if std::env::args().any(|s| s == "--scene") {
+            tab: if std::env::args().any(|s| s == "--electric")
+                || (p.electric.enabled && !std::env::args().any(|s| s == "--scene"))
+            {
+                5
+            } else if std::env::args().any(|s| s == "--scene") {
                 4
             } else {
                 0
@@ -454,7 +460,12 @@ impl Editor {
                 Ok(p) => {
                     self.p = p.clone();
                     self.saved = p;
-                    self.seek(10);
+                    if self.p.electric.enabled {
+                        self.tab = 5;
+                        self.seek(self.p.frames / 3);
+                    } else {
+                        self.seek(10);
+                    }
                     self.file = Some(path);
                     self.status = "已打开工程".into();
                 }
@@ -598,7 +609,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 5.;
             ui.spacing_mut().item_spacing.x = 4.;
-            for (i, label) in ["烟火细节", "光照调色", "运动镜头", "喷发", "网格"]
+            for (i, label) in ["烟火", "光照", "镜头", "喷发", "网格", "电流"]
                 .iter()
                 .enumerate()
             {
@@ -896,6 +907,64 @@ impl Editor {
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
             }
+        } else if self.tab == 5 {
+            let e = &mut self.p.electric;
+            let d = defaults.electric;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut e.enabled, "启用电流");
+                controls.button(ui, 55);
+                ui.label("弧光");
+                ui.color_edit_button_srgb(&mut e.color);
+                if ui.small_button("还原").clicked() {
+                    e.color = d.color;
+                }
+            });
+            ui.horizontal(|ui| {
+                for (name, values) in [
+                    ("复合", [1., 0.8, 0.9]),
+                    ("电环", [1., 0., 0.]),
+                    ("落雷", [0., 1., 0.]),
+                    ("电球", [0., 0., 1.]),
+                ] {
+                    if ui
+                        .button(name)
+                        .on_hover_text("启用电流并设置三类电弧的强度，保留现有曲线")
+                        .clicked()
+                    {
+                        e.enabled = true;
+                        [e.ring, e.radial, e.shell] = values;
+                    }
+                }
+            });
+            title(ui, "放电强度");
+            controls.slider(ui, 42, "电流强度", &mut e.power, d.power, 0., 8.);
+            controls.slider(ui, 43, "地面电环", &mut e.ring, d.ring, 0., 3.);
+            controls.slider(ui, 44, "落地电弧", &mut e.radial, d.radial, 0., 3.);
+            controls.slider(ui, 45, "球面游丝", &mut e.shell, d.shell, 0., 3.);
+            title(ui, "空间位置");
+            controls.slider(ui, 46, "电环半径", &mut e.radius, d.radius, 0., 3.);
+            controls.slider(ui, 47, "球心高度", &mut e.height, d.height, 0., 2.);
+            controls.slider(
+                ui,
+                48,
+                "球体半径",
+                &mut e.shell_radius,
+                d.shell_radius,
+                0.,
+                2.,
+            );
+            title(ui, "弧线细节");
+            controls.slider(ui, 49, "弧线粗细", &mut e.width, d.width, 0.1, 6.);
+            controls.slider(ui, 50, "曲折程度", &mut e.roughness, d.roughness, 0., 3.);
+            controls.slider(ui, 51, "分叉密度", &mut e.branches, d.branches, 0., 3.);
+            controls.slider(ui, 52, "辉光强度", &mut e.glow, d.glow, 0., 6.);
+            controls.slider(ui, 53, "跳动速率", &mut e.speed, d.speed, 0., 5.);
+            controls.slider(ui, 54, "电弧组数", &mut e.count, d.count, 1., 32.);
+            ui.label(
+                RichText::new("电环半径控制落点。跳动速率设为 0 可冻结电弧。")
+                    .size(12.)
+                    .color(MUTED),
+            );
         } else if self.tab == 4 {
             self.scene_controls(ui);
         } else {
@@ -1434,7 +1503,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.0.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.1.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1766,7 +1835,9 @@ mod tests {
         input(&mut app, vec![], Modifiers::NONE);
         assert_ne!(app.playhead, old + 1);
         key(&mut app, Key::Space, false);
-        click(&mut app, pos2(795., 88.));
+        click(&mut app, pos2(920., 88.));
+        assert_eq!(app.tab, 5);
+        click(&mut app, pos2(745., 88.));
         assert_eq!(app.tab, 1);
         click(&mut app, pos2(692., 126.));
         assert!(!app.p.shading.show_fire);
@@ -1776,7 +1847,7 @@ mod tests {
             input(&mut app, vec![], Modifiers::NONE);
         }
         assert_eq!(app.reused, app.p.frames);
-        click(&mut app, pos2(849., 88.));
+        click(&mut app, pos2(790., 88.));
         assert_eq!(app.tab, 2);
         assert_eq!(app.p.offset, Project::preset(1).offset);
         key(&mut app, Key::Z, true);
@@ -1791,7 +1862,7 @@ mod tests {
         assert_eq!(app.p, changed);
         key(&mut app, Key::Z, true);
         assert_eq!(app.p.spread, original);
-        click(&mut app, pos2(928., 88.));
+        click(&mut app, pos2(835., 88.));
         assert_eq!(app.tab, 3);
         click(&mut app, pos2(690., 228.));
         assert!(app.curve.open);

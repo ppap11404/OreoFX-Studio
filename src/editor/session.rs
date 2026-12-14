@@ -56,6 +56,8 @@ impl Session {
     }
     pub fn read(path: &Path) -> io::Result<Self> {
         let mut state: Self = serde_json::from_slice(&fs::read(path)?)?;
+        state.project = state.project.upgrade();
+        state.saved = state.saved.upgrade();
         if !state.project.valid() || !state.saved.valid() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "工程数据无效"));
         }
@@ -76,7 +78,7 @@ impl Session {
         e.repeat = self.repeat;
         e.bg = self.bg.min(BG.len() - 1);
         e.ground = self.ground;
-        e.tab = self.tab.min(4);
+        e.tab = self.tab.min(5);
         e.format = self.format.min(2);
         e.curve.open = self.curve_open;
         e.curve.channel = self.channel.min(crate::animation::NAMES.len() - 1);

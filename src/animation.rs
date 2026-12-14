@@ -99,7 +99,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 42] = [
+pub const NAMES: [&str; 56] = [
     "火光",
     "烟量",
     "辉光",
@@ -142,6 +142,20 @@ pub const NAMES: [&str; 42] = [
     "分支变化",
     "烟内透光",
     "暗部层次",
+    "电流强度",
+    "地面电环",
+    "落地电弧",
+    "球面游丝",
+    "电环半径",
+    "球心高度",
+    "球体半径",
+    "弧线粗细",
+    "曲折程度",
+    "分叉密度",
+    "辉光强度",
+    "跳动速率",
+    "电弧组数",
+    "电流颜色",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -269,6 +283,20 @@ impl Project {
         p.variation *= k(39);
         p.scatter *= k(40);
         p.depth *= k(41);
+        p.electric.power *= k(42);
+        p.electric.ring *= k(43);
+        p.electric.radial *= k(44);
+        p.electric.shell *= k(45);
+        p.electric.radius *= k(46);
+        p.electric.height *= k(47);
+        p.electric.shell_radius *= k(48);
+        p.electric.width *= k(49);
+        p.electric.roughness *= k(50);
+        p.electric.branches *= k(51);
+        p.electric.glow *= k(52);
+        p.electric.speed *= k(53);
+        p.electric.count *= k(54);
+        p.electric.color = tint(p.electric.color, 55);
         p
     }
 }

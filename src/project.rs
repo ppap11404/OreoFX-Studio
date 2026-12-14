@@ -95,6 +95,8 @@ pub struct Project {
     #[serde(default)]
     pub fx: Effects,
     #[serde(default)]
+    pub electric: crate::electric::Electric,
+    #[serde(default)]
     pub curves: Curves,
     #[serde(default)]
     pub shading: Shading,
@@ -287,6 +289,7 @@ impl Project {
         (s.show_fire && self.fire > 0.)
             || (s.show_smoke && self.smoke > 0.)
             || (s.show_sparks && s.sparks > 0.)
+            || self.electric.active()
             || (self.fx.wave && self.fx.intensity > 0. && self.fx.radius > 0.)
     }
     pub fn upgrade(mut self) -> Self {
@@ -324,6 +327,10 @@ impl Project {
                     .resize_with(crate::animation::NAMES.len(), Track::default);
             }
             self.version = 8;
+        }
+        if self.version == 8 && self.curves.len() == 42 {
+            self.curves
+                .resize_with(crate::animation::NAMES.len(), Track::default);
         }
         self
     }
@@ -384,6 +391,7 @@ impl Project {
             && (0.0..=10.).contains(&self.vortex)
             && (0.0..=10.).contains(&self.emission)
             && self.fx.valid()
+            && self.electric.valid()
             && self.preset < PRESETS.len()
             && self.seed <= 999999
             && self.first < self.last

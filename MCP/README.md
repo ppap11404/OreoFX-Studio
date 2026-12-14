@@ -1,4 +1,4 @@
-# Oreo FX Studio 1.0 · AI 接入
+# Oreo FX Studio 1.1 · AI 接入
 
 程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 需要 Blender。可先让 AI 执行一条具体的任务。
 
@@ -48,3 +48,7 @@
 便携包 MCP/tools.json 由可执行文件生成，列出 36 个工具的输入类型。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
+
+## 电流
+
+用 `parameter_list` 查询 `electric.*`。用 `parameter_set` 设置 `electric.enabled` 为 true，再通过 `curve_set` 调整 `electric.radius` 和 `electric.power`。启用后 `render_layers` 增加独立的 electric 层。完整工程见便携包 Examples 下的 IonBloom.json，使用前将工程复制到 MCP 工作区内。

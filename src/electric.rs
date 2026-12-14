@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Seeded, world-space discharges. Geometry is sampled independently of output
+//! resolution and camera. Only the antialiased core and bloom are screen-space.
+use crate::project::Project;
+use glam::{Vec2, Vec3};
+use std::f32::consts::TAU;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Electric {
+    pub enabled: bool,
+    pub color: [u8; 3],
+    pub power: f32,
+    pub ring: f32,
+    pub radial: f32,
+    pub shell: f32,
+    pub radius: f32,
+    pub height: f32,
+    pub shell_radius: f32,
+    pub width: f32,
+    pub roughness: f32,
+    pub branches: f32,
+    pub glow: f32,
+    pub speed: f32,
+    pub count: f32,
+}
+impl Default for Electric {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            color: [50, 158, 255],
+            power: 1.,
+            ring: 1.,
+            radial: 0.8,
+            shell: 0.9,
+            radius: 0.62,
+            height: 0.32,
+            shell_radius: 0.24,
+            width: 1.2,
+            roughness: 1.,
+            branches: 1.,
+            glow: 1.,
+            speed: 1.,
+            count: 12.,
+        }
+    }
+}
+impl Electric {
+    pub fn valid(&self) -> bool {
+        (0.0..=8.).contains(&self.power)
+            && (0.0..=3.).contains(&self.ring)
+            && (0.0..=3.).contains(&self.radial)
+            && (0.0..=3.).contains(&self.shell)
+            && (0.0..=3.).contains(&self.radius)
+            && (0.0..=2.).contains(&self.height)
+            && (0.0..=2.).contains(&self.shell_radius)
+            && (0.1..=6.).contains(&self.width)
+            && (0.0..=3.).contains(&self.roughness)
+            && (0.0..=3.).contains(&self.branches)
+            && (0.0..=6.).contains(&self.glow)
+            && (0.0..=5.).contains(&self.speed)
+            && (1.0..=32.).contains(&self.count)
+    }
+    pub fn active(&self) -> bool {
+        self.enabled
+            && self.power > 0.
+            && self.width > 0.
+            && self.count > 0.
+            && (self.ring > 0. || self.radial > 0. || self.shell > 0.)
+    }
+}
+struct Random(u32);
+impl Random {
+    fn unit(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.0 >> 8) as f32 / 16777216.
+    }
+    fn jitter(&mut self) -> Vec3 {
+        Vec3::new(self.unit(), self.unit(), self.unit()) * 2. - Vec3::ONE
+    }
+}
+struct Canvas<'a> {
+    e: Electric,
+    base: &'a [u8],
+    grid: Vec<f32>,
+    n: usize,
+    scale: f32,
+    center: Vec2,
+    right: Vec3,
+    up: Vec3,
+    front: Vec3,
+}
+fn polar(a: f32) -> Vec3 {
+    Vec3::new(a.cos(), 0., a.sin())
+}
+impl Canvas<'_> {
+    fn project(&self, v: Vec3) -> Vec2 {
+        self.center + Vec2::new(self.right.dot(v), -self.up.dot(v)) * self.scale
+    }
+    // Integrate thin strands over a pixel. Max prevents bright beads at joints.
+    fn stroke(&mut self, a: Vec3, b: Vec3, width: f32, energy: f32) {
+        let depth = self.front.dot((a + b) * 0.5 - Vec3::Y * self.e.height);
+        let a = self.project(a);
+        let b = self.project(b);
+        let r = width.min(12.) * self.n as f32 / 1024.;
+        let sigma = (r * r * 0.6 + 0.18).sqrt();
+        let intensity = energy * (r / sigma).min(1.);
+        let extent = Vec2::splat(2.55 * sigma);
+        let lo = (a.min(b) - extent).floor().max(Vec2::ZERO);
+        let hi = (a.max(b) + extent).ceil().min(Vec2::splat(self.n as f32));
+        let d = b - a;
+        let norm = d.length_squared().max(0.00001).recip();
+        let falloff = 0.5 / (sigma * sigma);
+        for y in lo.y as usize..hi.y as usize {
+            for x in lo.x as usize..hi.x as usize {
+                let v = Vec2::new(x as f32, y as f32) - a;
+                let f = (v - d * (v.dot(d) * norm).clamp(0., 1.)).length_squared() * falloff;
+                if f > 3.5 {
+                    continue;
+                }
+                let i = y * self.n + x;
+                let visible =
+                    1. - (-depth * 13.).clamp(0., 1.) * self.base[4 * i + 3] as f32 / 267.;
+                self.grid[i] = self.grid[i].max(intensity * (-f).exp() * visible);
+            }
+        }
+    }
+    fn bolt(
+        &mut self,
+        rng: &mut Random,
+        path: impl Fn(f32) -> Vec3,
+        amplitude: f32,
+        gain: f32,
+        weight: f32,
+    ) {
+        if gain < 0.003 || amplitude <= 0. {
+            return;
+        }
+        let mut knots = [Vec3::ZERO; 33];
+        let amp = amplitude * self.e.roughness.min(4.);
+        let width = self.e.width * weight;
+        let gain = gain * (0.73 + 0.54 * rng.unit());
+        for step in [16, 8, 4, 2, 1] {
+            for i in (step..32).step_by(step * 2) {
+                knots[i] = (knots[i - step] + knots[i + step]) * 0.5
+                    + rng.jitter() * amp * (step as f32 / 16.).powf(0.79);
+            }
+        }
+        for (i, k) in knots.iter_mut().enumerate() {
+            *k += path(i as f32 / 32.);
+        }
+        for pair in knots.windows(2) {
+            self.stroke(pair[0], pair[1], width, gain);
+        }
+        let forks = (self.e.branches.min(4.) * 2.2 + rng.unit()) as usize;
+        for _ in 0..forks {
+            let j = 3 + (rng.unit() * 25.) as usize;
+            let mut at = knots[j];
+            let drift = (knots[j + 3] - knots[j]) * 0.45 + rng.jitter() * amplitude * 0.38;
+            for k in 0..9 {
+                let to = at + drift + rng.jitter() * amp * 0.35;
+                let taper = 1. - k as f32 / 10.;
+                self.stroke(at, to, width * (0.16 + 0.57 * taper), gain * 0.82 * taper);
+                at = to;
+            }
+        }
+    }
+    fn group(&mut self, seed: u32, id: usize, n: usize, time: f32) {
+        let e = self.e;
+        let mut local = Random(seed.wrapping_mul(7919) ^ (id as u32).wrapping_mul(0x9e3779b9));
+        let phase = time * (0.84 + 0.31 * local.unit()) + local.unit();
+        let spacing = TAU / n as f32;
+        let start = (id as f32 + 0.18 * local.unit()) * spacing;
+        for next in 0..2 {
+            let age = (phase.fract() - next as f32).abs();
+            let pulse = (1. - age * age * (3. - 2. * age)).sqrt();
+            if pulse < 0.02 {
+                continue;
+            }
+            let mut rng = Random(local.0 ^ (phase as u32 + next).wrapping_mul(0xa511e9b3));
+            let energy = pulse * e.power;
+            let angle = start + spacing * (rng.unit() - 0.5) * 0.55;
+            let arc = spacing * (0.76 + rng.unit() * 0.54);
+            let radius = e.radius * (0.965 + 0.066 * rng.unit());
+            let span = radius * arc.min(1.);
+            // Keep the three random streams independent of layer toggles.
+            let mut ground = Random(rng.0 ^ 0xc169436b);
+            let mut contact = Random(rng.0 ^ 0x753a6c51);
+            let knot = 0.09 + ground.unit().powi(2) * 1.82;
+            self.bolt(
+                &mut ground,
+                |t| polar(angle + arc * t) * radius,
+                span * 0.098,
+                energy * e.ring * knot,
+                1.,
+            );
+            let inner = radius * (0.84 + 0.14 * ground.unit());
+            self.bolt(
+                &mut ground,
+                |t| polar(angle + arc * t * 0.89) * inner,
+                span * 0.165,
+                energy * e.ring * knot * 0.63,
+                0.82,
+            );
+            // A shorter return stroke and a wider corona where the two meet.
+            if knot > 0.55 && span > 0. && e.ring > 0. {
+                let hot = angle + arc * 0.45;
+                let spot = polar(hot) * radius;
+                self.stroke(spot, spot, e.width * 2.9, energy * e.ring * knot * 0.86);
+                self.bolt(
+                    &mut ground,
+                    |t| {
+                        polar(hot + arc * t * 0.48) * (radius - span * 0.12 * t)
+                            + Vec3::Y * span * 0.14 * (t * TAU * 0.5).sin()
+                    },
+                    span * 0.12,
+                    energy * e.ring * knot,
+                    1.38,
+                );
+            }
+            let end = polar(angle) * radius;
+            if id % 3 == 0 && e.radial > 0. {
+                let root = Vec3::Y * e.height + polar(angle + 0.33) * e.shell_radius * 0.66;
+                let span = root.distance(end);
+                let lift = contact.unit() * 0.29;
+                self.bolt(
+                    &mut contact,
+                    |t| root.lerp(end, t) + Vec3::Y * (TAU * 0.5 * t).sin() * span * lift,
+                    span * 0.106,
+                    energy * e.radial,
+                    1.18,
+                );
+                self.stroke(end, end, e.width * 3.6, energy * e.radial * 1.6);
+            }
+            let lat = (rng.unit() - 0.74) * 1.9;
+            let turn = (rng.unit() - 0.5) * 2.6;
+            let length = 0.45 + rng.unit() * 1.4;
+            let r = e.shell_radius * (0.98 + 0.12 * rng.unit());
+            self.bolt(
+                &mut rng,
+                |t| {
+                    let h = lat + length * t;
+                    Vec3::Y * (e.height + h.sin() * r) + polar(angle + turn * t) * (h.cos() * r)
+                },
+                r * 0.148,
+                energy * e.shell,
+                0.84,
+            );
+        }
+    }
+}
+// Successive half-resolution box filters keep the cost independent of halo width.
+struct Halo {
+    n: usize,
+    data: Vec<f32>,
+}
+impl Halo {
+    fn down(n: usize, src: &[f32]) -> Self {
+        let m = n.div_ceil(2);
+        let mut data = vec![0.; m * m];
+        for y in 0..m {
+            for x in 0..m {
+                let a = 2 * y * n;
+                let b = (2 * y + 1).min(n - 1) * n;
+                let u = x * 2;
+                let v = (u + 1).min(n - 1);
+                data[y * m + x] = (src[a + u] + src[a + v] + src[b + u] + src[b + v]) * 0.25;
+            }
+        }
+        Self { n: m, data }
+    }
+    fn sample(&self, x: f32, y: f32) -> f32 {
+        let pos = Vec2::new(x, y) * self.n as f32 - Vec2::splat(0.5);
+        let uv = pos.max(Vec2::ZERO);
+        let a = uv.x as usize;
+        let b = uv.y as usize;
+        let f = uv - uv.floor();
+        let at = |row: usize| {
+            let i = row * self.n;
+            self.data[i + a] * (1. - f.x) + self.data[i + (a + 1).min(self.n - 1)] * f.x
+        };
+        at(b) * (1. - f.y) + at((b + 1).min(self.n - 1)) * f.y
+    }
+}
+pub fn draw(p: &Project, source: &Project, frame: usize, w: u32, pixels: &mut [u8]) {
+    let e = p.electric;
+    if !e.active() {
+        return;
+    }
+    let n = w as usize;
+    let (sa, ca) = p.yaw.to_radians().sin_cos();
+    let (se, ce) = p.elevation.to_radians().sin_cos();
+    let half = w as f32 * 0.5;
+    let up = Vec3::new(-sa * se, ce, -ca * se);
+    let right = Vec3::new(ca, 0., -sa);
+    let mut ink = Canvas {
+        e,
+        n,
+        base: pixels,
+        grid: vec![0.; n * n],
+        right,
+        up,
+        front: right.cross(up),
+        scale: half * p.zoom,
+        center: Vec2::new(1., 1. + p.offset - crate::mesh::ORIGIN[1] * ce * p.zoom) * half
+            - Vec2::splat(0.5),
+    };
+    let count = e.count.round().clamp(1., 36.) as usize;
+    // Integrating the rate keeps paused discharges at their current phase.
+    let speed = &source.curves[53];
+    let phase = if speed.frames().next().is_none() {
+        frame as f32 * e.speed
+    } else {
+        (0..frame).map(|t| speed.sample(t as f32)).sum::<f32>() * 0.01 * source.electric.speed
+    };
+    for id in 0..count {
+        ink.group(p.seed, id, count, phase * 0.245);
+    }
+    let core = ink.grid;
+    let mut mip = Halo::down(n, &core);
+    while mip.n > 128 {
+        mip = Halo::down(mip.n, &mip.data);
+    }
+    let mid = Halo::down(mip.n, &mip.data);
+    let wide = Halo::down(mid.n, &mid.data);
+    let color = Vec3::from_array(e.color.map(|c| c as f32 / 255.));
+    for (i, pix) in pixels.chunks_exact_mut(4).enumerate() {
+        let x = ((i % n) as f32 + 0.5) / w as f32;
+        let y = ((i / n) as f32 + 0.5) / w as f32;
+        let halo =
+            e.glow * (mip.sample(x, y) * 1.4 + mid.sample(x, y) * 0.94 + wide.sample(x, y) * 0.78);
+        let light = core[i] * 3.1 + halo;
+        if light < 0.002 {
+            continue;
+        }
+        let alpha = 1. - (-light).exp();
+        let hue = color.lerp(Vec3::ONE, 1. - (-core[i] * 2.25).exp());
+        let old = pix[3] as f32 / 255.;
+        let result = old + alpha * (1. - old);
+        for k in 0..3 {
+            let base = old * pix[k] as f32 / 255.;
+            pix[k] = ((base + (1. - base) * hue[k] * alpha) * 255. / result).round() as u8;
+        }
+        pix[3] = (result * 255.).round() as u8;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn render(p: &Project, f: usize) -> Vec<u8> {
+        let mut bytes = vec![0; 128 * 128 * 4];
+        draw(&p.evaluated(f), p, f, 128, &mut bytes);
+        bytes
+    }
+    #[test]
+    fn arcs_are_repeatable_and_rotatable() {
+        let mut p = Project::preset(0);
+        assert!(render(&p, 8).iter().all(|v| *v == 0));
+        p.electric.enabled = true;
+        let a = render(&p, 8);
+        assert!(a.iter().any(|v| *v > 200));
+        assert_eq!(a, render(&p, 8));
+        assert_ne!(a, render(&p, 9));
+        p.yaw += 45.;
+        assert_ne!(a, render(&p, 8));
+        p.curves[53] = crate::animation::Track::shape(&[(0, 100), (8, 0)]);
+        assert_eq!(render(&p, 8), render(&p, 15));
+        p.electric.speed = 0.;
+        assert_eq!(render(&p, 8), render(&p, 9));
+        p.curves[42].set(8, 0, crate::animation::Ease::Linear);
+        assert!(render(&p, 8).iter().all(|v| *v == 0));
+    }
+    #[test]
+    fn independent_channels() {
+        let mut p = Project::preset(0);
+        p.electric.enabled = true;
+        for i in 0..3 {
+            let mut values = [0.; 3];
+            values[i] = 1.;
+            [p.electric.ring, p.electric.radial, p.electric.shell] = values;
+            assert!(render(&p, 6).iter().any(|v| *v > 140));
+        }
+        p.electric.count = 33.;
+        assert!(!p.valid());
+    }
+}

@@ -17,7 +17,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'1.0.0'});
+client=new Client({name:'OreoFXTests',version:'1.1.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -44,7 +44,13 @@ assert.equal((await call('preset_list')).presets.length,6);
 await call('project_open',{path:'FX_01.json'});
 await call('project_create',{preset:1});
 await call('simulation_set',{grid:128,seed:418});
-assert.equal(Object.keys(await call('parameter_list')).length,51);
+assert.equal(Object.keys(await call('parameter_list')).length,66);
+const arcSpec=await call('parameter_list');
+assert.equal(arcSpec['electric.color'].type,'rgb');
+assert.equal(arcSpec['electric.speed'].simulation,false);
+await call('parameter_set',{values:{'electric.enabled':true,'electric.ring':1.6,'electric.color':[60,155,255]}});
+await call('parameter_set',{values:{'electric.count':45}},true);
+await call('curve_set',{parameter:'electric.power',keys:[{frame:0,percent:0},{frame:6,percent:150}]});
 await call('parameter_set',{values:{fire:1.25,'shading.sun':53,'fx.wave':true,ash:[80,90,100]}});
 await call('parameter_set',{values:{fire:4,smoke:99}},true);
 assert.equal((await call('project_get')).project.fire,1.25);
@@ -87,6 +93,8 @@ await call('project_open',{path:'工程.json'});
 for(const [n,a] of [['render_animation',{path:'out.png'}],['render_directions',{path:'all',directions:8}],['render_layers',{path:'layers',format:'sequence'}]]){
 const r=await wait((await call(n,{...a,last:7})).job);assert.equal(r.state,'completed',JSON.stringify(r));console.log(n,r.frames)
 }
+assert.equal(fs.readdirSync(root+'/layers/electric').filter(x=>x.endsWith('.png')).length,8);
+assert.equal((await call('project_get')).project.curves['electric.power'][1].percent,150);
 for(const [path,options] of [['sprite',{}],['custom',{palette:'sprite/FX.pal',half:false,diffusion:100}]]){
 const status=await wait((await call('render_shp',{path,last:11,...options})).job);
 assert.equal(status.state,'completed',JSON.stringify(status));

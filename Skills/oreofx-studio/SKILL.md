@@ -1,6 +1,6 @@
 ---
 name: oreofx-studio
-description: 使用 Oreo FX Studio 的 MCP 或 CLI 编辑体积烟火、曲线和网格动画，检查红警比例及固定光照多方向效果，导出 APNG、PNG 序列或 SHP 与 PAL。适用于 Oreo FX 工程和程序化特效制作。
+description: 使用 Oreo FX Studio 的 MCP 或 CLI 编辑体积烟火、电流、电弧、曲线和网格动画，检查红警比例及固定光照多方向效果，导出 APNG、PNG 序列或 SHP 与 PAL。适用于 Oreo FX 工程和程序化特效制作。
 ---
 
 # Oreo FX Studio

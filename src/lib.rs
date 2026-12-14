@@ -11,6 +11,7 @@ mod control;
 pub use control::cli;
 mod animation;
 mod editor;
+mod electric;
 mod gpu;
 mod ground;
 mod icon;
@@ -49,7 +50,7 @@ fn run() -> Result<(), String> {
         s.starts_with("--")
             && !matches!(
                 s.as_str(),
-                "--test" | "--scene" | "--ai-panel" | "--screenshot" | "--compact"
+                "--test" | "--scene" | "--electric" | "--ai-panel" | "--screenshot" | "--compact"
             )
     }) {
         return control::run(&args[1..]);
@@ -89,7 +90,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  1.0.0",
+        "Oreo FX Studio  ·  1.1.0",
         opts,
         Box::new(move |cc| {
             Ok(Box::new(editor::Editor::launch(

@@ -307,6 +307,13 @@ impl Host {
             None
         };
         let layers = n == "render_layers";
+        let passes = if !layers {
+            1
+        } else if p.electric.enabled {
+            5
+        } else {
+            4
+        };
         let fmt = if a["format"] == "sequence" {
             Format::Sequence
         } else {
@@ -330,7 +337,7 @@ impl Host {
             },
         )?;
         let id = int(&job, "job", 0) + 1;
-        *job = json!({"job":id,"state":"running","progress":0.0,"path":a["path"],"frames":(p.last-p.first+1)*p.scene.faces*if layers{4}else{1}});
+        *job = json!({"job":id,"state":"running","progress":0.0,"path":a["path"],"frames":(p.last-p.first+1)*p.scene.faces*passes});
         self.0.cancel.store(false, Relaxed);
         let host = self.clone();
         std::thread::spawn(move || {
@@ -353,9 +360,8 @@ impl Host {
                 }
                 let render = |q: &Project, file: &Path, pass: usize| {
                     output::render(g, q, file, fmt, |i, total| {
-                        host.0.job.lock().unwrap()["progress"] = json!(
-                            (pass as f64 + i as f64 / total as f64) / if layers { 4. } else { 1. }
-                        );
+                        host.0.job.lock().unwrap()["progress"] =
+                            json!((pass as f64 + i as f64 / total as f64) / passes as f64);
                         !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed)
                     })
                 };
@@ -364,12 +370,17 @@ impl Host {
                 }
                 fs::create_dir(&dest).map_err(err)?;
                 let mut clip = false;
-                for (i, label) in ["fire", "smoke", "sparks", "wave"].iter().enumerate() {
+                for (i, label) in ["fire", "smoke", "sparks", "wave", "electric"]
+                    .iter()
+                    .take(passes)
+                    .enumerate()
+                {
                     let mut q = p.clone();
                     q.shading.show_fire = i == 0;
                     q.shading.show_smoke = i == 1;
                     q.shading.show_sparks = i == 2;
                     q.fx.wave = i == 3 && p.fx.wave;
+                    q.electric.enabled = i == 4 && p.electric.enabled;
                     let file = dest.join(if fmt == Format::Sequence {
                         label.to_string()
                     } else {
