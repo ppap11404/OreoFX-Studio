@@ -41,7 +41,18 @@ fn slider(ui: &mut Ui, label: &str, x: &mut f32, min: f32, max: f32) {
     ui.horizontal(|ui| {
         ui.add_sized([68., 23.], Label::new(label).halign(Align::Min));
         ui.spacing_mut().slider_width = ui.available_width() - 61.;
-        ui.add(Slider::new(x, min..=max).fixed_decimals(2).step_by(0.01));
+        // A display slider quantizes its bound value even on first layout.
+        // Do not round camera drags or imported values when visiting this tab.
+        let shown = (*x * 100.).round() / 100.;
+        let mut edit = shown;
+        let response = ui.add(
+            Slider::new(&mut edit, min..=max)
+                .fixed_decimals(2)
+                .step_by(0.01),
+        );
+        if response.changed() && edit != shown {
+            *x = edit;
+        }
     });
 }
 fn frame() -> Frame {
@@ -65,6 +76,8 @@ pub struct Editor {
     repeat: bool,
     tick: Instant,
     bg: usize,
+    tab: usize,
+    reused: usize,
     adapter: String,
     clip: bool,
     status: String,
@@ -133,6 +146,8 @@ impl Editor {
             repeat: true,
             tick: Instant::now(),
             bg: 0,
+            tab: 0,
+            reused: 0,
             adapter: "正在连接显卡".into(),
             clip: false,
             status: "拖动预览旋转视角，滚轮缩放，双击复位".into(),
@@ -164,6 +179,7 @@ impl Editor {
         while let Ok(msg) = self.worker.rx.try_recv() {
             match msg {
                 Reply::Adapter(s) => self.adapter = s,
+                Reply::Cache(n, count) if n == self.revision => self.reused = count,
                 Reply::Card(n, img) => {
                     self.cards[n] =
                         Some(ctx.load_texture(format!("card-{n}"), img, TextureOptions::LINEAR))
@@ -258,6 +274,10 @@ impl Editor {
         }
     }
     fn export(&mut self) {
+        if !self.p.visible() {
+            self.status = "请至少开启一个有强度的图层".into();
+            return;
+        }
         self.playing = false;
         let fmt = match self.format {
             1 => Format::Sequence,
@@ -305,8 +325,9 @@ impl Editor {
     fn reset_view(&mut self) {
         self.p.yaw = 0.;
         self.p.elevation = 30.;
-        self.p.zoom = 1.12;
-        self.p.offset = 0.;
+        let defaults = Project::preset(self.p.preset);
+        self.p.zoom = defaults.zoom;
+        self.p.offset = defaults.offset;
     }
     fn presets(&mut self, ui: &mut Ui) {
         title(ui, "效果预设");
@@ -375,28 +396,93 @@ impl Editor {
         );
     }
     fn properties(&mut self, ui: &mut Ui) {
-        title(ui, "形态与运动");
-        slider(ui, "扩散", &mut self.p.spread, 0.5, 1.4);
-        slider(ui, "升腾", &mut self.p.lift, 0., 1.6);
-        slider(ui, "翻滚", &mut self.p.curl, 0., 2.);
-        slider(ui, "放射", &mut self.p.spikes, 0., 1.);
-        slider(ui, "侧风", &mut self.p.wind, -1., 1.);
-        ui.separator();
-        title(ui, "烟火着色");
         ui.horizontal(|ui| {
-            ui.label("火焰");
-            ui.color_edit_button_srgb(&mut self.p.flame);
-            ui.add_space(14.);
-            ui.label("烟雾");
-            ui.color_edit_button_srgb(&mut self.p.ash);
+            for (i, label) in ["烟火细节", "光照调色", "运动镜头"].iter().enumerate() {
+                ui.selectable_value(&mut self.tab, i, *label);
+            }
         });
-        slider(ui, "火光", &mut self.p.fire, 0., 1.6);
-        slider(ui, "烟量", &mut self.p.smoke, 0., 2.);
-        slider(ui, "消散", &mut self.p.decay, 0.5, 1.6);
-        slider(ui, "细节", &mut self.p.detail, 0., 1.8);
-        slider(ui, "受光", &mut self.p.light, 0.2, 2.);
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.p.shading.show_fire, "火焰");
+            ui.checkbox(&mut self.p.shading.show_smoke, "烟雾");
+            ui.checkbox(&mut self.p.shading.show_sparks, "火星");
+        });
+        ui.label(
+            RichText::new(if self.p.visible() {
+                "勾选的图层会一起预览和导出"
+            } else {
+                "当前无可见图层"
+            })
+            .size(12.)
+            .color(if self.p.visible() { MUTED } else { HOT }),
+        );
         ui.separator();
-        ui.collapsing("正交镜头", |ui| {
+        if self.tab == 0 {
+            title(ui, "火焰与余烬");
+            slider(ui, "火光", &mut self.p.fire, 0., 1.6);
+            slider(ui, "余热时长", &mut self.p.shading.warmth, 0.5, 1.6);
+            slider(ui, "火舌破碎", &mut self.p.shading.breakup, 0., 2.);
+            slider(ui, "辉光", &mut self.p.shading.glow, 0., 2.);
+            slider(ui, "火星数量", &mut self.p.shading.sparks, 0., 2.);
+            ui.separator();
+            title(ui, "烟团层次");
+            slider(ui, "烟量", &mut self.p.smoke, 0., 2.);
+            slider(ui, "烟团卷边", &mut self.p.shading.billows, 0., 2.);
+            slider(ui, "细节强度", &mut self.p.detail, 0., 1.8);
+            slider(ui, "消散速度", &mut self.p.decay, 0.5, 1.6);
+        } else if self.tab == 1 {
+            title(ui, "火焰色带");
+            let colors = [self.p.shading.ember, self.p.flame, self.p.shading.core];
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
+            for i in 0..128 {
+                let k = i / 64;
+                let f = (i % 64) as f32 / 63.;
+                let t = f * f * (3. - 2. * f);
+                let rgb: [u8; 3] = std::array::from_fn(|n| {
+                    (colors[k][n] as f32 * (1. - t) + colors[k + 1][n] as f32 * t).round() as u8
+                });
+                let x = r.left() + i as f32 * r.width() / 128.;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(pos2(x, r.top()), vec2(r.width() / 128. + 0.5, r.height())),
+                    0,
+                    Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.label("余烬");
+                ui.color_edit_button_srgb(&mut self.p.shading.ember);
+                ui.label("中焰");
+                ui.color_edit_button_srgb(&mut self.p.flame);
+                ui.label("火芯");
+                ui.color_edit_button_srgb(&mut self.p.shading.core);
+            });
+            ui.horizontal(|ui| {
+                ui.label("烟色");
+                ui.color_edit_button_srgb(&mut self.p.ash);
+                if ui.button("恢复预设颜色").clicked() {
+                    let q = Project::preset(self.p.preset);
+                    self.p.ash = q.ash;
+                    self.p.flame = q.flame;
+                    self.p.shading.ember = q.shading.ember;
+                    self.p.shading.core = q.shading.core;
+                }
+            });
+            ui.separator();
+            title(ui, "体积光照");
+            slider(ui, "光源方位", &mut self.p.shading.sun, -180., 180.);
+            slider(ui, "烟雾受光", &mut self.p.light, 0.2, 2.);
+            slider(ui, "自阴影", &mut self.p.shading.shadow, 0., 2.);
+            slider(ui, "辉光", &mut self.p.shading.glow, 0., 2.);
+            slider(ui, "火光", &mut self.p.fire, 0., 1.6);
+        } else {
+            title(ui, "形态与运动");
+            slider(ui, "扩散", &mut self.p.spread, 0.5, 1.4);
+            slider(ui, "升腾", &mut self.p.lift, 0., 1.6);
+            slider(ui, "翻滚", &mut self.p.curl, 0., 2.);
+            slider(ui, "放射", &mut self.p.spikes, 0., 1.);
+            slider(ui, "侧风", &mut self.p.wind, -1., 1.);
+            ui.separator();
+            title(ui, "正交镜头");
             slider(ui, "水平角", &mut self.p.yaw, -180., 180.);
             slider(ui, "俯角", &mut self.p.elevation, 0., 90.);
             slider(ui, "缩放", &mut self.p.zoom, 0.5, 2.);
@@ -404,7 +490,7 @@ impl Editor {
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
             }
-        });
+        }
         ui.separator();
         title(ui, "导出设置");
         ui.horizontal(|ui| {
@@ -537,11 +623,22 @@ impl Editor {
         let status = if self.dead {
             "显卡不可用".into()
         } else if count < 60 {
-            format!("正在更新   {count} / 60")
+            format!(
+                "{}   {count} / 60",
+                if self.reused == FRAMES {
+                    "重绘"
+                } else {
+                    "模拟"
+                }
+            )
         } else if self.clip {
             "烟雾触边，请缩小构图".into()
         } else {
-            "实时预览   512²".into()
+            if self.reused == FRAMES {
+                "已复用体积缓存".into()
+            } else {
+                "预览就绪   512²".into()
+            }
         };
         let badge = Rect::from_min_size(
             r.min + Vec2::splat(10.),
@@ -635,6 +732,7 @@ impl Editor {
 pub fn load_project(path: &std::path::Path) -> Result<Project, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let p: Project = serde_json::from_slice(&data).map_err(|e| format!("无法读取工程  {e}"))?;
+    let p = p.upgrade();
     if p.valid() {
         Ok(p)
     } else {
@@ -723,7 +821,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.2").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.3").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -978,5 +1076,26 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         input(&mut app, vec![], Modifiers::NONE);
         assert_ne!(app.playhead, old + 1);
+        key(&mut app, Key::Space, false);
+        click(&mut app, pos2(795., 88.));
+        assert_eq!(app.tab, 1);
+        click(&mut app, pos2(692., 126.));
+        assert!(!app.p.shading.show_fire);
+        let start = Instant::now();
+        while app.reused != FRAMES && start.elapsed().as_secs() < 4 {
+            std::thread::sleep(Duration::from_millis(12));
+            input(&mut app, vec![], Modifiers::NONE);
+        }
+        assert_eq!(app.reused, FRAMES);
+        click(&mut app, pos2(876., 88.));
+        assert_eq!(app.tab, 2);
+        assert_eq!(app.p.offset, Project::preset(1).offset);
+        key(&mut app, Key::Z, true);
+        assert!(app.p.shading.show_fire);
+        let original = app.p.spread;
+        click(&mut app, pos2(804., 215.));
+        assert_ne!(app.p.spread, original);
+        key(&mut app, Key::Z, true);
+        assert_eq!(app.p.spread, original);
     }
 }

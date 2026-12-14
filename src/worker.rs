@@ -19,6 +19,7 @@ pub enum Job {
 }
 pub enum Reply {
     Draft(ColorImage),
+    Cache(u64, usize),
     Adapter(String),
     Card(usize, ColorImage),
     Frame(u64, usize, ColorImage, bool),
@@ -62,6 +63,7 @@ impl Worker {
                             if rev != revision.load(Relaxed) {
                                 continue;
                             }
+                            send(Reply::Cache(rev, gpu.cached_frames(&p)));
                             // A short pass gives immediate feedback at the playhead before filling the timeline.
                             for i in 0..=key {
                                 let bytes = gpu.frame(&p, i, if i == key { SIDE } else { 0 })?;
@@ -95,7 +97,7 @@ impl Worker {
                                 if revision.load(Relaxed) != rev {
                                     break;
                                 }
-                                let data = gpu.frame(&p, i, SIDE)?;
+                                let data = gpu.frame(&p, i, if i == key { 0 } else { SIDE })?;
                                 if i != key {
                                     send(Reply::Frame(
                                         rev,

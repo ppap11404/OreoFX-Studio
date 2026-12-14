@@ -1,5 +1,6 @@
 struct Settings {
     time: vec4f, motion: vec4f, camera: vec4f, flame: vec4f, ash: vec4f, look: vec4f,
+    ember:vec4f, core:vec4f, pyro:vec4f, accents:vec4f,
     sources: array<vec4f,56>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
@@ -11,66 +12,125 @@ struct Settings {
 @group(0) @binding(6) var<storage,read> pressure: array<vec2f>;
 @group(0) @binding(7) var<storage,read_write> next: array<vec2f>;
 @group(0) @binding(8) var<storage,read_write> image: array<u32>;
-const N=112;
-const cell=2.0/f32(N);
-fn hash(p:vec3f)->f32{
-    var h=fract(p*vec3f(0.1031,0.1030,0.0973));
-    h+=dot(h,h.yzx+33.33);
-    return fract((h.x+h.y)*h.z);
-}
-fn noise(p:vec3f)->f32{
-    let q=floor(p);
-    let d=fract(p);
-    let f=d*d*(3.-2.*d);
-    let x=vec3f(1,0,0);let y=x.zxy;let z=x.yzx;
-    return mix(mix(mix(hash(q),hash(q+x),f.x),mix(hash(q+y),hash(q+x+y),f.x),f.y),
-               mix(mix(hash(q+z),hash(q+x+z),f.x),mix(hash(q+y+z),hash(q+x+y+z),f.x),f.y),f.z);
-}
+@group(0) @binding(9) var packed: texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(10) var pattern: texture_3d<f32>;
+@group(0) @binding(11) var wrap: sampler;
+@group(0) @binding(12) var<storage,read_write> lighting:array<vec4f>;
+@group(0) @binding(13) var<storage,read_write> blurred:array<vec4f>;
+const N=144;
 fn edge(p:vec3f)->f32{
     let a=abs(p);
     return 1.-smoothstep(0.84,0.995,max(max(a.x,a.y),a.z));
 }
-// Semi-Lagrangian backtrace in world units. Ink holds smoke, heat and a passive tracer.
+// Bake a tileable multi-scale cellular field and independent turbulence channels.
+fn rnd3(p:vec3i,period:i32)->vec3f{
+    let a=vec3u((p+period)%period);
+    var n=(a.x*1597334677u)^(a.y*3812015801u)^(a.z*2798796415u);
+    n=(n^(n>>16u))*2246822519u;
+    n=(n^(n>>13u))*3266489917u;
+    n=n^(n>>16u);
+    return vec3f(vec3u(n,n>>10u,n>>20u)&vec3u(1023u))/1023.;
+}
+fn cellular(uv:vec3f,period:i32)->f32{
+    let scaled=uv*f32(period);let q=vec3i(floor(scaled));let f=fract(scaled);
+    var d=3.;
+    for(var z= -1;z<=1;z++){
+        for(var y= -1;y<=1;y++){
+            for(var x= -1;x<=1;x++){
+                let ix=vec3i(x,y,z);
+                let rel=vec3f(ix)+rnd3(q+ix,period)-f;
+                d=min(d,dot(rel,rel));
+            }
+        }
+    }
+    return 1.-sqrt(d);
+}
+fn band(uv:vec3f,period:i32)->vec3f{
+    let a=uv*f32(period);
+    let i=vec3i(floor(a));let f=smoothstep(vec3f(0),vec3f(1),fract(a));
+    return mix(mix(mix(rnd3(i,period),rnd3(i+X,period),f.x),mix(rnd3(i+Y,period),rnd3(i+X+Y,period),f.x),f.y),
+               mix(mix(rnd3(i+Z,period),rnd3(i+Z+X,period),f.x),mix(rnd3(i+Y+Z,period),rnd3(i+X+Y+Z,period),f.x),f.y),f.z);
+}
+@compute @workgroup_size(4,4,4)
+fn bake(@builtin(global_invocation_id) gid:vec3u){
+    let x=(vec3f(gid)+0.5)/128.;
+    let balls=0.74*cellular(x,8)+0.26*cellular(x,16);
+    let bands=band(x,8)*0.61+band(x,16)*0.26+band(x,32)*0.13;
+    textureStore(packed,vec3i(gid),vec4f(bands,balls));
+}
+fn grains(p:vec3f)->vec4f{return textureSampleLevel(pattern,wrap,p,0.);}
+fn curl_at(p:vec3i)->vec3f{
+    let dx=v(p+X)-v(p-X);let dy=v(p+Y)-v(p-Y);let dz=v(p+Z)-v(p-Z);
+    return 0.5*vec3f(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
+}
+fn confinement(p:vec3i)->vec3f{
+    let grad=vec3f(length(curl_at(p+X))-length(curl_at(p-X)),
+                   length(curl_at(p+Y))-length(curl_at(p-Y)),
+                   length(curl_at(p+Z))-length(curl_at(p-Z)));
+    return cross(grad/max(length(grad),0.0002),curl_at(p));
+}
+@compute @workgroup_size(4,4,4)
+fn snapshot(@builtin(global_invocation_id) gid:vec3u){
+    let f=textureLoad(ink,vec3i(gid),0);
+    // Square-root companding keeps weak smoke in RGBA8.
+    textureStore(packed,vec3i(gid),sqrt(max(vec4f(0),f*vec4f(0.5,0.33,0.5,0.5))));
+}
+// Three-dimensional advection with a local limiter to preserve contacts between lobes.
 @compute @workgroup_size(4,4,4)
 fn advect(@builtin(global_invocation_id) gid:vec3u){
     let ij=vec3i(gid);
     let t=u.time.x;
     let uv=(vec3f(gid)+0.5)/f32(N);
     let p=uv*2.-1.;
-    let v0=textureLoad(field,ij,0).xyz;
-    let mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
-    let foot=uv-mid*0.5;
-    var vel=textureSampleLevel(field,filt,foot,0.).xyz*0.944;
-    var dye=textureSampleLevel(ink,filt,foot,0.);
-    if t==0. {vel=vec3f(0);dye=vec4f(0);}
-    dye*=vec4f(1.-0.019*u.motion.w,0.948,0.992,0.98);
-    let q=p*13.+u.time.z%373.+vec3f(0,-t*0.21,t*0.08);
-    let swirl=sin(q.yzx+1.7*cos(q.zxy*1.3))+0.64*cos(q.zxy*2.33+2.*sin(q.yzx*2.));
-    vel+=u.motion.y*swirl*0.0027*(0.1+min(1.,dye.x+dye.y));
-    vel+=vec3f(u.motion.z*0.0018,u.motion.x*min(1.,dye.x*0.7+dye.y)*0.0024,0.);
-    if t<13. {
-        let fade=1.-smoothstep(5.,13.,t);
+    var vel=vec3f(0);var dye=vec4f(0);
+    if t>0.{
+        let v0=textureLoad(field,ij,0).xyz;
+        let mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
+        let foot=uv-mid*0.5;
+        vel=textureSampleLevel(field,filt,foot,0.).xyz*0.942;
+        dye=textureSampleLevel(ink,filt,foot,0.);
+        if dye.x>0.001 {
+            let lo=vec3i(floor(foot*f32(N)-0.5));
+            var mn=vec4f(10.);var mx=vec4f(0);var avg=vec4f(0);
+            for(var j=0;j<8;j++){
+                let a=lo+vec3i(j&1,(j>>1u)&1,(j>>2u)&1);
+                let val=textureLoad(ink,clamp(a,vec3i(0),vec3i(N-1)),0);
+                mn=min(mn,val);mx=max(mx,val);avg+=val;
+            }
+            dye=clamp(dye+0.22*(dye-avg*0.125),mn,mx);
+            let spin=confinement(ij);
+            vel+=clamp(spin,vec3f(-0.012),vec3f(0.012))*u.motion.y*0.31;
+        }
+        dye*=vec4f(1.-0.017*u.motion.w,0.939,0.982,0.98);
+    }
+    let seed=(u.time.z%109.)*0.213;
+    let q=p*0.69+vec3f(0,-t*0.009,t*0.002)+seed;
+    let eddy=(grains(q).xyz-0.5)+0.5*(grains(q.yzx*2.73).yzx-0.5);
+    vel+=u.motion.y*eddy*0.012*(0.045+min(1.,dye.x*1.7+dye.y));
+    vel+=vec3f(u.motion.z*0.0015,u.motion.x*min(1.,dye.x*0.72+dye.y)*0.0024,0.);
+    if t<14.&&length(p-vec3f(0.,-0.36,0.))<u.look.z*1.15 {
+        let fade=1.-smoothstep(5.,14.,t);
         var src=0.;var impulse=vec3f(0);var amount=0.;
+        let origin=vec3f(0.,-0.36,0.);
         for(var i=0;i<56;i+=2){
             let a=u.sources[i];let b=u.sources[i+1];
-            // Feed a tapered trail from the shared origin to each advancing lobe.
-            let axis=a.xyz-vec3f(0.,-0.36,0.);
-            let h=clamp(dot(p-a.xyz,axis)/max(dot(axis,axis),0.00001),-0.93,0.);
-            let trail=select(0.,u.look.y,i>=26);
-            let radius=a.w*mix(1.,0.52-h*1.46,trail);
+            let axis=a.xyz-origin;
+            let h=clamp(dot(p-a.xyz,axis)/max(dot(axis,axis),0.00001),-0.98,0.);
+            let trail=select(select(0.1,0.55+0.45*u.look.y,i>=26),0.97,u.look.w==1.);
+            let radius=a.w*mix(1.,0.52-h*1.23,trail);
             let rel=(p-a.xyz-axis*h*trail)/radius;
-            let w=max(0.,1.-dot(rel,rel)*0.52);
-            let s=w*w*b.w*(1.+h*trail*0.23);
+            let w=max(0.,1.-dot(rel,rel)*0.55);
+            let s=w*w*b.w*(1.+h*trail*select(0.21,0.29,u.look.w==1.));
             src=max(src,s);
-            impulse+=s*(b.xyz+rel*(0.006-0.004*trail));
+            impulse+=s*(b.xyz+rel*(0.008-0.006*trail));
             amount+=s;
         }
         if amount>0.{
-            let grain=noise(p*26.+u.time.z%47.);
-            let m=fade*src*(0.48+grain*0.97);
+            let grain=grains(p*2.1+seed);
+            let m=fade*src*(0.43+grain.w*1.08+0.24*grain.x);
             let hot=1.-smoothstep(4.,12.,t);
-            dye=max(dye,vec4f(m*1.12,m*1.55*hot,m*grain,m));
-            vel=mix(vel,impulse/amount,min(1.,amount*2.3)*fade*0.82);
+            dye=max(dye,vec4f(m*1.05,m*1.58*hot,m*grain.z,m*grain.y));
+            vel=mix(vel,impulse/amount,min(1.,amount*2.5)*fade*0.9);
         }
     }
     if p.y< -0.39 {vel.y=max(vel.y,0.);}
@@ -102,15 +162,25 @@ fn project(@builtin(global_invocation_id) id:vec3u){
     let grad=0.5*vec3f(pr(p+X)-pr(p-X),pr(p+Y)-pr(p-Y),pr(p+Z)-pr(p-Z));
     textureStore(flowOut,p,vec4f(v(p)-grad,0.));
 }
-fn sampleInk(p:vec3f)->vec4f{return textureSampleLevel(ink,filt,0.5*p+0.5,0.);}
-fn shade(p:vec3f)->f32{
-    let sun=vec3f(-0.56,0.78,0.28);
-    var occlusion=0.;
-    for(var j=1;j<=5;j++){
-        let d=f32(j*j)*0.018;
-        occlusion+=sampleInk(p+sun*d).x*(0.12+0.32*f32(j));
+fn sampleInk(p:vec3f)->vec4f{
+    let f=textureSampleLevel(ink,filt,p*0.5+0.5,0.);
+    return f*f*vec4f(2.,3.0303,2.,2.);
+}
+fn shade(p:vec3f,sun:vec3f)->vec2f{
+    var optical=0.;var bounce=0.;
+    for(var j=1;j<=7;j++){
+        let d=f32(j*j)*0.012;
+        let s=sampleInk(p+sun*d);
+        optical+=s.x*(0.14+0.32*f32(j));
+        bounce+=s.y/(1.+d*12.);
     }
-    return exp(-occlusion*1.55*u.ash.w);
+    return vec2f(exp(-optical*1.75*u.ash.w*u.pyro.z),bounce);
+}
+// Three editable ramp knots, evaluated in scene-linear radiance.
+fn ramp(h:f32)->vec3f{
+    let base=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.24,0.82,h));
+    let hdr=mix(base,u.core.xyz,smoothstep(1.22,2.35,h));
+    return hdr*hdr;
 }
 @compute @workgroup_size(8,8)
 fn render(@builtin(global_invocation_id) id:vec3u){
@@ -120,42 +190,96 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let right=vec3f(cos(az),0.,-sin(az));
     let eye=vec3f(sin(az)*cos(el),sin(el),cos(az)*cos(el));
     let up=cross(eye,right);
+    let sun=vec3f(sin(u.pyro.w)*0.72,0.694,cos(u.pyro.w)*0.72);
     let start=(right*uv.x-up*(uv.y-u.camera.w))/u.camera.z;
     var alpha=0.;var rgb=vec3f(0);
-    let stepSize=select(0.014,0.009,n>=512u);
-    let seed=(u.time.z%127.)*0.21;
-    let endFade=1.-smoothstep(23.,59.,t);
-    let drift=vec3f(t*u.motion.z*0.004,t*0.011*u.motion.x,0.);
-    for(var dist=1.68;dist> -1.68;dist-=stepSize){
+    let stepSize=select(0.009,0.0055,n>=512u);
+    let seed=(u.time.z%127.)*0.223;
+    let endFade=1.-smoothstep(25.,59.,t);
+    let drift=vec3f(t*u.motion.z*0.008,t*0.013*u.motion.x,t*0.001);
+    let age=pow(0.94,t*(1./u.ember.w-1.));
+    let blast=1.-smoothstep(2.,10.,t);
+    let d=u.time.w;
+    let heatScale=u.flame.w*age;
+    let stepOffset=fract(52.982*(fract(dot(vec2f(id.xy),vec2f(0.06711,0.00584)))));
+    var dist=1.72-stepSize*stepOffset;
+    loop{
+        if dist< -1.72 || alpha>0.998 {break;}
         let p=start+eye*dist;
-        if any(abs(p)>vec3f(1.)) {continue;}
+        dist-=stepSize;
+        if any(abs(p)>vec3f(1.)){continue;}
         let m=sampleInk(p);
-        if m.x+m.y<0.0002{continue;}
-        let q=(p-drift)*7.+seed;
-        let warp=vec3f(noise(q),noise(q+19.),noise(q+41.))-0.5;
-        let f=q*2.34+warp*2.4;
-        let fold=vec3f(noise(f),noise(f+13.),noise(f-8.))-0.5;
-        let g=f*1.85+fold*2.0;
-        let fine=vec3f(noise(g),noise(g+23.),noise(g+71.))-0.5;
-        let micro=noise(g*2.14+fine*1.32)-0.5;
-        let loc=p+(warp*0.112+fold*0.052+fine*0.029+micro*0.018)*u.time.w;
+        if m.x<0.00025 {dist-=0.008;continue;}
+        let trail=(m.zw-0.46*m.x)*d;
+        let q=(p-drift)*(0.64+0.27*exp(-t*0.08))+seed+vec3f(trail.x,trail.y,-trail.x)*0.046;
+        let coarse=grains(q);
+        let warp=coarse.xyz-0.5;
+        let f=q*2.65+warp*0.036;
+        let b=grains(f);
+        let fold=b.xyz-0.5;
+        let g=f*2.16+fold*0.074;
+        let c=grains(g);
+        let fine=c.xyz-0.5;
+        let micro=grains(g*2.32+fine*0.13);
+        let lace=grains(g*4.84+micro.xyz*0.15);
+        let loc=p+(warp*0.135+fold*0.071+fine*0.038+(micro.xyz-0.5)*0.018)*d;
         let s=sampleInk(loc);
-        let detail=fold.x*0.31+fine.x*0.29+micro*0.23+(noise(g*4.37)-0.5)*0.17;
-        let grain=max(0.,1.+(detail*5.2+warp.y*1.2)*u.time.w);
-        let density=max(0.,s.x*(0.22+grain*0.78)-0.055)*endFade*smoothstep(0.,0.025,m.x);
-        let heat=s.y*max(0.,0.44+grain*0.56+detail*2.7*u.time.w)*u.flame.w;
-        let fire=smoothstep(0.25,0.83,heat);
-        let ext=density*(u.ash.w*10.+fire*13.);
-        if ext<0.001 {continue;}
-        let light=shade(loc);
-        let ambient=(0.25+light*1.09)*u.look.x;
-        let soot=u.ash.xyz*ambient*(0.78+0.22*grain);
-        let hot=mix(u.flame.xyz*mix(vec3f(0.55,0.4,0.32),vec3f(1.),smoothstep(0.6,1.48,heat)),vec3f(1.,0.96,0.84),smoothstep(1.4,2.5,heat));
-        let color=soot*(1.-fire)+hot*(fire*1.58+0.08*heat*heat);
+        let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.25,0.46,0.20,0.09));
+        let turbulence=dot(vec4f(fold.x,fine.x,micro.z-0.5,lace.y-0.5),vec4f(0.33,0.28,0.23,0.16));
+        let billow=puffs*u.pyro.y*d;
+        let rim=max(0.,1.+5.7*billow+1.9*turbulence*d);
+        let column=mix(s.x,m.x,0.28)*rim;
+        let detailed=max(0.,column-0.058);
+        let density=detailed*endFade*smoothstep(0.,0.032,m.x);
+        if density<0.00001{continue;}
+        let variation=(turbulence*3.65+0.82*(c.w-0.51)+0.58*(micro.w-0.5)+2.3*(s.z-s.w)+1.25*warp.z)*u.pyro.x*d;
+        let heat=s.y*heatScale*max(0.03,0.90+variation+0.20*blast);
+        let outer=smoothstep(0.06,0.42,column)*(1.-smoothstep(0.42,0.94,s.x));
+        let fire=smoothstep(0.31,0.9,heat);
+        let smoke=density*u.ash.w*(1.-0.94*fire)*(1.+outer*(2.62-1.86*blast));
+        let burning=density*fire;
+        let ext=smoke*21.+burning*24.;
+        if ext<0.0001{continue;}
+        let lit=shade(loc,sun);
+        let lobe=grains(f+sun*0.034).w;
+        let grainside=grains(g+sun*0.032).w;
+        let faces=clamp((b.w-lobe)*2.4+(c.w-grainside)*1.15,-0.6,0.6);
+        let side=clamp(0.88+billow*0.64+faces*u.pyro.y*d*0.62+turbulence*0.79,0.32,1.45);
+        let ambient=(0.55+lit.x*0.81)*u.look.x*side;
+        let scattered=pow(min(1.,(lit.y*0.3+s.y*0.67)*heatScale),3.)*0.146;
+        let soot=u.ash.xyz*u.ash.xyz*ambient*ambient+u.flame.xyz*u.flame.xyz*scattered;
+        let hot=ramp(heat)*(0.08+min(3.1,heat*heat*0.74));
+        let color=(soot*smoke*21.+hot*burning*24.)/ext;
         let a=(1.-alpha)*(1.-exp(-ext*stepSize));
         rgb+=a*color;alpha+=a;
-        if alpha>0.998 {break;}
     }
-    let col=rgb/max(alpha,0.00001);
-    image[id.x+id.y*n]=pack4x8unorm(vec4f(col,alpha));
+    lighting[id.x+id.y*n]=vec4f(rgb,alpha);
+}
+fn index(p:vec2i)->u32{
+    let n=i32(u.time.y);
+    let c=clamp(p,vec2i(0),vec2i(n-1));
+    return u32(c.x+c.y*n);
+}
+@compute @workgroup_size(8,8)
+fn blur_x(@builtin(global_invocation_id) id:vec3u){
+    let p=vec2i(id.xy);var sum=vec3f(0);var weight=0.;
+    for(var j= -15;j<=15;j++){
+        let s=lighting[index(p+vec2i(i32(round(f32(j)*u.time.y/512.)),0))].xyz;
+        let w=exp(-f32(j*j)*0.015);
+        sum+=s*smoothstep(0.1,0.65,max(max(s.r,s.g),s.b))*w;weight+=w;
+    }
+    blurred[index(p)]=vec4f(sum/weight,0.);
+}
+@compute @workgroup_size(8,8)
+fn composite(@builtin(global_invocation_id) id:vec3u){
+    let p=vec2i(id.xy);let raw=lighting[index(p)];var sum=vec3f(0);var weight=0.;
+    for(var j= -15;j<=15;j++){
+        let w=exp(-f32(j*j)*0.015);
+        sum+=blurred[index(p+vec2i(0,i32(round(f32(j)*u.time.y/512.))))].xyz*w;weight+=w;
+    }
+    let glow=sum/weight*0.29*u.core.w*min(u.flame.w,1.);
+    let a=raw.w+(1.-raw.w)*min(0.8,max(max(glow.r,glow.g),glow.b));
+    let rgb=(raw.xyz+glow)/max(a,0.00001);
+    let mapped=rgb*(1.+0.24*rgb)/(1.+0.56*rgb);
+    image[index(p)]=select(0u,pack4x8unorm(vec4f(sqrt(mapped),a)),a>=0.5/255.);
 }

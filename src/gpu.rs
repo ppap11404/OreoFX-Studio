@@ -1,7 +1,8 @@
-use crate::project::Project;
+use crate::project::{FRAMES, Project};
+use std::cell::Cell;
 use std::sync::mpsc;
 use wgpu::*;
-const N: u32 = 112;
+const N: u32 = 144;
 const MAX: u64 = 1024 * 1024 * 4;
 
 struct Kernel {
@@ -27,7 +28,12 @@ pub struct Gpu {
     div: Kernel,
     jac: [Kernel; 2],
     project: Kernel,
-    render: [Kernel; 2],
+    capture: Vec<Kernel>,
+    render: Vec<Kernel>,
+    blur: Kernel,
+    composite: Kernel,
+    cached: Cell<Option<Project>>,
+    ready: Cell<usize>,
 }
 impl Gpu {
     pub fn new() -> Result<Self, String> {
@@ -57,7 +63,7 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         };
-        let uniform = buf(62 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        let uniform = buf(66 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
         let pressures = [0, 1].map(|_| buf(u64::from(N).pow(3) * 8, BufferUsages::STORAGE));
@@ -66,27 +72,39 @@ impl Gpu {
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let tex = || {
+        let lighting = buf(4 * MAX, BufferUsages::STORAGE);
+        let blurred = buf(4 * MAX, BufferUsages::STORAGE);
+        let repeat = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::Repeat,
+            ..Default::default()
+        });
+        let tex = |dim: u32, format: TextureFormat| {
             device
                 .create_texture(&TextureDescriptor {
                     label: None,
                     size: Extent3d {
-                        width: N,
-                        height: N,
-                        depth_or_array_layers: N,
+                        width: dim,
+                        height: dim,
+                        depth_or_array_layers: dim,
                     },
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: TextureDimension::D3,
-                    format: TextureFormat::Rgba16Float,
+                    format,
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
         };
-        let vel = tex();
-        let tmp = tex();
-        let inks = [tex(), tex()];
+        let flow = || tex(N, TextureFormat::Rgba16Float);
+        let vel = flow();
+        let tmp = flow();
+        let inks = [flow(), flow()];
+        let volume_noise = tex(128, TextureFormat::Rgba8Unorm);
         let kernel = |name: &str, entries: &[(u32, BindingResource)]| {
             let pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
                 label: Some(name),
@@ -110,6 +128,10 @@ impl Gpu {
             Kernel { pipe, group }
         };
         use BindingResource::{Sampler as S, TextureView as T};
+        let init = kernel("bake", &[(9, T(&volume_noise))]);
+        let mut init_cmd = device.create_command_encoder(&Default::default());
+        init.dispatch(&mut init_cmd, 32, 32);
+        queue.submit([init_cmd.finish()]);
         let adv = [0, 1].map(|i| {
             kernel(
                 "advect",
@@ -120,6 +142,8 @@ impl Gpu {
                     (3, T(&inks[i])),
                     (4, T(&tmp)),
                     (5, T(&inks[1 - i])),
+                    (10, T(&volume_noise)),
+                    (11, S(&repeat)),
                 ],
             )
         });
@@ -144,17 +168,44 @@ impl Gpu {
                 (6, pressures[0].as_entire_binding()),
             ],
         );
-        let render = [0, 1].map(|i| {
-            kernel(
+        // Capture density, heat and advected tracers once. Render-only edits reuse these fields.
+        let mut capture = Vec::new();
+        let mut render = Vec::new();
+        for i in 0..FRAMES {
+            let sample = tex(N, TextureFormat::Rgba8Unorm);
+            capture.push(kernel(
+                "snapshot",
+                &[(3, T(&inks[1 - i % 2])), (9, T(&sample))],
+            ));
+            render.push(kernel(
                 "render",
                 &[
                     (0, uniform.as_entire_binding()),
                     (1, S(&sampler)),
-                    (3, T(&inks[1 - i])),
-                    (8, output.as_entire_binding()),
+                    (3, T(&sample)),
+                    (10, T(&volume_noise)),
+                    (11, S(&repeat)),
+                    (12, lighting.as_entire_binding()),
                 ],
-            )
-        });
+            ));
+        }
+        let blur = kernel(
+            "blur_x",
+            &[
+                (0, uniform.as_entire_binding()),
+                (12, lighting.as_entire_binding()),
+                (13, blurred.as_entire_binding()),
+            ],
+        );
+        let composite = kernel(
+            "composite",
+            &[
+                (0, uniform.as_entire_binding()),
+                (12, lighting.as_entire_binding()),
+                (13, blurred.as_entire_binding()),
+                (8, output.as_entire_binding()),
+            ],
+        );
         Ok(Self {
             name,
             device,
@@ -166,26 +217,54 @@ impl Gpu {
             div,
             jac,
             project,
+            capture,
             render,
+            blur,
+            composite,
+            ready: Cell::new(0),
+            cached: Cell::new(None),
         })
     }
-    pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
-        let mut e = self.device.create_command_encoder(&Default::default());
-        self.queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::cast_slice(&p.uniforms(i, width)),
-        );
-        let g = N / 4;
-        self.adv[i % 2].dispatch(&mut e, g, g);
-        self.div.dispatch(&mut e, g, g);
-        for j in 0..8 {
-            self.jac[j % 2].dispatch(&mut e, g, g);
+    pub fn cached_frames(&self, p: &Project) -> usize {
+        if self.cached.get().is_some_and(|x| x.same_simulation(p)) {
+            self.ready.get()
+        } else {
+            0
         }
-        self.project.dispatch(&mut e, g, g);
+    }
+    pub fn clear_cache(&self) {
+        self.cached.set(None);
+        self.ready.set(0);
+    }
+    pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
+        let ready = self.cached_frames(p);
+        if i < ready && width == 0 {
+            return Ok(vec![]);
+        }
+        if i > ready {
+            return Err(format!("缺少模拟帧 {ready}"));
+        }
+        let mut e = self.device.create_command_encoder(&Default::default());
+        let uniforms = p.uniforms(i, width);
+        self.queue
+            .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
+        if i == ready {
+            let g = N / 4;
+            self.adv[i % 2].dispatch(&mut e, g, g);
+            self.div.dispatch(&mut e, g, g);
+            for j in 0..8 {
+                self.jac[j % 2].dispatch(&mut e, g, g);
+            }
+            self.project.dispatch(&mut e, g, g);
+            self.capture[i].dispatch(&mut e, g, g);
+            self.cached.set(Some(*p));
+            self.ready.set(i + 1);
+        }
         let bytes = u64::from(width).pow(2) * 4;
         if width > 0 {
-            self.render[i % 2].dispatch(&mut e, width / 8, 1);
+            self.render[i].dispatch(&mut e, width / 8, 1);
+            self.blur.dispatch(&mut e, width / 8, 1);
+            self.composite.dispatch(&mut e, width / 8, 1);
             e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
         }
         self.queue.submit([e.finish()]);
@@ -203,11 +282,12 @@ impl Gpu {
         rx.recv()
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-        let bytes = slice
+        let mut bytes = slice
             .get_mapped_range()
             .map_err(|e| e.to_string())?
             .to_vec();
         self.staging.unmap();
+        crate::sparks::draw(p, i, width, &uniforms, &mut bytes);
         Ok(bytes)
     }
 }

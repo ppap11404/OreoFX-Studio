@@ -31,6 +31,7 @@ pub fn run() -> Result<(), String> {
         let mut p = p;
         let dest = dir.join(format!("FX_0{}.png", k + 1));
         let clip = output::render(&gpu, &p, &dest, Format::Animation, |_, _| true)?;
+        assert!(!clip, "preset {} touches the frame", k);
         let conf = dir.join(format!("FX_0{}.json", k + 1));
         std::fs::write(&conf, serde_json::to_string_pretty(&p).unwrap()).unwrap();
         assert_eq!(crate::editor::load_project(&conf)?, p);
@@ -39,6 +40,42 @@ pub fn run() -> Result<(), String> {
             start.elapsed()
         ));
         if k == 0 {
+            let mut test = p;
+            let t = std::time::Instant::now();
+            assert_eq!(gpu.cached_frames(&test), 60);
+            let cached = gpu.frame(&test, 15, 512)?;
+            let cached_time = t.elapsed();
+            test.shading.sun = 70.;
+            test.yaw = 45.;
+            test.shading.billows = 1.4;
+            assert_eq!(gpu.cached_frames(&test), 60);
+            assert_ne!(gpu.frame(&test, 15, 512)?, cached);
+            test = p;
+            test.wind = 0.3;
+            assert_eq!(gpu.cached_frames(&test), 0);
+            gpu.clear_cache();
+            let cold = std::time::Instant::now();
+            for i in 0..15 {
+                gpu.frame(&p, i, 0)?;
+            }
+            let recalculated = gpu.frame(&p, 15, 512)?;
+            assert_eq!(cached, recalculated, "cached and recomputed frames differ");
+            log.push_str(&format!(
+                "Frame 15: from reset {:?}, cached {:?}\n",
+                cold.elapsed(),
+                cached_time
+            ));
+            for layer in 0..4 {
+                let mut trial = p;
+                trial.shading.show_fire = layer == 0;
+                trial.shading.show_smoke = layer == 1;
+                trial.shading.show_sparks = layer == 2;
+                let pixels = gpu.frame(&trial, 9, 512)?;
+                let visible = pixels.chunks_exact(4).any(|x| x[3] > 0);
+                assert_eq!(visible, layer != 3);
+                assert_eq!(trial.visible(), visible);
+                output::still(&dir.join(format!("layer-{layer}.png")), 512, 512, &pixels)?;
+            }
             p.first = 8;
             p.last = 13;
             let sequence = dir.join(format!("sequence-{}", std::process::id()));
@@ -88,6 +125,22 @@ pub fn run() -> Result<(), String> {
                 )?;
             }
         }
+    }
+    // An optional previous release exercises real-world project migration.
+    if let Some(folder) = std::env::args_os().nth(2) {
+        for n in 1..=6 {
+            let name = format!("FX_{n:02}.json");
+            let legacy = crate::editor::load_project(&std::path::Path::new(&folder).join(name))?;
+            assert_eq!(legacy.version, 3);
+            output::render(
+                &gpu,
+                &legacy,
+                &dir.join(format!("migrated-{n}.png")),
+                Format::Still(9),
+                |_, _| true,
+            )?;
+        }
+        log.push_str("Six previous projects migrated and rendered.\n");
     }
     std::fs::write(dir.join("report.txt"), log).map_err(|e| e.to_string())
 }

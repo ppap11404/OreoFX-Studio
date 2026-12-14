@@ -13,6 +13,9 @@ for k in range(6):
             anim.seek(i)
             assert abs(anim.info["duration"]-1000/30)<0.1
             alpha = anim.getchannel("A")
+            box = alpha.point(lambda v: 255 if v>3 else 0).getbbox()
+            if box:
+                assert min(box[:2])>0 and max(box[2:])<512,(k,i,box)
             if alpha.getbbox():
                 active.append(i)
             if i in [0,4,9,15,22,34,45,54,59]:
@@ -29,10 +32,20 @@ for n in (256,384,512,768,1024):
     im = Image.open(base/f"angle-{n}.png")
     assert im.size == (n,n) and im.getbbox()
 assert not list(base.glob("*.tmp"))
-print("PASS")
+print("6 animations passed")
 with Image.open(base / 'repacked.png') as packed:
     assert packed.n_frames == 6
     for i in range(6):
         packed.seek(i)
         assert packed.tobytes()==Image.open(sequence/f'FX_{i:03}.png').tobytes()
 print("Repacked sequence in correct order")
+for i in range(4):
+    with Image.open(base/f"layer-{i}.png") as im:
+        assert bool(im.getbbox()) == (i < 3)
+        if i < 3:
+            assert im.getchannel("A").getextrema()[1] > 40
+        from PIL import ImageChops
+        empty = im.getchannel("A").point(lambda a: 255 if a==0 else 0)
+        for chan in "RGB":
+            assert ImageChops.multiply(empty,im.getchannel(chan)).getbbox() is None
+print("Layers and alpha OK")

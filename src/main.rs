@@ -6,6 +6,7 @@ mod output;
 mod project;
 mod render_test;
 mod sequence;
+mod sparks;
 mod worker;
 use project::Project;
 use std::path::PathBuf;
@@ -60,7 +61,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  0.2.0",
+        "Oreo FX Studio  ·  0.3.0",
         opts,
         Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, shot, p)))),
     )
