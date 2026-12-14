@@ -36,6 +36,9 @@ pub struct Gpu {
     device: Device,
     queue: Queue,
     uniform: Buffer,
+    obstacles: Buffer,
+    mask: RefCell<crate::mesh::Mask>,
+    mask_key: RefCell<Option<(crate::mesh::Collider, usize, u16)>>,
     output: Buffer,
     staging: Buffer,
     predict: [Kernel; 2],
@@ -89,6 +92,10 @@ impl Gpu {
         let uniform = buf(
             crate::project::UNIFORM_WORDS as u64 * 16,
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        );
+        let obstacles = buf(
+            4 + u64::from(grid).pow(3) / 8,
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
@@ -167,6 +174,7 @@ impl Gpu {
             kernel(
                 "predict",
                 &[
+                    (20, obstacles.as_entire_binding()),
                     (1, S(&sampler)),
                     (2, T(&vel)),
                     (3, T(&inks[i])),
@@ -179,6 +187,7 @@ impl Gpu {
             kernel(
                 "advect",
                 &[
+                    (20, obstacles.as_entire_binding()),
                     (0, uniform.as_entire_binding()),
                     (1, S(&sampler)),
                     (2, T(&vel)),
@@ -197,6 +206,7 @@ impl Gpu {
         let div = kernel(
             "divergence",
             &[
+                (20, obstacles.as_entire_binding()),
                 (2, T(&tmp)),
                 (7, pressures[0].as_entire_binding()),
                 (15, divergence.as_entire_binding()),
@@ -206,6 +216,7 @@ impl Gpu {
             kernel(
                 "jacobi",
                 &[
+                    (20, obstacles.as_entire_binding()),
                     (6, pressures[i].as_entire_binding()),
                     (7, pressures[1 - i].as_entire_binding()),
                     (15, divergence.as_entire_binding()),
@@ -215,6 +226,7 @@ impl Gpu {
         let project = kernel(
             "project",
             &[
+                (20, obstacles.as_entire_binding()),
                 (2, T(&tmp)),
                 (4, T(&vel)),
                 (6, pressures[0].as_entire_binding()),
@@ -271,6 +283,9 @@ impl Gpu {
             device,
             queue,
             uniform,
+            obstacles,
+            mask: RefCell::new(crate::mesh::Mask::bake(None, grid as usize, 0, 30)),
+            mask_key: RefCell::new(None),
             output,
             staging,
             predict,
@@ -324,6 +339,17 @@ impl Gpu {
             return Err(format!("缺少模拟帧 {ready}"));
         }
         let mut e = self.device.create_command_encoder(&Default::default());
+        let key = p
+            .scene
+            .active()
+            .map(|m| (m.clone(), if m.animated() { i } else { 0 }, p.fps));
+        if *self.mask_key.borrow() != key {
+            let mask = crate::mesh::Mask::bake(p.scene.active(), self.grid as usize, i, p.fps);
+            self.queue
+                .write_buffer(&self.obstacles, 0, bytemuck::cast_slice(&mask.words));
+            self.mask.replace(mask);
+            self.mask_key.replace(key);
+        }
         let sample = p.evaluated(i);
         let uniforms = sample.uniforms(i, width);
         self.queue
@@ -382,7 +408,14 @@ impl Gpu {
             .map_err(|e| e.to_string())?
             .to_vec();
         self.staging.unmap();
-        crate::sparks::draw(&sample, i, width, &uniforms, &mut bytes);
+        crate::sparks::draw(
+            &sample,
+            i,
+            width,
+            &uniforms,
+            &mut bytes,
+            &self.mask.borrow(),
+        );
         Ok(bytes)
     }
 }

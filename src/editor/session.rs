@@ -74,7 +74,7 @@ impl Session {
         e.repeat = self.repeat;
         e.bg = self.bg.min(BG.len() - 1);
         e.ground = self.ground;
-        e.tab = self.tab.min(3);
+        e.tab = self.tab.min(4);
         e.format = self.format.min(2);
         e.curve.open = self.curve_open;
         e.curve.channel = self.channel.min(crate::animation::NAMES.len() - 1);

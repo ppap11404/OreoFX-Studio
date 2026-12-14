@@ -24,7 +24,33 @@ struct Settings {
 @group(0) @binding(17) var history:texture_3d<f32>;
 @group(0) @binding(18) var historyOut:texture_storage_3d<rgba16float,write>;
 @group(0) @binding(19) var packedHistory:texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(20) var<storage,read> cells:array<u32>;
 const N=GRID_SIZE;
+fn occupied(p:vec3i)->bool{
+    let i=u32(idx(p));
+    return (cells[1u+(i>>5u)] & (1u<<(i&31u)))!=0u;
+}
+fn solid(p:vec3i)->bool{return (cells[0]&1u)!=0u && occupied(p);}
+fn wallBetween(a:vec3f,b:vec3f)->bool{
+    if (cells[0]&1u)==0u{return false;}
+    let n=max(1,i32(ceil(length(b-a)*f32(N)*1.2)));
+    for(var i=0;i<=n;i++){
+        if occupied(vec3i(mix(a,b,f32(i)/f32(n))*f32(N))){return true;}
+    }
+    return false;
+}
+fn slide(p:vec3i,vel:vec3f)->vec3f{
+    if (cells[0]&1u)==0u{return vel;}
+    if occupied(p){return vec3f(0);}
+    var v1=vel;
+    if occupied(p+vec3i(1,0,0)){v1.x=min(v1.x,0.);}
+    if occupied(p-vec3i(1,0,0)){v1.x=max(v1.x,0.);}
+    if occupied(p+vec3i(0,1,0)){v1.y=min(v1.y,0.);}
+    if occupied(p-vec3i(0,1,0)){v1.y=max(v1.y,0.);}
+    if occupied(p+vec3i(0,0,1)){v1.z=min(v1.z,0.);}
+    if occupied(p-vec3i(0,0,1)){v1.z=max(v1.z,0.);}
+    return v1;
+}
 const ZERO_PATH=128./255.;
 fn shoulder(x:f32,knee:f32,span:f32)->f32{
     let e=max(0.,x-knee);
@@ -96,7 +122,8 @@ fn predict(@builtin(global_invocation_id) gid:vec3u){
     let uv=(vec3f(gid)+0.5)/f32(N);
     let v0=textureLoad(field,vec3i(gid),0).xyz;
     let mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
-    let foot=uv-mid*0.5;
+    let targetPos=uv-mid*0.5;
+    let foot=select(targetPos,uv,wallBetween(uv,targetPos));
     textureStore(inkOut,vec3i(gid),textureSampleLevel(ink,filt,foot,0.));
     textureStore(flowOut,vec3i(gid),textureSampleLevel(field,filt,foot,0.));
 }
@@ -111,6 +138,9 @@ fn roll(q:vec3f)->vec3f{
 @compute @workgroup_size(4,4,4)
 fn advect(@builtin(global_invocation_id) gid:vec3u){
     let ij=vec3i(gid);
+    if solid(ij){
+        textureStore(flowOut,ij,vec4f(0));textureStore(historyOut,ij,vec4f(0));textureStore(inkOut,ij,vec4f(0));return;
+    }
     let t=u.time.x;
     let uv=(vec3f(gid)+0.5)/f32(N);
     let p=uv*2.-1.;
@@ -120,7 +150,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     if t>0.{
         let v0=textureLoad(field,ij,0).xyz;
         let mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
-        let foot=uv-mid*0.5;
+        let foot=select(uv-mid*0.5,uv,wallBetween(uv,uv-mid*0.5));
         vel=textureLoad(transported,ij,0).xyz;
         dye=textureLoad(predicted,ij,0);
         if dye.x>0.001 {
@@ -222,7 +252,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             hottest=max(hottest,core);
             amount+=core;
         }
-        if amount>0.{
+        if amount>0. && !wallBetween(origin*0.5+0.5,uv){
             let grain=grains(p*2.1+seed);
             let threads=grains(p*3.85-impulse/amount*0.66+grain.xyz*0.11+seed);
             let gaps=smoothstep(0.25,0.65,threads.x*0.43+grain.z*0.57);
@@ -237,6 +267,17 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             vel=mix(vel,impulse/amount,min(1.,amount*2.5*fade)*min(fade,1.)*0.9);
         }
     }
+    if (cells[0]&2u)!=0u && u.accents.w>0.{
+        let shell=occupied(ij)||occupied(ij+X)||occupied(ij-X)||occupied(ij+Y)||occupied(ij-Y)||occupied(ij+Z)||occupied(ij-Z);
+        if shell{
+            let amount=u.accents.w*u.accents.x*(0.71+0.58*grains(p*2.+seed).w);
+            let hot=select(amount,0.,u.look.w==3.);
+            dye=max(dye,vec4f(amount,hot*1.3,hot*0.55,amount*0.64));
+            let tilt=u.stages[0].w;
+            vel+=vec3f(0.,0.011+0.029*u.detail.w*sin(tilt),-0.029*u.detail.w*cos(tilt))*min(2.,amount)+eddy*0.01;
+            reaction=max(reaction,min(1.,hot));
+        }
+    }
     if p.y< -0.39 {vel.y=max(vel.y,0.);}
     // Diffuse cold wisps at the outer corners of the volume. A cube alone
     // otherwise lets faint diagonals travel far beyond a camera-facing cap.
@@ -244,7 +285,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     let mask=edge(p)*smoothstep(-0.54,-0.39,p.y)*mix(fringe,1.,smoothstep(0.015,0.36,dye.y));
     textureStore(historyOut,ij,vec4f(path,reaction)*mask);
     vel*=min(1.,0.21/max(length(vel),0.0001));
-    textureStore(flowOut,ij,vec4f(vel*mask,0.));
+    textureStore(flowOut,ij,vec4f(slide(ij,vel)*mask,0.));
     textureStore(inkOut,ij,dye*mask);
 }
 const X=vec3i(1,0,0);const Y=vec3i(0,1,0);const Z=vec3i(0,0,1);
@@ -254,23 +295,24 @@ fn idx(p:vec3i)->i32{
     let c=clamp(p,vec3i(0),vec3i(N-1));return (c.z*N+c.y)*N+c.x;
 }
 fn pr(p:vec3i)->f32{return pressure[idx(p)];}
+fn boundary(p:vec3i,delta:vec3i)->f32{return pr(select(p+delta,p,solid(p+delta)));}
 @compute @workgroup_size(4,4,4)
 fn divergence(@builtin(global_invocation_id) id:vec3u){
     let p=vec3i(id);
     let div=0.5*((v(p+X)-v(p-X)).x+(v(p+Y)-v(p-Y)).y+(v(p+Z)-v(p-Z)).z);
-    next[idx(p)]=0.;divergenceField[idx(p)]=div;
+    next[idx(p)]=0.;divergenceField[idx(p)]=select(div,0.,solid(p));
 }
 @compute @workgroup_size(4,4,4)
 fn jacobi(@builtin(global_invocation_id) id:vec3u){
     let p=vec3i(id);let b=divergenceField[idx(p)];
-    let sum=pr(p+X)+pr(p-X)+pr(p+Y)+pr(p-Y)+pr(p+Z)+pr(p-Z);
+    let sum=boundary(p,X)+boundary(p,-X)+boundary(p,Y)+boundary(p,-Y)+boundary(p,Z)+boundary(p,-Z);
     next[idx(p)]=(sum-b)/6.;
 }
 @compute @workgroup_size(4,4,4)
 fn project(@builtin(global_invocation_id) id:vec3u){
     let p=vec3i(id);
-    let grad=0.5*vec3f(pr(p+X)-pr(p-X),pr(p+Y)-pr(p-Y),pr(p+Z)-pr(p-Z));
-    textureStore(flowOut,p,vec4f(v(p)-grad,0.));
+    let grad=0.5*vec3f(boundary(p,X)-boundary(p,-X),boundary(p,Y)-boundary(p,-Y),boundary(p,Z)-boundary(p,-Z));
+    textureStore(flowOut,p,vec4f(slide(p,v(p)-grad),0.));
 }
 fn sampleInk(p:vec3f)->vec4f{
     let f=textureSampleLevel(ink,filt,p*0.5+0.5,0.);

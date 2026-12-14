@@ -1,0 +1,179 @@
+use crate::{
+    gpu::Gpu,
+    mesh::{Mask, Mesh, Pose, Role},
+    output::{self, Format},
+    project::Project,
+};
+use std::{fs, path::Path};
+#[test]
+fn turns_keep_sun() {
+    let mut p = Project::default();
+    p.yaw = 17.;
+    p.shading.sun = -38.;
+    for n in [8, 16, 32] {
+        p.scene.faces = n;
+        for rev in [false, true] {
+            p.scene.reverse = rev;
+            for i in 0..n {
+                p.scene.view = i;
+                let u = p.evaluated(7).uniforms(7, 256);
+                assert!((u[8][3] - u[2][0] - (-38f32).to_radians()).abs() < 1e-5);
+                assert!(
+                    (u[2][0].to_degrees()
+                        - 17.
+                        - (if rev { -1. } else { 1. }) * 360. * i as f32 / n as f32)
+                        .abs()
+                        < 0.001
+                );
+            }
+        }
+    }
+}
+#[test]
+fn obj_and_pose() {
+    let mut c = Mesh::load(Path::new("tests/wall.obj"), 30).unwrap();
+    c.base.offset = [0., 0.25, -0.2];
+    c.base.scale = 0.7;
+    assert!(Mask::bake(Some(&c), 128, 0, 30).blocked([0., -0.18, -0.4]));
+    c.keys.insert(0, c.base);
+    c.keys.insert(
+        10,
+        Pose {
+            scale: 1.3,
+            power: 0.,
+            ..c.base
+        },
+    );
+    assert_eq!(c.pose(5).scale, 1.);
+    assert_eq!(c.pose(5).power, 0.5);
+}
+#[test]
+#[ignore = "requires Blender fixtures from tests/create_motion.py and a GPU"]
+fn gpu_scene() -> Result<(), String> {
+    let root = Path::new("test-output");
+    let dir = root.join(format!("views-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut p = Project::preset(1);
+    p.grid = 128;
+    p.size = 256;
+    p.resize(36);
+    p.last = 23;
+    p.fps = 30;
+    p.fx.wave = false;
+    p.scene.focus = 0.94;
+    p.scene.pitch = 6.;
+    p.spread = 0.80;
+    p.offset = -0.31;
+    p.lift = 0.30;
+    p.scene.faces = 8;
+    p.shading.sun = -48.;
+    let gpu = Gpu::new(128)?;
+    println!("{} {:?}", gpu.name, dir);
+    let save = |name: &str, project: &Project| {
+        let file = root.join(format!("{name}.json"));
+        fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+        assert_eq!(crate::editor::load_project(&file).unwrap(), *project);
+    };
+    save("Directional", &p);
+    output::render(&gpu, &p, &dir.join("eight"), Format::Animation, |_, _| true)?;
+    assert_eq!(gpu.cached_frames(&p), 24);
+    let bytes = gpu.frame(&p, 7, 256)?;
+    assert!(bytes.iter().skip(3).step_by(4).any(|&a| a > 20));
+    let mut m = Mesh::load(Path::new("tests/wall.obj"), p.fps)?;
+    m.base.offset = [0., 0.25, -0.18];
+    m.base.scale = 0.8;
+    let mut wall = p.clone();
+    wall.scene.collider = Some(m);
+    assert_eq!(gpu.cached_frames(&wall), 0);
+    for i in 0..7 {
+        gpu.frame(&wall, i, 0)?;
+    }
+    let obstructed = gpu.frame(&wall, 7, 256)?;
+    assert_ne!(bytes, obstructed);
+    output::still(&dir.join("wall.png"), 256, 256, &obstructed)?;
+    save("Wall", &wall);
+    p.scene.faces = 16;
+    p.scene.reverse = true;
+    p.first = 4;
+    p.last = 6;
+    output::render(&gpu, &p, &dir.join("sixteen"), Format::Sequence, |_, _| {
+        true
+    })?;
+    p.scene.faces = 32;
+    output::render(
+        &gpu,
+        &p,
+        &dir.join("thirtytwo"),
+        Format::Still(6),
+        |_, _| true,
+    )?;
+    let cancel = dir.join("cancel");
+    assert!(output::render(&gpu, &p, &cancel, Format::Animation, |i, _| i < 5).is_err());
+    assert!(!cancel.exists());
+    p.scene.faces = 1;
+    p.scene.reverse = false;
+    p.first = 0;
+    p.last = 29;
+    p.scene.focus = 0.;
+    for (filename, name) in [
+        ("travel.glb", "Node-motion"),
+        ("deform.abc", "Baked-motion"),
+    ] {
+        let mut c = Mesh::load(&root.join(filename), 30)?;
+        let f = &c.mesh.clips[0].frames;
+        println!("{filename} frames {}", f.len());
+        assert!(f.len() >= 12);
+        assert_ne!(&f[0], &f[6]);
+        let extent =
+            |a: &crate::mesh::Geometry| a.vertices.iter().map(|pt| pt[1]).fold(-100f32, f32::max);
+        if filename.ends_with("abc") {
+            assert!(extent(&f[6]) > extent(&f[0]) + 0.1)
+        }
+        // At the first frame the center of the closed cube lies over the pivot.
+        c.base.offset = [0., 0., 0.];
+        assert!(Mask::bake(Some(&c), 128, 0, 30).blocked(crate::mesh::ORIGIN));
+        c.fill = false;
+        assert!(!Mask::bake(Some(&c), 128, 0, 30).blocked(crate::mesh::ORIGIN));
+        c.fill = true;
+        c.role = Role::Emit;
+        c.looping = false;
+        c.base = Pose {
+            offset: [-0.28, 0.25, 0.],
+            scale: 0.31,
+            ..Pose::default()
+        };
+        c.keys.insert(0, c.base);
+        c.keys.insert(
+            12,
+            Pose {
+                offset: [0.15, 0.45, 0.],
+                power: 1.4,
+                ..c.base
+            },
+        );
+        c.keys.insert(
+            16,
+            Pose {
+                offset: [0.16, 0.47, 0.],
+                power: 0.,
+                ..c.base
+            },
+        );
+        p.scene.collider = Some(c);
+        save(name, &p);
+        output::render(
+            &gpu,
+            &p,
+            &root.join(format!("{name}.png")),
+            Format::Animation,
+            |_, _| true,
+        )?;
+        let emission = gpu.frame(&p, 8, 256)?;
+        assert!(emission.iter().skip(3).step_by(4).any(|&a| a > 64));
+        p.scene.collider.as_mut().unwrap().role = Role::Both;
+        assert_eq!(gpu.cached_frames(&p), 0);
+        let frame = gpu.frame(&p, 0, 256)?;
+        assert!(frame.iter().skip(3).step_by(4).any(|&a| a > 10));
+    }
+    Ok(())
+}

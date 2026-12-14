@@ -1,4 +1,5 @@
 mod curves;
+mod scene;
 mod session;
 use crate::{
     output::{self, Format},
@@ -199,6 +200,7 @@ fn frame() -> Frame {
 }
 use crate::sequence::Pack;
 pub struct Editor {
+    loading: Option<scene::Loading>,
     pack: Option<Pack>,
     session_path: Option<PathBuf>,
     p: Project,
@@ -277,6 +279,7 @@ impl Editor {
             }
         });
         let mut me = Self {
+            loading: None,
             p: p.clone(),
             saved: p.clone(),
             history: vec![],
@@ -300,7 +303,11 @@ impl Editor {
             tick: Instant::now(),
             bg: 0,
             ground: std::env::args().any(|v| v == "--ground"),
-            tab: 0,
+            tab: if std::env::args().any(|s| s == "--scene") {
+                4
+            } else {
+                0
+            },
             curve: curves::CurveEditor {
                 open: std::env::args().any(|v| v == "--curves"),
                 ..Default::default()
@@ -308,7 +315,7 @@ impl Editor {
             reused: 0,
             adapter: "正在连接显卡".into(),
             clip: false,
-            status: "拖动预览旋转视角，滚轮缩放，双击复位".into(),
+            status: "拖动旋转特效，光源固定，滚轮缩放，双击复位".into(),
             progress: None,
             file: None,
             output: None,
@@ -426,6 +433,10 @@ impl Editor {
         }
     }
     fn open(&mut self) {
+        if self.loading.is_some() {
+            self.status = "请等待网格转换完成".into();
+            return;
+        }
         self.playing = false;
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Oreo FX 工程", &["json"])
@@ -444,6 +455,10 @@ impl Editor {
         }
     }
     fn export(&mut self) {
+        if self.loading.is_some() {
+            self.status = "请等待网格转换完成".into();
+            return;
+        }
         if !self.p.visible() {
             self.status = "请至少开启一个有强度的图层".into();
             return;
@@ -455,9 +470,9 @@ impl Editor {
             _ => Format::Animation,
         };
         let base = format!("FX_{:02}_{}", self.p.preset + 1, self.p.seed);
-        let path = if fmt == Format::Sequence {
+        let path = if fmt == Format::Sequence || self.p.scene.faces > 1 {
             rfd::FileDialog::new()
-                .set_title("选择父目录，将新建独立的序列文件夹")
+                .set_title("选择父目录，将新建独立的渲染文件夹")
                 .pick_folder()
                 .map(|root| {
                     let mut dir = root.join(&base);
@@ -480,7 +495,7 @@ impl Editor {
                 .save_file()
         };
         if let Some(path) = path {
-            self.config = if fmt == Format::Animation {
+            self.config = if fmt == Format::Animation && self.p.scene.faces == 1 {
                 output::config(&path, self.p.size)
             } else {
                 String::new()
@@ -493,6 +508,7 @@ impl Editor {
         }
     }
     fn reset_view(&mut self) {
+        self.p.scene.view = 0;
         self.p.yaw = 0.;
         self.p.elevation = 30.;
         let defaults = Project::preset(self.p.preset);
@@ -542,7 +558,9 @@ impl Editor {
             if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 let (size, fps, total) = (self.p.size, self.p.fps, self.p.frames);
                 let grid = self.p.grid;
+                let scene = self.p.scene.clone();
                 self.p = Project::preset(j);
+                self.p.scene = scene;
                 self.p.grid = grid;
                 self.p.resize(total);
                 self.p.size = size;
@@ -572,7 +590,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 5.;
             ui.spacing_mut().item_spacing.x = 4.;
-            for (i, label) in ["烟火细节", "光照调色", "运动镜头", "喷发"]
+            for (i, label) in ["烟火细节", "光照调色", "运动镜头", "喷发", "网格"]
                 .iter()
                 .enumerate()
             {
@@ -839,7 +857,15 @@ impl Editor {
             controls.slider(ui, 19, "侧风", &mut self.p.wind, defaults.wind, -5., 5.);
             ui.separator();
             title(ui, "正交镜头");
-            controls.slider(ui, 13, "水平角", &mut self.p.yaw, defaults.yaw, -900., 900.);
+            controls.slider(
+                ui,
+                13,
+                "特效旋转",
+                &mut self.p.yaw,
+                defaults.yaw,
+                -900.,
+                900.,
+            );
             controls.slider(
                 ui,
                 23,
@@ -862,6 +888,8 @@ impl Editor {
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
             }
+        } else if self.tab == 4 {
+            self.scene_controls(ui);
         } else {
             title(ui, "多阶段喷发");
             controls.slider(
@@ -996,6 +1024,9 @@ impl Editor {
         }
         ui.separator();
         title(ui, "导出设置");
+        if self.tab != 4 {
+            self.directions(ui);
+        }
         ui.horizontal(|ui| {
             ui.label("格式");
             ComboBox::from_id_salt("fmt")
@@ -1034,11 +1065,12 @@ impl Editor {
                 self.p.last = self.p.frames - 1;
             }
         });
-        let n = if self.format == 2 {
-            1
-        } else {
-            self.p.last + 1 - self.p.first
-        };
+        let n = self.p.scene.faces
+            * if self.format == 2 {
+                1
+            } else {
+                self.p.last + 1 - self.p.first
+            };
         ui.label(
             RichText::new(format!(
                 "{n} 帧   ·   RGBA 展开 {:.1} MiB",
@@ -1077,7 +1109,7 @@ impl Editor {
                 } else {
                     format!(
                         "{:.0}° / {:.0}°    {:.0}%",
-                        camera.yaw,
+                        camera.yaw.rem_euclid(360.),
                         camera.elevation,
                         100. * camera.zoom
                     )
@@ -1132,6 +1164,7 @@ impl Editor {
         if let Some(tex) = &self.last {
             paint.image(tex.id(), r, uv(), Color32::WHITE);
         }
+        self.wireframe(&paint, r);
         if self.ground && dim > 190. {
             let side = crate::ground::game_side(self.p.size);
             let note = Rect::from_min_size(r.left_bottom() + vec2(9., -31.), vec2(175., 22.));
@@ -1260,6 +1293,18 @@ impl Editor {
                 );
             }
         }
+        if let Some(c) = &self.p.scene.collider {
+            for &n in c.keys.keys().filter(|&&n| n < self.p.frames) {
+                paint.circle_filled(
+                    pos2(
+                        x(n) + r.width() / (2. * self.p.frames as f32),
+                        r.bottom() - 5.,
+                    ),
+                    3.5,
+                    Color32::from_rgb(77, 215, 196),
+                );
+            }
+        }
         let cursor = x(self.playhead) + r.width() / (2. * self.p.frames as f32);
         paint.vline(cursor, r.y_range(), Stroke::new(2., HOT));
         paint.circle_filled(pos2(cursor, r.top() + 3.), 3., HOT);
@@ -1309,9 +1354,18 @@ impl Editor {
         });
         if !files.is_empty() && !self.pack.as_ref().is_some_and(Pack::saving) {
             self.playing = false;
-            self.pack = Some(Pack::open(files, self.p.fps));
+            if let Some(path) = files.iter().find(|p| {
+                p.extension().is_some_and(|v| {
+                    matches!(v.to_ascii_lowercase().to_str(), Some("obj" | "glb" | "abc"))
+                })
+            }) {
+                self.import_mesh(&ctx, path.clone());
+            } else {
+                self.pack = Some(Pack::open(files, self.p.fps));
+            }
         }
         let before = self.p.clone();
+        self.poll_mesh();
         let active = self.pack.is_none();
         let key = |k| active && ctx.input(|i| i.key_pressed(k));
         let ctrl = ctx.input(|i| i.modifiers.command);
@@ -1371,7 +1425,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.8.1").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.9.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1423,7 +1477,15 @@ impl Editor {
                     } else if ui
                         .add_enabled(
                             !self.dead,
-                            action(["导出 APNG", "导出 PNG 序列", "导出当前帧"][self.format]),
+                            action(if self.p.scene.faces > 1 {
+                                match self.p.scene.faces {
+                                    8 => "导出 8 面",
+                                    16 => "导出 16 面",
+                                    _ => "导出 32 面",
+                                }
+                            } else {
+                                ["导出 APNG", "导出 PNG 序列", "导出当前帧"][self.format]
+                            }),
                         )
                         .clicked()
                     {
@@ -1624,6 +1686,32 @@ mod tests {
             }
         };
         let original = app.p.clone();
+        let mut c = crate::mesh::Mesh::load(std::path::Path::new("tests/wall.obj"), 30).unwrap();
+        c.role = crate::mesh::Role::Emit;
+        c.keys.insert(0, c.base);
+        c.keys.insert(
+            12,
+            crate::mesh::Pose {
+                power: 1.4,
+                offset: [0.15, 0.45, 0.],
+                ..c.base
+            },
+        );
+        app.p.scene.collider = Some(c);
+        app.tab = 4;
+        let untouched = app.p.clone();
+        for t in 0..12 {
+            app.seek(t);
+            input(&mut app, vec![], Modifiers::NONE);
+            assert_eq!(
+                app.p, untouched,
+                "visiting a frame should not insert a pose key"
+            );
+        }
+        app.p = original.clone();
+        app.tab = 0;
+        app.seek(10);
+        input(&mut app, vec![], Modifiers::NONE);
         let initial = app.ground;
         key(&mut app, Key::G, false);
         assert_ne!(app.ground, initial);

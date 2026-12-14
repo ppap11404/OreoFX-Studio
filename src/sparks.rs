@@ -66,7 +66,14 @@ fn line(
         }
     }
 }
-pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &mut [u8]) {
+pub fn draw(
+    p: &Project,
+    frame: usize,
+    w: u32,
+    uniforms: &[[f32; 4]],
+    pixels: &mut [u8],
+    mask: &crate::mesh::Mask,
+) {
     if p.shading.sparks == 0. || !p.shading.show_sparks || frame >= p.frames - 1 || frame == 0 {
         return;
     }
@@ -148,9 +155,14 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
                     (1. + p.offset - vertical * p.zoom) * w as f32 * 0.5,
                     y * se + (z * ca + x * sa) * ce,
                     y,
+                    x,
+                    z,
                 ]
             };
             let b = pos(age);
+            if mask.blocked([b[4], b[3], b[5]]) {
+                continue;
+            }
             let a = pos((age - streak).max(0.));
             let front = smooth((b[2] + 0.35) * 1.7);
             let border = b[0].min(b[1]).min(w as f32 - b[0]).min(w as f32 - b[1]);

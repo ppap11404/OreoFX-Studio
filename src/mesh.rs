@@ -1,0 +1,547 @@
+//! Mesh assets are embedded once per project and shared across undo and render jobs.
+use glam::{EulerRot, Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use std::{path::Path, sync::Arc};
+mod abc;
+mod glb;
+pub type Point = [f32; 3];
+pub const ORIGIN: Point = [0., -0.36, 0.];
+const LIMIT: usize = 200_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Scene {
+    pub faces: usize,
+    pub reverse: bool,
+    pub view: usize,
+    pub focus: f32,
+    pub pitch: f32,
+    pub wire: bool,
+    pub collider: Option<Collider>,
+}
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            faces: 1,
+            reverse: false,
+            view: 0,
+            focus: 0.,
+            pitch: 0.,
+            wire: true,
+            collider: None,
+        }
+    }
+}
+impl Scene {
+    pub fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+    pub fn angle(&self) -> f32 {
+        self.view as f32 * 360. / self.faces as f32 * if self.reverse { -1. } else { 1. }
+    }
+    pub fn active(&self) -> Option<&Collider> {
+        self.collider.as_ref().filter(|c| c.enabled)
+    }
+    pub fn valid(&self) -> bool {
+        matches!(self.faces, 1 | 8 | 16 | 32)
+            && self.view < self.faces
+            && (0.0..=1.).contains(&self.focus)
+            && (-30.0..=90.).contains(&self.pitch)
+            && self.collider.as_ref().is_none_or(Collider::valid)
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Geometry {
+    #[serde(with = "packed")]
+    pub vertices: Vec<Point>,
+    #[serde(with = "packed")]
+    pub faces: Vec<[u32; 3]>,
+}
+mod packed {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::io::{Read, Write};
+    pub fn serialize<S: Serializer, T: bytemuck::Pod>(v: &[T], s: S) -> Result<S::Ok, S::Error> {
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(bytemuck::cast_slice(v))
+            .map_err(serde::ser::Error::custom)?;
+        s.serialize_str(&STANDARD.encode(enc.finish().map_err(serde::ser::Error::custom)?))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: bytemuck::Pod>(
+        d: D,
+    ) -> Result<Vec<T>, D::Error> {
+        use serde::de::Error;
+        let encoded = String::deserialize(d)?;
+        let bin = STANDARD.decode(encoded).map_err(D::Error::custom)?;
+        let mut bytes = vec![];
+        flate2::read::ZlibDecoder::new(&bin[..])
+            .take(7200001)
+            .read_to_end(&mut bytes)
+            .map_err(D::Error::custom)?;
+        if bytes.len() > 7200000 || bytes.len() % 12 != 0 {
+            return Err(D::Error::custom("网格数据长度异常"));
+        }
+        Ok(bytes
+            .chunks_exact(12)
+            .map(bytemuck::pod_read_unaligned)
+            .collect())
+    }
+}
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub name: String,
+    pub frames: Vec<Geometry>,
+}
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mesh {
+    pub name: String,
+    pub clips: Vec<Clip>,
+    pub fps: u16,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    pub scale: f32,
+    pub offset: Point,
+    pub rotation: Point,
+    pub power: f32,
+}
+impl Default for Pose {
+    fn default() -> Self {
+        Self {
+            scale: 0.6,
+            offset: [0.42, 0.25, 0.],
+            rotation: [0.; 3],
+            power: 1.,
+        }
+    }
+}
+impl Pose {
+    fn valid(self) -> bool {
+        (0.01..=4.).contains(&self.scale)
+            && self.offset.iter().all(|x| x.abs() <= 2.)
+            && self.rotation.iter().all(|x| x.abs() <= 3600.)
+            && (0.0..=10.).contains(&self.power)
+    }
+    pub fn transform(self) -> impl Fn(Point) -> Vec3 {
+        let [x, y, z] = self.rotation.map(f32::to_radians);
+        let q = Quat::from_euler(EulerRot::ZYX, z, y, x);
+        let center = Vec3::from(ORIGIN) + Vec3::from(self.offset);
+        move |p| center + q * Vec3::from(p) * self.scale
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Role {
+    Solid,
+    Emit,
+    Both,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Collider {
+    pub mesh: Arc<Mesh>,
+    pub base: Pose,
+    pub keys: std::collections::BTreeMap<usize, Pose>,
+    pub enabled: bool,
+    pub fill: bool,
+    pub role: Role,
+    pub replace: bool,
+    pub clip: usize,
+    pub speed: f32,
+    pub looping: bool,
+    pub start: usize,
+}
+impl Mesh {
+    pub fn load(path: &Path, fps: u16) -> Result<Collider, String> {
+        let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+        let clips = if ext == "abc" {
+            abc::decode(path, fps)?
+        } else {
+            if path.metadata().map_err(|e| e.to_string())?.len() > 128 * 1024 * 1024 {
+                return Err("模型超过 128 MiB，请先简化碰撞网格".into());
+            }
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            match ext.to_str() {
+                Some("obj") => {
+                    let mut m = Geometry::default();
+                    m.obj(std::str::from_utf8(&bytes).map_err(|_| "请使用 UTF-8 OBJ")?)?;
+                    vec![Clip {
+                        name: "静态".into(),
+                        frames: vec![m],
+                    }]
+                }
+                Some("glb") => glb::decode(&bytes, fps)?,
+                _ => return Err("请选择 OBJ、GLB 或 ABC 网格".into()),
+            }
+        };
+        let mut mesh = Mesh {
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            fps,
+            clips,
+        };
+        mesh.normalize()?;
+        Ok(Collider {
+            mesh: Arc::new(mesh),
+            base: Pose::default(),
+            keys: Default::default(),
+            enabled: true,
+            fill: true,
+            role: Role::Solid,
+            replace: true,
+            clip: 0,
+            speed: 1.,
+            looping: true,
+            start: 0,
+        })
+    }
+    fn normalize(&mut self) -> Result<(), String> {
+        // A single origin and scale for every sample, even with varying topology.
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = -low;
+        for g in self.clips.iter().flat_map(|clip| &clip.frames) {
+            if !g.valid() {
+                return Err("顶点或索引无效".into());
+            }
+            if !g.faces.is_empty() {
+                for &idx in g.faces.iter().flatten() {
+                    let p = Vec3::from(g.vertices[idx as usize]);
+                    low = low.min(p);
+                    high = high.max(p)
+                }
+                break;
+            }
+        }
+        let size = (high - low).max_element();
+        if !size.is_finite() || size <= 0. {
+            return Err("未找到有效三角面".into());
+        }
+        for g in self.clips.iter_mut().flat_map(|clip| &mut clip.frames) {
+            for p in &mut g.vertices {
+                *p = ((Vec3::from(*p) - low) / size - (high - low) / (size * 2.)).into();
+            }
+            if !g.valid() {
+                return Err("网格变换超出范围".into());
+            }
+        }
+        Ok(())
+    }
+}
+impl Geometry {
+    fn valid(&self) -> bool {
+        self.limit().is_ok()
+            && self
+                .faces
+                .iter()
+                .flatten()
+                .all(|&i| (i as usize) < self.vertices.len())
+            && self.vertices.iter().flatten().all(|x| x.abs() < 1e10)
+    }
+    fn obj(&mut self, src: &str) -> Result<(), String> {
+        for (n, line) in src.trim_start_matches('\u{feff}').lines().enumerate() {
+            let mut s = line.split('#').next().unwrap().split_whitespace();
+            let error = || format!("OBJ 第 {} 行顶点或索引无效", n + 1);
+            match s.next() {
+                Some("v") => {
+                    let mut p = [0.; 3];
+                    for v in &mut p {
+                        *v = s.next().ok_or_else(error)?.parse().map_err(|_| error())?;
+                    }
+                    self.vertices.push(p);
+                }
+                Some("f") => {
+                    let mut first = 0;
+                    let mut prev = 0;
+                    let mut count = 0;
+                    for token in s {
+                        let i = token
+                            .split('/')
+                            .next()
+                            .unwrap()
+                            .parse::<i64>()
+                            .map_err(|_| error())?;
+                        let index = if i < 0 {
+                            self.vertices.len() as i64 + i
+                        } else {
+                            i - 1
+                        };
+                        if !(0..self.vertices.len() as i64).contains(&index) {
+                            return Err(error());
+                        }
+                        let next = index as u32;
+                        if count == 0 {
+                            first = next
+                        }
+                        if count >= 2 {
+                            self.faces.push([first, prev, next]);
+                            self.limit()?;
+                        }
+                        prev = next;
+                        count += 1;
+                    }
+                    if count < 3 {
+                        return Err(error());
+                    }
+                }
+                _ => {}
+            }
+            self.limit()?;
+        }
+        Ok(())
+    }
+    fn limit(&self) -> Result<(), String> {
+        if self.vertices.len() > LIMIT * 3 || self.faces.len() > LIMIT {
+            Err("请将碰撞模型简化到 20 万三角面以内".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+impl Collider {
+    fn valid(&self) -> bool {
+        self.base.valid()
+            && self
+                .keys
+                .iter()
+                .all(|(i, p)| *i < crate::project::MAX_FRAMES && p.valid())
+            && self.clip < self.mesh.clips.len()
+            && self.mesh.fps > 0
+            && self.start < crate::project::MAX_FRAMES
+            && (0.0..=8.).contains(&self.speed)
+            && self
+                .mesh
+                .clips
+                .iter()
+                .all(|c| !c.frames.is_empty() && c.frames.iter().all(Geometry::valid))
+    }
+    pub fn pose(&self, t: usize) -> Pose {
+        let Some((&a, &p)) = self.keys.range(..=t).next_back() else {
+            return self
+                .keys
+                .first_key_value()
+                .map(|(_, p)| *p)
+                .unwrap_or(self.base);
+        };
+        let Some((&b, &q)) = self.keys.range(t + 1..).next() else {
+            return p;
+        };
+        let k = (t - a) as f32 / (b - a) as f32;
+        let mix = |u: f32, v: f32| u + (v - u) * k;
+        Pose {
+            scale: mix(p.scale, q.scale),
+            offset: std::array::from_fn(|i| mix(p.offset[i], q.offset[i])),
+            rotation: std::array::from_fn(|i| mix(p.rotation[i], q.rotation[i])),
+            power: mix(p.power, q.power),
+        }
+    }
+    pub fn geometry(&self, t: usize, fps: u16) -> &Geometry {
+        let frames = &self.mesh.clips[self.clip].frames;
+        let i = (t.saturating_sub(self.start) as f64 * self.speed as f64 * self.mesh.fps as f64
+            / fps as f64)
+            .round() as usize;
+        &frames[if self.looping {
+            i % frames.len()
+        } else {
+            i.min(frames.len() - 1)
+        }]
+    }
+    pub fn animated(&self) -> bool {
+        self.keys.len() > 1 || self.mesh.clips[self.clip].frames.len() > 1
+    }
+}
+/// Packed occupancy, voxel centers at integer coordinates. The first word enables
+/// the shader's fast path for an empty domain.
+pub struct Mask {
+    pub words: Vec<u32>,
+    n: usize,
+}
+impl Mask {
+    pub fn bake(c: Option<&Collider>, n: usize, t: usize, fps: u16) -> Self {
+        let mut mask = Self {
+            words: vec![0; 1 + n.pow(3).div_ceil(32)],
+            n,
+        };
+        let Some(c) = c else { return mask };
+        let tr = c.pose(t).transform();
+        let geom = c.geometry(t, fps);
+        let pts: Vec<_> = geom
+            .vertices
+            .iter()
+            .map(|p| (tr(*p) + 1.) * (n as f32 * 0.5) - 0.5)
+            .collect();
+        for face in &geom.faces {
+            mask.triangle(face.map(|i| pts[i as usize]));
+        }
+        if c.fill && c.role != Role::Emit && !pts.is_empty() {
+            let lo = pts
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+            let hi = pts
+                .iter()
+                .copied()
+                .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+            mask.fill(lo, hi);
+        }
+        mask.words[0] = match c.role {
+            Role::Solid => 1,
+            Role::Emit => 2,
+            Role::Both => 3,
+        };
+        mask
+    }
+    fn set(&mut self, i: usize) {
+        self.words[1 + i / 32] |= 1 << (i % 32);
+    }
+    fn get(&self, i: usize) -> bool {
+        self.words[1 + i / 32] & (1 << (i % 32)) != 0
+    }
+    pub fn blocked(&self, pos: Point) -> bool {
+        if self.words[0] & 1 == 0 {
+            return false;
+        }
+        let d = Vec3::from(pos) - Vec3::from(ORIGIN);
+        let steps = (d.abs().max_element() * self.n as f32)
+            .ceil()
+            .clamp(1., 4096.) as usize;
+        for s in 0..=steps {
+            let p =
+                (Vec3::from(ORIGIN) + d * (s as f32 / steps as f32) + 1.) * (self.n as f32 * 0.5);
+            if p.min_element() < 0. || p.max_element() >= self.n as f32 {
+                break;
+            }
+            if self.get(p.x as usize + self.n * (p.y as usize + self.n * p.z as usize)) {
+                return true;
+            }
+        }
+        false
+    }
+    // Conservative rasterization along the dominant normal avoids cracks in thin walls.
+    fn triangle(&mut self, [a, b, c]: [Vec3; 3]) {
+        let v = (b - a).cross(c - a);
+        let k = if v.x.abs() >= v.y.abs().max(v.z.abs()) {
+            0
+        } else if v.y.abs() >= v.z.abs() {
+            1
+        } else {
+            2
+        };
+        if v[k].abs() < 1e-8 {
+            return;
+        }
+        let x = (k + 1) % 3;
+        let y = (k + 2) % 3;
+        let end = self.n as i32 - 1;
+        let lo = a.min(b).min(c);
+        let hi = a.max(b).max(c);
+        let span = |j: usize| {
+            ((lo[j] - 0.5).ceil() as i32).max(0)..=((hi[j] + 0.5).floor() as i32).min(end)
+        };
+        let plane = 0.5001 * (1. + (v[x].abs() + v[y].abs()) / v[k].abs());
+        let edges = [(a, b), (b, c), (c, a)].map(|(u, w)| {
+            let ax = (u[y] - w[y]) * v[k].signum();
+            let ay = (w[x] - u[x]) * v[k].signum();
+            (
+                ax,
+                ay,
+                -ax * u[x] - ay * u[y] + 0.5001 * (ax.abs() + ay.abs()),
+            )
+        });
+        let s = [1, self.n, self.n * self.n];
+        for j in span(y) {
+            for i in span(x) {
+                if edges
+                    .iter()
+                    .any(|(dx, dy, c)| dx * i as f32 + dy * j as f32 + c < 0.)
+                {
+                    continue;
+                }
+                let z = a[k] - ((i as f32 - a[x]) * v[x] + (j as f32 - a[y]) * v[y]) / v[k];
+                for l in ((z - plane).ceil() as i32).max(0)..=((z + plane).floor() as i32).min(end)
+                {
+                    self.set(i as usize * s[x] + j as usize * s[y] + l as usize * s[k]);
+                }
+            }
+        }
+    }
+    // Flood only the mesh bounds plus one empty cell of padding. Each stack
+    // entry represents a complete run along X rather than a single voxel.
+    fn fill(&mut self, lo: Vec3, hi: Vec3) {
+        let n = self.n;
+        let low = (lo.floor() - 2.)
+            .clamp(Vec3::ZERO, Vec3::splat(n as f32 - 1.))
+            .as_uvec3();
+        let high = (hi.ceil() + 2.)
+            .clamp(Vec3::ZERO, Vec3::splat(n as f32 - 1.))
+            .as_uvec3();
+        let [left, bottom, back] = low.to_array().map(|v| v as usize);
+        let [right, top, front] = high.to_array().map(|v| v as usize);
+        let mut seen = Self {
+            n,
+            words: self.words.clone(),
+        };
+        let mut stack = vec![];
+        let mut visit = |y: usize,
+                         z: usize,
+                         start: usize,
+                         end: usize,
+                         stack: &mut Vec<(usize, usize, usize, usize)>| {
+            let row = (z * n + y) * n;
+            let mut x = start;
+            while x <= end {
+                if seen.get(row + x) {
+                    x += 1;
+                    continue;
+                }
+                let mut a = x;
+                while a > left && !seen.get(row + a - 1) {
+                    a -= 1
+                }
+                let mut b = x;
+                while b < right && !seen.get(row + b + 1) {
+                    b += 1
+                }
+                for j in a..=b {
+                    seen.set(row + j);
+                }
+                stack.push((a, b, y, z));
+                x = b + 1;
+            }
+        };
+        for z in back..=front {
+            for y in bottom..=top {
+                if z == back || z == front || y == bottom || y == top {
+                    visit(y, z, left, right, &mut stack)
+                } else {
+                    visit(y, z, left, left, &mut stack);
+                    visit(y, z, right, right, &mut stack)
+                }
+            }
+        }
+        while let Some((a, b, y, z)) = stack.pop() {
+            if y > bottom {
+                visit(y - 1, z, a, b, &mut stack)
+            }
+            if y < top {
+                visit(y + 1, z, a, b, &mut stack)
+            }
+            if z > back {
+                visit(y, z - 1, a, b, &mut stack)
+            }
+            if z < front {
+                visit(y, z + 1, a, b, &mut stack)
+            }
+        }
+        for z in back..=front {
+            for y in bottom..=top {
+                let row = (z * n + y) * n;
+                for i in row + left..=row + right {
+                    if !seen.get(i) {
+                        self.set(i)
+                    }
+                }
+            }
+        }
+    }
+}

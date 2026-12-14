@@ -4,9 +4,12 @@ mod editor;
 mod gpu;
 mod ground;
 mod icon;
+mod mesh;
 mod output;
 mod project;
 mod render_test;
+#[cfg(test)]
+mod scene_test;
 mod sequence;
 mod sparks;
 mod worker;
@@ -40,7 +43,10 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let explicit = if let Some(file) = args.get(1).filter(|s| s.to_lowercase().ends_with(".json")) {
+    let explicit = if let Some(file) = args
+        .get(if shot.is_some() { 3 } else { 1 })
+        .filter(|s| s.to_lowercase().ends_with(".json"))
+    {
         let file = std::path::absolute(file).map_err(|e| e.to_string())?;
         let p = editor::load_project(&file)?;
         Some((file, p))
@@ -64,7 +70,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  0.8.1",
+        "Oreo FX Studio  ·  0.9.0",
         opts,
         Box::new(move |cc| {
             Ok(Box::new(editor::Editor::launch(

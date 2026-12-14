@@ -74,6 +74,8 @@ impl Shading {
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "crate::mesh::Scene::empty")]
+    pub scene: crate::mesh::Scene,
     #[serde(default = "legacy_grid")]
     pub grid: u32,
     #[serde(default = "legacy_frames")]
@@ -343,6 +345,10 @@ impl Project {
     }
     pub fn same_simulation(&self, b: &Self) -> bool {
         self.grid == b.grid
+            && self.scene.focus == b.scene.focus
+            && self.scene.pitch == b.scene.pitch
+            && self.scene.active() == b.scene.active()
+            && (self.scene.active().is_none() || self.fps == b.fps)
             && self.seed == b.seed
             && self.preset == b.preset
             && self.spread == b.spread
@@ -368,6 +374,7 @@ impl Project {
     }
     pub fn valid(&self) -> bool {
         self.version == 8
+            && self.scene.valid()
             && GRIDS.contains(&self.grid)
             && self.curves.len() == crate::animation::NAMES.len()
             && (8..=MAX_FRAMES).contains(&self.frames)
@@ -414,7 +421,14 @@ impl Project {
         self.first = 0;
         self.last = self.frames - 1;
         self.size = 512;
-        self.fps = 30;
+        if self.scene.active().is_none() {
+            self.fps = 30;
+        }
+        self.yaw += self.scene.angle();
+        self.scene.faces = 1;
+        self.scene.view = 0;
+        self.scene.reverse = false;
+        self.scene.wire = false;
         self
     }
     pub fn uniforms(&self, frame: usize, width: u32) -> Vec<[f32; 4]> {
@@ -454,14 +468,23 @@ impl Project {
             [self.light, self.spikes, self.spread, self.preset as f32],
         ];
         let sh = self.shading;
+        let emitter = self
+            .scene
+            .active()
+            .filter(|m| m.role != crate::mesh::Role::Solid);
         data.push(rgb(sh.ember, sh.warmth));
         data.push(rgb(sh.core, sh.glow));
-        data.push([sh.breakup, sh.billows, sh.shadow, sh.sun.to_radians()]);
+        data.push([
+            sh.breakup,
+            sh.billows,
+            sh.shadow,
+            (sh.sun + self.yaw).to_radians(),
+        ]);
         data.push([
             self.emission * self.curves[SIM].sample(frame as f32) * 0.01,
             self.vortex,
             (self.frames - 1) as f32,
-            0.,
+            emitter.map_or(0., |m| m.pose(frame).power),
         ]);
         data.push([
             if self.fx.wave { self.fx.intensity } else { 0. },
@@ -470,16 +493,19 @@ impl Project {
             self.fx.duration as f32,
         ]);
         for n in 0..3 {
-            let (start, gain, scale) = self.fx.stage(n);
+            let (start, mut gain, scale) = self.fx.stage(n);
+            if emitter.is_some_and(|m| m.replace) {
+                gain = 0.;
+            }
             let t = frame as f32 - start as f32;
-            data.push([t, gain, scale, 0.]);
+            data.push([t, gain, scale, self.scene.pitch.to_radians()]);
             if gain == 0. || t < 0. || t > 32. {
                 data.resize(data.len() + STAGE_WORDS - 1, [0.; 4]);
                 continue;
             }
             self.sources(&mut data, t, scale, n);
         }
-        data.push([self.variation, self.scatter, self.depth, 0.]);
+        data.push([self.variation, self.scatter, self.depth, self.scene.focus]);
         data
     }
     // Each source occupies three vec4s: tip/radius, velocity/strength, root/heat.
@@ -592,7 +618,16 @@ impl Project {
             let rest = lean;
             lean = lean * self.fx.fan + bend * (1. - (-age * 0.19).exp());
             let xy = (1. - z * z).max(0.).sqrt();
-            let dir = [lean.sin() * xy, lean.cos() * xy, z];
+            let mut dir = [lean.sin() * xy, lean.cos() * xy, z];
+            if self.scene.focus > 0. {
+                let f = self.scene.focus;
+                let (s, c) = self.scene.pitch.to_radians().sin_cos();
+                dir = [
+                    dir[0] * (1. - 0.88 * f),
+                    dir[1] * (1. - 0.88 * f) + s * f,
+                    dir[2] * (1. - f) - c * f,
+                ];
+            }
             length *= self.spread * scale;
             let d = (1. - (-rate * (age + 0.45)).exp()) * length;
             let tip: [f32; 3] = std::array::from_fn(|i| start[i] + dir[i] * d);

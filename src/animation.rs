@@ -238,7 +238,7 @@ impl Project {
         p.detail *= k(10);
         p.light *= k(11);
         p.zoom = (p.zoom * k(12)).max(0.1);
-        p.yaw += (k(13) - 1.) * 180.;
+        p.yaw += self.scene.angle() + (k(13) - 1.) * 180.;
         p.spread = (p.spread * k(15)).max(0.02);
         p.lift *= k(16);
         p.curl *= k(17);

@@ -64,6 +64,9 @@ pub fn render(
         _ => (p.first, p.last),
     };
     let count = last - first + 1;
+    if p.scene.faces > 1 {
+        return batch(gpu, p, dest, fmt, first, last, &mut progress);
+    }
     let sequence = fmt == Format::Sequence;
     let tmp = if sequence {
         fs::create_dir(dest).map_err(err)?;
@@ -120,6 +123,97 @@ pub fn render(
         } else {
             let _ = fs::remove_file(&tmp);
         }
+    }
+    result
+}
+// Write every view of a frame while its simulation snapshot is still resident.
+fn batch(
+    gpu: &Gpu,
+    p: &Project,
+    dest: &Path,
+    fmt: Format,
+    first: usize,
+    last: usize,
+    progress: &mut impl FnMut(usize, usize) -> bool,
+) -> Result<bool, String> {
+    let faces = p.scene.faces;
+    let count = last - first + 1;
+    let total = faces * count;
+    fs::create_dir(dest).map_err(err)?;
+    let mut created = Vec::new();
+    let mut dirs = Vec::new();
+    let result = (|| {
+        let mut animations = vec![];
+        let mut listing = vec![];
+        let mut views = Vec::new();
+        for d in 0..faces {
+            let mut q = p.clone();
+            q.scene.view = d;
+            let name = if fmt == Format::Sequence {
+                format!("D{d:02}")
+            } else {
+                format!("D{d:02}.png")
+            };
+            let path = dest.join(&name);
+            if fmt == Format::Sequence {
+                fs::create_dir(&path).map_err(err)?;
+                dirs.push(path);
+            } else if fmt == Format::Animation {
+                created.push(path.clone());
+                animations.push(writer(&path, p.size, p.size, Some((count, p.fps)))?);
+            }
+            listing.push(serde_json::json!({"file":name,"index":d,"angle":q.evaluated(first).yaw.rem_euclid(360.),"offset":q.scene.angle()}));
+            views.push(q);
+        }
+        gpu.prepare(p, first);
+        let mut clipped = false;
+        for i in 0..=last {
+            if i < first {
+                if !progress(0, total) {
+                    return Err("已取消导出".into());
+                }
+                gpu.frame(p, i, 0)?;
+                continue;
+            }
+            for (d, q) in views.iter().enumerate() {
+                if !progress((i - first) * faces + d, total) {
+                    return Err("已取消导出".into());
+                }
+                let bytes = gpu.frame(q, i, p.size)?;
+                clipped |= border(&bytes, p.size);
+                if fmt == Format::Animation {
+                    animations[d].write_image_data(&bytes).map_err(err)?;
+                } else {
+                    let file = if fmt == Format::Sequence {
+                        dirs[d].join(format!("FX_{:03}.png", i - first))
+                    } else {
+                        dest.join(format!("D{d:02}.png"))
+                    };
+                    created.push(file.clone());
+                    still(&file, p.size, p.size, &bytes)?;
+                }
+            }
+        }
+        for w in animations {
+            w.finish().map_err(err)?
+        }
+        let manifest = dest.join("directions.json");
+        created.push(manifest.clone());
+        fs::write(manifest,serde_json::to_vec_pretty(&serde_json::json!({
+ "directions":listing,"clockwise":!p.scene.reverse,"first":first,"last":last,"fps":p.fps,"size":p.size,
+ "step":360.0 / faces as f32,"sun_degrees":p.evaluated(first).shading.sun
+ })).map_err(err)?).map_err(err)?;
+        progress(total, total);
+        Ok(clipped)
+    })();
+    if result.is_err() {
+        for f in created {
+            let _ = fs::remove_file(f);
+        }
+        for dir in dirs {
+            let _ = fs::remove_dir(dir);
+        }
+        let _ = fs::remove_dir(dest);
     }
     result
 }
