@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Sorted sparse keys keep long timelines and undo snapshots compact.
 use crate::project::{MAX_FRAMES, Project};
 use serde::{Deserialize, Serialize};

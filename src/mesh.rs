@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Mesh assets are embedded once per project and shared across undo and render jobs.
 use glam::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Serialize};

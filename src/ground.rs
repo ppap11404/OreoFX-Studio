@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Screen-space RA2 ground reference. This is painted behind the preview only.
 use eframe::egui::*;
 

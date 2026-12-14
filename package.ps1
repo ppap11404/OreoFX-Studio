@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $version = "0.9.0"
@@ -9,6 +11,7 @@ $examples = Join-Path $root "Examples"
 New-Item -ItemType Directory -Path $examples -Force | Out-Null
 Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'OreoFX-Studio.exe')
 Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
+Copy-Item -LiteralPath LICENSE -Destination (Join-Path $root 'LICENSE')
 foreach ($index in 1..6) {
     $stem = 'FX_{0:00}' -f $index
     foreach ($ext in 'json','png') {

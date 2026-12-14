@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic streaks projected through the volume's orthographic camera.
 //! Subpixel coverage and short motion trails survive downsampling to game size.
 use crate::project::Project;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 pub fn rgba(n: usize) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(n * n * 4);
     for row in 0..n {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::project::GRIDS;
 use crate::project::Project;
 use std::cell::{Cell, RefCell};

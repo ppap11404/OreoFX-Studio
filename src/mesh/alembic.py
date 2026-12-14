@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Blender background bridge. Evaluate world transforms and Alembic deformation."""
 import bpy, sys, struct, array
 src, dst, fps = sys.argv[sys.argv.index("--")+1:]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 struct Settings {
     time: vec4f, motion: vec4f, camera: vec4f, flame: vec4f, ash: vec4f, look: vec4f,
     ember:vec4f, core:vec4f, pyro:vec4f, accents:vec4f,

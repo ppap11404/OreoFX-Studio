@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! A local working copy, kept separate from explicit project saves.
 use super::*;
 use serde::{Deserialize, Serialize};

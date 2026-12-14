@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Read animated triangle primitives from the selected GLB scene, honoring node
 //! hierarchy, interleaved buffer views and the accessor's own byte offset.
 use super::{Clip, Geometry as Mesh};

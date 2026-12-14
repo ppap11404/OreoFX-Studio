@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Check actual files emitted by scene_test::gpu_scene, including all APNG frames."""
 from pathlib import Path
 from PIL import Image, ImageDraw

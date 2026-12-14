@@ -2,6 +2,8 @@
 name = "oreofx-studio"
 version = "0.9.0"
 edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/ppap11404/OreoFX-Studio"
 publish = false
 
 [dependencies]

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Create deterministic mesh fixtures in Blender background mode."""
 from pathlib import Path
 import bpy

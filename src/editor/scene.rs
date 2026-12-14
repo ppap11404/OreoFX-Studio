@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use crate::mesh::{Collider, Mesh, Pose, Role};
 pub(super) type Loading = std::sync::mpsc::Receiver<Result<Collider, String>>;

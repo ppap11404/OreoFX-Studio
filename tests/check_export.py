@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Run with Python and Pillow after oreofx-studio.exe --test."""
 import json
 from pathlib import Path
