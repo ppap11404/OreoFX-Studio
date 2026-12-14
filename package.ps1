@@ -2,14 +2,25 @@
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "0.9.0"
+$version = "1.0.0"
 $name = "OreoFX-Studio-v$version-win64"
 $root = Join-Path $PSScriptRoot "dist/$name"
 $exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"
 if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Unexpected application version." }
+if (Test-Path -LiteralPath $root) {throw "Choose an empty release folder to avoid bundling user files."}
+$mcp = Get-Item -LiteralPath "target/release/oreofx-mcp.exe"
+if ($mcp.VersionInfo.ProductVersion -ne $version) {throw "Unexpected MCP version."}
 $examples = Join-Path $root "Examples"
 New-Item -ItemType Directory -Path $examples -Force | Out-Null
 Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'OreoFX-Studio.exe')
+Copy-Item -LiteralPath $mcp.FullName -Destination (Join-Path $root 'OreoFX-MCP.exe')
+New-Item -ItemType Directory -Path (Join-Path $root "AI-Workspace") -Force | Out-Null
+foreach ($folder in "MCP","Skills") {
+    Copy-Item -LiteralPath $folder -Destination $root -Recurse
+}
+$toolList = & $mcp.FullName --tools
+if ($LASTEXITCODE -ne 0 -or ($toolList | ConvertFrom-Json).Count -ne 36) { throw "MCP schema generation failed." }
+[System.IO.File]::WriteAllText((Join-Path $root 'MCP/tools.json'), $toolList, [System.Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
 Copy-Item -LiteralPath LICENSE -Destination (Join-Path $root 'LICENSE')
 foreach ($index in 1..6) {

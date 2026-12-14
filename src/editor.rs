@@ -201,7 +201,9 @@ fn frame() -> Frame {
     Frame::new().fill(PANEL).inner_margin(14)
 }
 use crate::sequence::Pack;
+mod ai;
 pub struct Editor {
+    ai: ai::Panel,
     loading: Option<scene::Loading>,
     pack: Option<Pack>,
     session_path: Option<PathBuf>,
@@ -291,6 +293,7 @@ impl Editor {
             revision: 0,
             pack: None,
             session_path: None,
+            ai: Default::default(),
             frames: vec![None; p.frames],
             cards: vec![None; PRESETS.len()],
             last: None,
@@ -340,10 +343,13 @@ impl Editor {
         self.clip = false;
         self.changed = Instant::now();
         self.worker.revision.store(self.revision, Relaxed);
-        let _ = self
-            .worker
-            .tx
-            .send(Job::Preview(self.revision, self.p.clone(), self.playhead));
+        let _ = self.worker.tx.send(Job::Preview(
+            self.revision,
+            self.p.clone(),
+            self.playhead,
+            self.ai.reset,
+        ));
+        self.ai.reset = false;
     }
     fn poll(&mut self, ctx: &Context) {
         while let Ok(msg) = self.worker.rx.try_recv() {
@@ -1326,6 +1332,7 @@ impl Editor {
     fn layout(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         self.poll(&ctx);
+        self.ai_update(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.progress.is_some() || self.pack.as_ref().is_some_and(Pack::saving) {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1427,7 +1434,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.9.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.0.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1466,6 +1473,19 @@ impl Editor {
                 redo |= ui
                     .add_enabled(!self.redo.is_empty(), Button::new("重做"))
                     .clicked();
+                if ui
+                    .selectable_label(
+                        self.ai.live.is_some(),
+                        if self.ai.live.is_some() {
+                            "AI 在线"
+                        } else {
+                            "AI / MCP"
+                        },
+                    )
+                    .clicked()
+                {
+                    self.ai.open = !self.ai.open;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some((done, n)) = self.progress {
                         if ui.button("取消导出").clicked() {

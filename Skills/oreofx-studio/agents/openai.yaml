@@ -1,0 +1,4 @@
+interface:
+  display_name: "Oreo FX Studio"
+  short_description: "通过 MCP 或命令行制作体积烟火、优化参数曲线并检查多方向导出"
+  default_prompt: "用 $oreofx-studio 制作橙焰动画，检查时间拼图和八方向裁切后导出。"

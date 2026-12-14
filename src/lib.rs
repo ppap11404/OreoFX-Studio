@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Oreo FX Studio - volumetric sprite editor
+// Copyright (C) 2026 Oreo FX Studio contributors
+//
+// This program is free software. You may redistribute and modify it under
+// version 3 of the GNU General Public License, as published by the Free
+// Software Foundation. This program comes without any warranty. See the
+// LICENSE file or https://www.gnu.org/licenses/gpl-3.0.html for details.
+
+mod control;
+pub use control::cli;
+mod animation;
+mod editor;
+mod gpu;
+mod ground;
+mod icon;
+mod mesh;
+mod output;
+mod project;
+mod render_test;
+#[cfg(test)]
+mod scene_test;
+mod sequence;
+mod sparks;
+mod worker;
+use std::path::PathBuf;
+pub fn start() {
+    let log = std::env::temp_dir().join("OreoFX-Studio.log");
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::write(&log, info.to_string());
+        eprintln!("{info}");
+    }));
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        let _ = std::fs::write(std::env::temp_dir().join("OreoFX-Studio.log"), &e);
+        if std::env::args_os().len() == 1 {
+            rfd::MessageDialog::new()
+                .set_title("Oreo FX Studio")
+                .set_description(e)
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+        std::process::exit(1)
+    }
+}
+fn run() -> Result<(), String> {
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|s| {
+        s.starts_with("--")
+            && !matches!(
+                s.as_str(),
+                "--test" | "--scene" | "--ai-panel" | "--screenshot" | "--compact"
+            )
+    }) {
+        return control::run(&args[1..]);
+    }
+    if args.get(1).map(String::as_str) == Some("--test") {
+        return render_test::run();
+    }
+    let shot = if args.get(1).map(String::as_str) == Some("--screenshot") {
+        args.get(2).map(PathBuf::from)
+    } else {
+        None
+    };
+    let explicit = if let Some(file) = args
+        .get(if shot.is_some() { 3 } else { 1 })
+        .filter(|s| s.to_lowercase().ends_with(".json"))
+    {
+        let file = std::path::absolute(file).map_err(|e| e.to_string())?;
+        let p = editor::load_project(&file)?;
+        Some((file, p))
+    } else {
+        None
+    };
+    let viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size(if args.iter().any(|s| s == "--compact") {
+            [980., 600.]
+        } else {
+            [1280., 850.]
+        })
+        .with_min_inner_size([980., 600.])
+        .with_icon(eframe::egui::IconData {
+            rgba: icon::rgba(64),
+            width: 64,
+            height: 64,
+        });
+    let opts = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Oreo FX Studio  ·  1.0.0",
+        opts,
+        Box::new(move |cc| {
+            Ok(Box::new(editor::Editor::launch(
+                &cc.egui_ctx,
+                shot,
+                explicit,
+            )))
+        }),
+    )
+    .map_err(|e| e.to_string())
+}

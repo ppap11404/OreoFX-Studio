@@ -1,0 +1,11 @@
+[
+  {"name":"project_create","arguments":{"preset":0}},
+  {"name":"simulation_set","arguments":{"grid":128,"seed":7201}},
+  {"name":"timeline_set","arguments":{"frames":64,"first":0,"last":47,"fps":30,"size":384}},
+  {"name":"parameter_set","arguments":{"values":{"shading.breakup":1.35,"shading.billows":1.2,"fire":1.3,"smoke":1.1}}},
+  {"name":"curve_set","arguments":{"parameter":"fire","keys":[{"frame":0,"percent":100},{"frame":6,"percent":145},{"frame":20,"percent":25},{"frame":38,"percent":0}]}},
+  {"name":"preview_sheet","arguments":{"frames":[0,4,7,10,14,19,27,38],"width":192},"out":"orange-sheet.png"},
+  {"name":"analyze_animation","arguments":{"width":256}},
+  {"name":"project_save","arguments":{"path":"orange-project.json"}},
+  {"name":"render_animation","arguments":{"path":"orange.png"}}
+]

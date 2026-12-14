@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use std::io::Write;
+pub(crate) fn config(root: &Path, ro: bool) -> Res<Value> {
+    let exe = std::env::current_exe()
+        .map_err(err)?
+        .with_file_name("OreoFX-MCP.exe");
+    let mut args = vec![
+        json!("--stdio"),
+        json!("--root"),
+        json!(std::path::absolute(root).map_err(err)?),
+    ];
+    if ro {
+        args.push(json!("--read-only"))
+    }
+    Ok(json!({"mcpServers":{"oreofx":{"command":exe,"args":args}}}))
+}
+pub fn cli() {
+    if let Err(e) = run(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        eprintln!("{e}");
+        std::process::exit(1)
+    }
+}
+fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
+    let (mut result, png) = h.call(n, a)?;
+    if let Some(data) = png {
+        if let Some(name) = out {
+            let path = h.path(&json!({"path":name}), true, &["png"])?;
+            fs::File::create_new(path)
+                .and_then(|mut f| f.write_all(&data))
+                .map_err(err)?;
+            result["image"] = json!(name);
+        } else {
+            use base64::Engine;
+            result["png_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(data));
+        }
+    }
+    if result["state"] == "running" && n.starts_with("render_") {
+        while result["state"] == "running" {
+            std::thread::sleep(Duration::from_millis(75));
+            result = h.0.job.lock().unwrap().clone();
+        }
+        if result["state"] != "completed" {
+            return Err(result.to_string());
+        }
+    }
+    Ok(result)
+}
+pub(crate) fn run(args: &[String]) -> Res<()> {
+    let mode = args.first().map(String::as_str).unwrap_or("--stdio");
+    let option = |s: &str| {
+        args.iter()
+            .position(|k| k == s)
+            .and_then(|i| args.get(i + 1))
+            .map(String::as_str)
+    };
+    let ro = args.iter().any(|x| x == "--read-only");
+    let home = std::env::current_exe()
+        .map_err(err)?
+        .parent()
+        .unwrap()
+        .to_owned();
+    let base = home.join("AI-Workspace");
+    let input = matches!(mode, "--preview" | "--render" | "--analyze" | "--batch");
+    let file = if input {
+        Some(std::path::absolute(args.get(1).ok_or("Specify JSON input")?).map_err(err)?)
+    } else {
+        None
+    };
+    let root = if let Some(s) = option("--root") {
+        PathBuf::from(s)
+    } else if let Some(p) = &file {
+        p.parent().ok_or("Expected input file")?.to_owned()
+    } else if matches!(mode, "--stdio" | "--mcp" | "--http" | "--config") {
+        fs::create_dir_all(&base).map_err(err)?;
+        base
+    } else {
+        std::env::current_dir().map_err(err)?
+    };
+    if mode == "--config" {
+        println!("{}", config(&root, ro)?);
+        return Ok(());
+    }
+    if mode == "--tools" {
+        println!("{}", json!(spec::tools(ro)));
+        return Ok(());
+    }
+    if mode == "--help" {
+        println!(
+            "Oreo FX Studio 1.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+        );
+        return Ok(());
+    }
+    let h = Host::new(&root, ro, None)?;
+    if let Some(project) = option("--project") {
+        let path = h.path(&json!({"path":project}), false, &["json"])?;
+        let p = crate::editor::load_project(&path)?;
+        if let Source::Headless(local) = &h.0.source {
+            local.lock().unwrap().view = View { frame: p.first, p };
+        }
+    }
+    let number = |k: &str, default: usize| -> Res<usize> {
+        option(k)
+            .map(|s| s.parse::<usize>().map_err(err))
+            .unwrap_or(Ok(default))
+    };
+    let out = option("--out");
+    let result = match mode {
+        "--stdio" | "--mcp" => return transport::stdio(h),
+        "--http" => {
+            let port = args
+                .get(1)
+                .filter(|s| !s.starts_with("--"))
+                .map(|s| s.parse::<u16>().map_err(err))
+                .transpose()?
+                .unwrap_or(0);
+            let s = Server::listen(h, port)?;
+            println!("{}", json!({"url":s.url,"read_only":ro}));
+            std::io::stdout().flush().map_err(err)?;
+            return transport::runtime()?
+                .block_on(tokio::signal::ctrl_c())
+                .map_err(err);
+        }
+        "--call" => execute(
+            &h,
+            args.get(1).ok_or("Expected tool name")?,
+            &if let Some(s) = args.get(2).filter(|s| !s.starts_with("--")) {
+                serde_json::from_str(s).map_err(err)?
+            } else {
+                json!({})
+            },
+            out,
+        )?,
+        "--batch" => {
+            let path = h.path(&json!({"path":file}), false, &["json"])?;
+            let steps: Vec<Value> =
+                serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
+            let mut results = vec![];
+            for (i, s) in steps.iter().enumerate() {
+                let name = s["name"].as_str().ok_or("Expected step.name")?;
+                let r = execute(
+                    &h,
+                    name,
+                    s.get("arguments").unwrap_or(&json!({})),
+                    s["out"].as_str(),
+                )
+                .map_err(|e| format!("Step {} ({name}): {e}", i + 1))?;
+                results.push(r)
+            }
+            json!(results)
+        }
+        "--new" => {
+            h.call("project_create", &json!({"preset":number("--preset",0)?}))?;
+            h.call(
+                "project_save",
+                &json!({"path":args.get(1).ok_or("Expected output.json")?}),
+            )?
+            .0
+        }
+        "--preview" | "--analyze" | "--render" => {
+            let path = h.path(&json!({"path":file}), false, &["json"])?;
+            let p = crate::editor::load_project(&path)?;
+            let mut start = h.view()?;
+            start.frame = p.first;
+            start.p = p.clone();
+            h.commit(h.view()?, start, "load")?;
+            let opts = json!({"draft":args.iter().any(|s|s=="--draft"),"width":number("--width",p.size as usize)?});
+            if mode == "--analyze" {
+                execute(&h, "analyze_animation", &opts, None)?
+            } else if mode == "--preview" {
+                let mut a = opts;
+                a["frame"] = json!(number("--frame", p.first)?);
+                execute(&h, "preview_frame", &a, Some(out.unwrap_or("preview.png")))?
+            } else {
+                let faces = number("--directions", p.scene.faces)?;
+                let seq = args.iter().any(|s| s == "--sequence");
+                let mut a = json!({"path":out.unwrap_or(if faces>1||seq{"render"}else{"render.png"}),"format":if seq{"sequence"}else{"apng"}});
+                let n = if faces == 1 {
+                    "render_animation"
+                } else {
+                    a["directions"] = json!(faces);
+                    "render_directions"
+                };
+                execute(&h, n, &a, None)?
+            }
+        }
+        _ => return Err("Unknown command. Use --help.".into()),
+    };
+    println!("{result}");
+    Ok(())
+}

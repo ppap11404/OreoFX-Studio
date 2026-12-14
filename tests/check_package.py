@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Extract and exercise the exact portable release, without changing dist/."""
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import tempfile
+import zipfile
+
+from PIL import Image
+
+name = "OreoFX-Studio-v1.0.0-win64"
+stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
+with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
+    assert bundle.testzip() is None
+    bundle.extractall(stage)
+root = stage / name
+print(root, flush=True)
+for line in (root / "SHA256.txt").read_text("ascii").splitlines():
+    digest, rel = line.split("  ", 1)
+    assert hashlib.sha256((root / rel).read_bytes()).hexdigest().lower() == digest.lower(), rel
+exe = root / "OreoFX-MCP.exe"
+
+
+def cli(*args):
+    data = subprocess.check_output([exe, *args], cwd=root, timeout=180)
+    return json.loads(data)
+
+
+config = cli("--config")["mcpServers"]["oreofx"]
+assert Path(config["command"]).samefile(exe)
+assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
+for demo in ("orange", "directions", "shp"):
+    steps = cli("--batch", f"MCP/examples/{demo}.json")
+    assert steps[-1]["state"] == "completed" and not steps[-1]["clipped"], steps[-1]
+    print(demo, steps[-1], flush=True)
+folder = root / "MCP/examples"
+assert Image.open(folder / "orange.png").n_frames == 48
+assert len(list((folder / "directions").glob("D*.png"))) == 8
+assert (folder / "smoke-sprite/FX.pal").stat().st_size == 768
+assert (folder / "smoke-sprite/FX.shp").stat().st_size > 8 + 49 * 24
+print("Archive, hashes, config and examples PASS", flush=True)
+subprocess.run(["node", "tests/mcp.mjs", str(exe)], check=True, timeout=220)
+subprocess.run(["python", "tests/check_shp.py"], check=True, timeout=30)

@@ -1,0 +1,9 @@
+[
+  {"name":"project_create","arguments":{"preset":1}},
+  {"name":"simulation_set","arguments":{"grid":128}},
+  {"name":"timeline_set","arguments":{"frames":32,"first":0,"last":15,"size":256}},
+  {"name":"rotation_set","arguments":{"yaw":0,"faces":8,"focus":0.95,"pitch":15}},
+  {"name":"parameter_set","arguments":{"values":{"zoom":0.69,"offset":-0.17,"fx.wave":false}}},
+  {"name":"preview_directions","arguments":{"directions":8,"frame":6,"width":192},"out":"angles.png"},
+  {"name":"render_directions","arguments":{"directions":8,"path":"directions"}}
+]

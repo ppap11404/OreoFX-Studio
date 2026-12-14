@@ -28,7 +28,9 @@ impl Editor {
             match result {
                 Ok(c) => {
                     self.status = format!("已导入 {} · 拖动参数对齐网格与发射点", c.mesh.name);
-                    self.p.scene.collider = Some(c);
+                    if let Err(e) = self.p.scene.insert(c, true) {
+                        self.status = e;
+                    }
                     self.p.scene.wire = true;
                     self.tab = 4;
                     self.playing = false;
@@ -144,12 +146,29 @@ impl Editor {
             } else if self.p.scene.collider.is_some() {
                 ui.checkbox(&mut self.p.scene.wire, "线框");
                 if ui.button("移除").clicked() {
-                    self.p.scene.collider = None;
+                    self.p.scene.remove();
                 }
             } else {
                 ui.label("OBJ  /  GLB  /  ABC");
             }
         });
+        if !self.p.scene.others.is_empty() {
+            let mut choice = 0;
+            ComboBox::from_label("当前网格")
+                .selected_text(&self.p.scene.collider.as_ref().unwrap().mesh.name)
+                .show_ui(ui, |ui| {
+                    for (i, m) in self.p.scene.all().enumerate() {
+                        ui.selectable_value(
+                            &mut choice,
+                            i,
+                            format!("{}  {}  {:?}", i + 1, m.mesh.name, m.role),
+                        );
+                    }
+                });
+            if choice != 0 {
+                let _ = self.p.scene.select(choice);
+            }
+        }
         let Some(c) = self.p.scene.collider.as_mut() else {
             ui.label(
                 RichText::new("拖入模型即可导入。网格随特效一起旋转，辅助线不参与导出。")
@@ -314,9 +333,9 @@ impl Editor {
         }
     }
     pub(super) fn wireframe(&self, paint: &Painter, r: Rect) {
-        let Some(c) = self.p.scene.collider.as_ref().filter(|_| self.p.scene.wire) else {
+        if !self.p.scene.wire || self.p.scene.collider.is_none() {
             return;
-        };
+        }
         let camera = self.p.evaluated(self.playhead);
         let (sa, ca) = camera.yaw.to_radians().sin_cos();
         let (se, ce) = camera.elevation.to_radians().sin_cos();
@@ -328,25 +347,30 @@ impl Editor {
                 ) * r.width()
                     * 0.5
         };
-        let transform = c.pose(self.playhead).transform();
-        let mesh = c.geometry(self.playhead, self.p.fps);
-        let stroke = Stroke::new(
-            1.,
-            if c.enabled {
-                Color32::from_rgba_unmultiplied(83, 232, 219, 155)
-            } else {
-                MUTED
-            },
-        );
         let pen = paint.with_clip_rect(r);
-        for face in mesh
-            .faces
-            .iter()
-            .step_by(mesh.faces.len().div_ceil(2400).max(1))
-        {
-            let [a, b, d] = face.map(|j| project(transform(mesh.vertices[j as usize])));
-            for pair in [[a, b], [a, d], [b, d]] {
-                pen.line_segment(pair, stroke);
+        for (index, c) in self.p.scene.all().enumerate() {
+            let transform = c.pose(self.playhead).transform();
+            let mesh = c.geometry(self.playhead, self.p.fps);
+            let stroke = Stroke::new(
+                1.,
+                if c.enabled && index > 0 {
+                    Color32::from_rgba_unmultiplied(241, 176, 89, 100)
+                } else if c.enabled {
+                    Color32::from_rgba_unmultiplied(83, 232, 219, 155)
+                } else {
+                    MUTED
+                },
+            );
+            let pen = paint.with_clip_rect(r);
+            for face in mesh
+                .faces
+                .iter()
+                .step_by(mesh.faces.len().div_ceil(2400).max(1))
+            {
+                let [a, b, d] = face.map(|j| project(transform(mesh.vertices[j as usize])));
+                for pair in [[a, b], [a, d], [b, d]] {
+                    pen.line_segment(pair, stroke);
+                }
             }
         }
         pen.circle_stroke(

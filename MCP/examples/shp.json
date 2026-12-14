@@ -1,0 +1,6 @@
+[
+  {"name":"project_create","arguments":{"preset":2}},
+  {"name":"simulation_set","arguments":{"grid":128}},
+  {"name":"timeline_set","arguments":{"frames":64,"first":0,"last":48,"size":384}},
+  {"name":"render_shp","arguments":{"path":"smoke-sprite","half":true,"diffusion":30}}
+]

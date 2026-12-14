@@ -40,7 +40,7 @@ pub struct Gpu {
     uniform: Buffer,
     obstacles: Buffer,
     mask: RefCell<crate::mesh::Mask>,
-    mask_key: RefCell<Option<(crate::mesh::Collider, usize, u16)>>,
+    mask_key: RefCell<Option<(Vec<crate::mesh::Collider>, usize, u16)>>,
     output: Buffer,
     staging: Buffer,
     predict: [Kernel; 2],
@@ -96,7 +96,7 @@ impl Gpu {
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         );
         let obstacles = buf(
-            4 + u64::from(grid).pow(3) / 8,
+            4 + u64::from(grid).pow(3) * 9 / 8,
             BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
@@ -341,12 +341,20 @@ impl Gpu {
             return Err(format!("缺少模拟帧 {ready}"));
         }
         let mut e = self.device.create_command_encoder(&Default::default());
-        let key = p
-            .scene
-            .active()
-            .map(|m| (m.clone(), if m.animated() { i } else { 0 }, p.fps));
+        let meshes = p.scene.enabled().cloned().collect::<Vec<_>>();
+        let time = if meshes.iter().any(|m| m.animated()) {
+            i
+        } else {
+            0
+        };
+        let key = (!meshes.is_empty()).then_some((meshes, time, p.fps));
         if *self.mask_key.borrow() != key {
-            let mask = crate::mesh::Mask::bake(p.scene.active(), self.grid as usize, i, p.fps);
+            let mask = crate::mesh::Mask::scene(
+                key.as_ref().map_or(&[], |k| k.0.as_slice()),
+                self.grid as usize,
+                i,
+                p.fps,
+            );
             self.queue
                 .write_buffer(&self.obstacles, 0, bytemuck::cast_slice(&mask.words));
             self.mask.replace(mask);

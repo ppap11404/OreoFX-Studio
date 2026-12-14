@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+pub const PARAMS: [&str; 42] = [
+    "fire",
+    "smoke",
+    "shading.glow",
+    "shading.sparks",
+    "fx.trail",
+    "fx.intensity",
+    "fx.radius",
+    "fx.width",
+    "shading.breakup",
+    "shading.billows",
+    "detail",
+    "light",
+    "zoom",
+    "yaw",
+    "emission",
+    "spread",
+    "lift",
+    "curl",
+    "spikes",
+    "wind",
+    "shading.warmth",
+    "shading.sun",
+    "shading.shadow",
+    "elevation",
+    "offset",
+    "fx.size",
+    "fx.gravity",
+    "fx.duration",
+    "shading.ember",
+    "flame",
+    "shading.core",
+    "ash",
+    "decay",
+    "fx.fan",
+    "fx.gain.0",
+    "fx.scale.0",
+    "fx.gain.1",
+    "fx.scale.1",
+    "vortex",
+    "variation",
+    "scatter",
+    "depth",
+];
+pub const EXTRA: [&str; 9] = [
+    "seed",
+    "fx.wave",
+    "fx.enabled.0",
+    "fx.enabled.1",
+    "fx.delay.0",
+    "fx.delay.1",
+    "shading.show_fire",
+    "shading.show_smoke",
+    "shading.show_sparks",
+];
+pub fn ptr(k: &str) -> String {
+    format!("/{}", k.replace('.', "/"))
+}
+pub fn parameters(p: &Project) -> Value {
+    let mut plain = p.clone();
+    plain.scene = Default::default();
+    let now = json!(plain);
+    let default = json!(Project::preset(p.preset));
+    let bounds: [(f64, f64); 42] = [
+        (0., 8.),
+        (0., 10.),
+        (0., 10.),
+        (0., 10.),
+        (0., 15.),
+        (0., 10.),
+        (0.04, 6.5),
+        (0.05, 15.),
+        (0., 10.),
+        (0., 10.),
+        (0., 9.),
+        (0.04, 10.),
+        (0.1, 10.),
+        (-900., 900.),
+        (0., 10.),
+        (0.1, 7.),
+        (0., 8.),
+        (0., 10.),
+        (0., 5.),
+        (-5., 5.),
+        (0.1, 8.),
+        (-900., 900.),
+        (0., 10.),
+        (0., 450.),
+        (-2.5, 2.5),
+        (0.06, 15.),
+        (0., 15.),
+        (1., 180.),
+        (0., 255.),
+        (0., 255.),
+        (0., 255.),
+        (0., 255.),
+        (0.1, 8.),
+        (0.05, 6.),
+        (0.01, 8.),
+        (0.06, 6.),
+        (0.01, 8.),
+        (0.06, 6.),
+        (0., 10.),
+        (0., 5.),
+        (0., 5.),
+        (0., 5.),
+    ];
+    let more = [
+        "随机种子",
+        "冲击波",
+        "二次爆发",
+        "三次爆发",
+        "二次起始帧",
+        "三次起始帧",
+        "显示火焰",
+        "显示烟雾",
+        "显示粒子",
+    ];
+    let mut map = json!({});
+    for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
+        let path = ptr(k);
+        let current = now.pointer(&path).unwrap();
+        let range = match i {
+            0..42 => json!(bounds[i]),
+            42 => json!([0, 999999]),
+            46 => json!([3, p.fx.delay[1] - 1]),
+            47 => json!([p.fx.delay[0] + 1, p.frames - 2]),
+            _ => Value::Null,
+        };
+        let ty = match i {
+            27 | 42 | 46 | 47 => "integer",
+            28..=31 => "rgb",
+            43..=45 | 48.. => "boolean",
+            _ => "number",
+        };
+        let name = crate::animation::NAMES
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| more[i - 42]);
+        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<42,"simulation":if i<42{crate::animation::simulation(i)}else{matches!(i,42|44..=47)}});
+    }
+    map
+}
+fn schema(t: &str) -> Value {
+    match t {
+        "i" => json!({"type":"integer","minimum":0}),
+        "n" => json!({"type":"number"}),
+        "s" => json!({"type":"string","minLength":1}),
+        "b" => json!({"type":"boolean"}),
+        "obj" => json!({"type":"object"}),
+        "xyz" => json!({"type":"array","items":schema("n"),"minItems":3,"maxItems":3}),
+        "frames" => json!({"type":"array","items":schema("i"),"minItems":1,"maxItems":32}),
+        "keys" => {
+            json!({"type":"array","maxItems":20480,"items":input("frame:i! percent:p! ease:ease")})
+        }
+        "p" => json!({"type":"integer","minimum":0,"maximum":1000}),
+        "ease" => json!({"type":"string","enum":["Smooth","Linear","Hold"]}),
+        "role" => json!({"type":"string","enum":["Solid","Emit","Both"]}),
+        "dir" => json!({"type":"integer","enum":[8,16,32]}),
+        "faces" => json!({"type":"integer","enum":[1,8,16,32]}),
+        "grid" => json!({"type":"integer","enum":project::GRIDS}),
+        "size" => json!({"type":"integer","enum":project::SIZES}),
+        "curve" => json!({"type":"string","enum":&PARAMS[..]}),
+        "fmt" => json!({"type":"string","enum":["apng","sequence"]}),
+        _ => unreachable!(),
+    }
+}
+fn input(fields: &str) -> Value {
+    let mut props = json!({});
+    let mut req = vec![];
+    for x in fields.split_whitespace() {
+        let (k, t) = x.split_once(':').unwrap();
+        if t.ends_with('!') {
+            req.push(k)
+        }
+        props[k] = schema(t.trim_end_matches('!'));
+    }
+    json!({"type":"object","properties":props,"required":req,"additionalProperties":false})
+}
+const TOOLS: &[(&str, bool, &str, &str)] = &[
+    (
+        "project_get",
+        true,
+        "Read current project, named curves, mesh clips and playhead without geometry.",
+        "",
+    ),
+    (
+        "preset_list",
+        true,
+        "List preset names and zero-based indexes.",
+        "",
+    ),
+    (
+        "project_create",
+        false,
+        "Start from preset index (default 0). Undoable.",
+        "preset:i",
+    ),
+    (
+        "project_open",
+        false,
+        "Open workspace JSON. Replaces current in-memory state with undo.",
+        "path:s!",
+    ),
+    (
+        "project_save",
+        false,
+        "Save a new self-contained JSON copy. Existing files are protected.",
+        "path:s!",
+    ),
+    ("undo", false, "Undo one editor transaction.", ""),
+    ("redo", false, "Redo one transaction.", ""),
+    (
+        "parameter_list",
+        true,
+        "Get parameter IDs, Chinese names, ranges, preset defaults and current values.",
+        "",
+    ),
+    (
+        "parameter_set",
+        false,
+        "Apply a flat object of parameter IDs to values atomically. Use parameter_list first.",
+        "values:obj!",
+    ),
+    (
+        "curve_set",
+        false,
+        "Replace a track. Empty keys clear it. 100 percent is neutral.",
+        "parameter:curve! keys:keys!",
+    ),
+    (
+        "keyframe_set",
+        false,
+        "Add or change a key. Frame indexes start at zero. Default interpolation Smooth.",
+        "parameter:curve! frame:i! percent:p! ease:ease",
+    ),
+    (
+        "keyframe_delete",
+        false,
+        "Remove one key.",
+        "parameter:curve! frame:i!",
+    ),
+    (
+        "timeline_set",
+        false,
+        "Set frame count 8..20480, inclusive playback interval, fps 1..300, size or playhead.",
+        "frames:i first:i last:i frame:i fps:i size:size",
+    ),
+    (
+        "rotation_set",
+        false,
+        "Rotate effect in degrees with fixed world lighting. view is zero based.",
+        "yaw:n faces:faces view:i reverse:b focus:n pitch:n",
+    ),
+    (
+        "simulation_set",
+        false,
+        "Set cubic grid resolution and/or seed.",
+        "grid:grid seed:i",
+    ),
+    (
+        "simulation_reset",
+        false,
+        "Discard simulation cache and recompute on demand.",
+        "",
+    ),
+    (
+        "mesh_import",
+        false,
+        "Load workspace OBJ, GLB with clips or baked Alembic ABC as the active mesh.",
+        "path:s! role:role append:b",
+    ),
+    (
+        "mesh_select",
+        false,
+        "Swap chosen slot with active slot 0. Re-read project_get after swapping. Import with append=true to keep earlier meshes (8 total).",
+        "slot:i!",
+    ),
+    ("mesh_remove", false, "Remove active mesh.", ""),
+    (
+        "mesh_transform",
+        false,
+        "Set base pose or key a pose at frame. Rotation in degrees. Use remove to delete key.",
+        "frame:i remove:b rotation:xyz offset:xyz scale:n power:n",
+    ),
+    (
+        "mesh_set_role",
+        false,
+        "Set collider, emitter or both. replace suppresses built-in emission.",
+        "role:role enabled:b fill:b replace:b",
+    ),
+    (
+        "mesh_animation",
+        false,
+        "Set imported clip index, start frame, loop and speed 0..8.",
+        "clip:i start:i looping:b speed:n",
+    ),
+    (
+        "preview_frame",
+        true,
+        "Return one transparent PNG and bounds. Width 64..1024 in multiples of 8. draft uses grid 128.",
+        "frame:i width:i draft:b",
+    ),
+    (
+        "preview_sheet",
+        true,
+        "Return PNG contact sheet and metrics in frame order. Up to 32 frames.",
+        "frames:frames columns:i width:i draft:b",
+    ),
+    (
+        "preview_directions",
+        true,
+        "Inspect all directions side by side at one frame, keeping world light fixed.",
+        "directions:dir frame:i columns:i width:i draft:b",
+    ),
+    (
+        "analyze_animation",
+        true,
+        "Scan inclusive interval. Report bounds, alpha, peak, clipping, empty frames and RA2 ground width.",
+        "first:i last:i width:i draft:b",
+    ),
+    (
+        "compare_reference",
+        true,
+        "Compare a frame with workspace PNG, GIF, JPEG or WebP (first frame). Returns reference and render.",
+        "path:s! frame:i width:i draft:b",
+    ),
+    (
+        "auto_fit",
+        false,
+        "Fit framing to target fraction of canvas (default 0.8) or reference silhouette. Verifies and commits best zoom.",
+        "path:s frame:i width:i draft:b target:n",
+    ),
+    (
+        "render_animation",
+        false,
+        "Start current view APNG file (.png) or PNG sequence (new directory). Poll render_status.",
+        "path:s! format:fmt first:i last:i size:size",
+    ),
+    (
+        "render_directions",
+        false,
+        "Render 8/16/32 directions to a new directory.",
+        "path:s! directions:dir! format:fmt first:i last:i size:size",
+    ),
+    (
+        "render_layers",
+        false,
+        "Export isolated fire, smoke, sparks and wave passes to a new directory.",
+        "path:s! format:fmt first:i last:i size:size",
+    ),
+    (
+        "render_shp",
+        false,
+        "Export current view to a new folder as FX.shp and 6-bit FX.pal. Defaults half size, transparency diffusion 30%. Optional 768-byte PAL.",
+        "path:s! palette:s half:b diffusion:i first:i last:i size:size",
+    ),
+    (
+        "render_status",
+        true,
+        "Get progress or result of latest export.",
+        "job:i",
+    ),
+    (
+        "render_cancel",
+        false,
+        "Cancel latest running export.",
+        "job:i",
+    ),
+    (
+        "workspace_list",
+        true,
+        "List supported project, reference and mesh filenames in the workspace root (up to 500).",
+        "",
+    ),
+    (
+        "session_info",
+        true,
+        "Read session mode, permissions, activity and version.",
+        "",
+    ),
+];
+pub fn tools(ro: bool) -> Vec<Value> {
+    TOOLS.iter().filter(|(_,r,_,_)|!ro||*r).map(|(n,r,d,args)|json!({"name":n,"description":d,"inputSchema":input(args),"annotations":{"readOnlyHint":r,"destructiveHint":!*r,"openWorldHint":false}})).collect()
+}
+pub fn validate(n: &str, v: &Value, ro: bool) -> Res<()> {
+    let (_, r, _, args) = TOOLS.iter().find(|x| x.0 == n).ok_or("Unknown tool")?;
+    if ro && !r {
+        return Err("Read-only session".into());
+    }
+    check(v, &input(args), n)
+}
+fn check(v: &Value, s: &Value, k: &str) -> Res<()> {
+    let ok = match s["type"].as_str().unwrap() {
+        "integer" => v
+            .as_u64()
+            .is_some_and(|u| u <= s["maximum"].as_u64().unwrap_or(u32::MAX as u64)),
+        "number" => v.is_number(),
+        "boolean" => v.is_boolean(),
+        "string" => v.as_str().is_some_and(|x| !x.is_empty()),
+        "object" => {
+            let o = v.as_object().ok_or("Expected object")?;
+            if let Some(m) = s["properties"].as_object() {
+                for key in s["required"].as_array().unwrap() {
+                    if !o.contains_key(key.as_str().unwrap()) {
+                        return Err(format!("Missing {key}"));
+                    }
+                }
+                for (key, x) in o {
+                    check(
+                        x,
+                        m.get(key).ok_or_else(|| format!("Unknown field {key}"))?,
+                        key,
+                    )?;
+                }
+            }
+            true
+        }
+        "array" => {
+            let a = v.as_array().ok_or("Expected array")?;
+            for x in a {
+                check(x, &s["items"], k)?
+            }
+            (s["minItems"].as_u64().unwrap_or(0)..=s["maxItems"].as_u64().unwrap_or(20480))
+                .contains(&(a.len() as u64))
+        }
+        _ => false,
+    };
+    if !ok || s["enum"].as_array().is_some_and(|e| !e.contains(v)) {
+        Err(format!("Invalid {k}, expected {s}"))
+    } else {
+        Ok(())
+    }
+}

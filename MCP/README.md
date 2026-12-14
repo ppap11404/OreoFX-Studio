@@ -1,0 +1,50 @@
+# Oreo FX Studio 1.0 · AI 接入
+
+程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 需要 Blender。可先让 AI 执行一条具体的任务。
+
+> 使用当前工程，在不改随机种子和光照方向的前提下，让火焰更早转烟。先给我看第 3、6、12、18、24、36 帧拼图，再比较八方向第 6 帧。检查裁切，另存工程并导出透明 APNG。
+
+## 在编辑器里一起修改
+
+1. 打开工程，点击顶部「AI / MCP」，选择一个专门的工作目录。默认只读。要允许 AI 改图、撤销或生成文件，取消只读。
+2. 点「开启本机 MCP」，复制地址到支持 Streamable HTTP 的客户端。也可以复制 JSON 到使用 mcpServers 配置的客户端。每次启动的地址都不同。
+3. 先调用 session_info 和 project_get。实时编辑会暂停播放，参数、时间轴和预览同步刷新。Ctrl+Z 可以撤销。project_save 在工作目录另存副本，编辑器原来的保存路径保持不变。
+4. AI 面板显示最近调用和导出进度，可随时取消渲染或点「断开并停用」。关闭面板保留服务，退出软件停止服务。切换工作目录和权限要先断开。
+
+服务只绑定 127.0.0.1，地址含随机访问凭据。只交给信任的本机客户端。可写模式可修改当前工程、读取工作目录内支持的素材并写新文件。只读允许查看工程、素材文件名、参考图对比和渲染预览。连接的 AI 客户端可能把返回的图片与工程参数发送给其模型服务。软件自身不上传素材。
+
+## 后台制作
+
+在 AI 面板里选好目录和权限后点「复制后台 MCP 配置」。也可在便携包目录运行以下 PowerShell 命令，复制输出。MCP/mcp-config.json 是示例，手动使用时把两个路径改成解压后的实际路径。
+
+```powershell
+.\OreoFX-MCP.exe --config
+.\OreoFX-MCP.exe --config --root 'D:\FX' --read-only
+```
+
+每个 stdio 进程有一个独立工程。默认工作目录为 EXE 旁的 AI-Workspace，指定 --root 时请使用已存在的目录。可在连接参数里加 --project scene.json 预载目录内的工程。OreoFX-Studio.exe --mcp 也能作为 stdio 入口。命令行交互优先使用带控制台输出的 OreoFX-MCP.exe。
+
+客户端不支持 MCP 时可使用 --http 0 启动独立的本机服务。将控制台返回的 URL 末尾 /mcp 换成 /call，向该地址 POST application/json，正文例如 `{"name":"preview_frame","arguments":{"frame":6}}`。响应提供 result 和可选的 png_base64，失败提供 error。限本机非浏览器调用，Ctrl+C 停止。
+
+## 命令行和批量处理
+
+```powershell
+.\OreoFX-MCP.exe --new AI-Workspace\demo.json --preset 0
+.\OreoFX-MCP.exe --preview AI-Workspace\demo.json --frame 8 --draft --out peak.png
+.\OreoFX-MCP.exe --analyze AI-Workspace\demo.json --width 256
+.\OreoFX-MCP.exe --render AI-Workspace\demo.json --out effect.png
+.\OreoFX-MCP.exe --render AI-Workspace\demo.json --directions 32 --out all-views
+.\OreoFX-MCP.exe --batch MCP\examples\orange.json
+.\OreoFX-MCP.exe --batch MCP\examples\directions.json
+.\OreoFX-MCP.exe --batch MCP\examples\shp.json
+```
+
+--preview、--analyze、--render 和 --batch 默认以输入文件所在目录为工作目录。示例的输出会写进 MCP/examples 目录。重复运行前请换输出名或复制脚本到新的空文件夹。--render 使用工程设置的方向数，可加 --directions 1 导出当前视角，--sequence 输出 PNG 序列。
+
+--batch 接受按顺序执行的 JSON 数组，步骤共享工程，渲染默认等待完成。步骤出错即停止，保留之前的成果。--call 单次执行一个工具，--tools 列出完整输入定义。预览可带 --out 保存 PNG。普通 MCP 调用的导出是异步的，客户端要等待 render_status 返回 completed 再关闭连接。每个会话同时只运行一个导出。任务使用开始时的工程快照。
+
+## 调参和验收
+
+便携包 MCP/tools.json 由可执行文件生成，列出 36 个工具的输入类型。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
+
+compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。

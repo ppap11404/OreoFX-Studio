@@ -32,6 +32,12 @@ fn occupied(p:vec3i)->bool{
     let i=u32(idx(p));
     return (cells[1u+(i>>5u)] & (1u<<(i&31u)))!=0u;
 }
+fn mesh_power(p:vec3i)->f32{
+    if (cells[0]&4u)==0u{return select(0.,u.accents.w,occupied(p));}
+    let i=u32(idx(p));
+    let value=cells[1u+u32(N*N*N)/32u+(i>>2u)];
+    return f32((value>>((i&3u)*8u))&255u)/25.5;
+}
 fn solid(p:vec3i)->bool{return (cells[0]&1u)!=0u && occupied(p);}
 fn wallBetween(a:vec3f,b:vec3f)->bool{
     if (cells[0]&1u)==0u{return false;}
@@ -270,9 +276,10 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         }
     }
     if (cells[0]&2u)!=0u && u.accents.w>0.{
-        let shell=occupied(ij)||occupied(ij+X)||occupied(ij-X)||occupied(ij+Y)||occupied(ij-Y)||occupied(ij+Z)||occupied(ij-Z);
-        if shell{
-            let amount=u.accents.w*u.accents.x*(0.71+0.58*grains(p*2.+seed).w);
+        let strength=max(mesh_power(ij),max(max(mesh_power(ij+X),mesh_power(ij-X)),
+            max(max(mesh_power(ij+Y),mesh_power(ij-Y)),max(mesh_power(ij+Z),mesh_power(ij-Z)))));
+        if strength>0.{
+            let amount=strength*u.accents.x*(0.71+0.58*grains(p*2.+seed).w);
             let hot=select(amount,0.,u.look.w==3.);
             dye=max(dye,vec4f(amount,hot*1.3,hot*0.55,amount*0.64));
             let tilt=u.stages[0].w;

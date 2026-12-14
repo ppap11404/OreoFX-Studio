@@ -1,4 +1,4 @@
-# Oreo FX Studio 0.9.0
+# Oreo FX Studio 1.0.0
 
 面向 Oreo 的 Windows x64 体积烟火素材编辑器。应用在本地显卡上生成三维烟火，输出直通 Alpha 的 RGBA8 动画或静帧。日常编辑和渲染无需联网。首次导入 Alembic 文件会调用本机 Blender。
 
@@ -10,7 +10,16 @@ Oreo FX Studio 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-o
 
 源码与构建说明见 [Oreo FX Studio 仓库](https://github.com/ppap11404/OreoFX-Studio)。便携包中附有完整的 `LICENSE` 文件。
 
-## 0.9.0 网格、动画与多方向渲染
+## AI 控制与自动化
+
+打开顶部「AI / MCP」面板可连接当前工程，默认只读。取消只读后，AI 可以修改参数、曲线和网格，编辑器内可撤销。选择独立的工作目录，只向信任的本机客户端提供临时连接地址。面板也能复制供客户端启动独立进程的配置。
+
+- 双击 OreoFX-Studio.exe 打开编辑器。OreoFX-MCP.exe 提供 stdio、Streamable HTTP、命令行和 JSON 批处理。
+- 36 个工具覆盖工程、参数、曲线、模拟、网格、图像预览、参考对比、自动取景、分析、渲染进度和取消。另存和导出默认保护已有文件。
+- AI 和命令行可以按火、烟、火星和波环分层导出，也能生成经典 SHP 与配套 6 位 PAL。Oreo 默认仍使用 RGBA。
+- 参考 [接入和批处理教程](MCP/README.md)、[随包 AI 技能](Skills/oreofx-studio/SKILL.md) 和 [橙焰示例](MCP/examples/orange.json)。
+
+## 网格、动画与多方向渲染
 
 ### 先试多方向
 
@@ -23,7 +32,7 @@ Oreo FX Studio 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-o
 
 ### 使用网格
 
-点击「网格 → 导入网格」或把一个模型拖到主窗口。每个工程有一个网格槽，导入另一个模型会替换原模型，可撤销。多部件模型按同一用途处理。青色线框和橙色中心标记只出现在预览里。大模型只抽样画出部分线框，计算使用完整网格。
+点击「网格 → 导入网格」或把一个模型拖到主窗口。编辑器最多可追加 8 个网格，在「当前网格」中切换编辑对象。每个网格有独立的用途、位姿、强度和动画。多部件文件作为一个网格槽处理。青色线框和橙色中心标记只出现在预览里。大模型只抽样画出部分线框，计算使用完整网格。
 
 - **刚体** 将几何体作为固定或按动画移动的碰撞边界，约束烟雾与火焰，截断被挡住的火星。封闭网格可勾选「填充封闭体」。薄片可关闭。碰撞精度取决于模拟网格。它不会受气流推动，不求解物体间的动力学。把发射点完全封在实体里可能挡住全部喷发。
 - **发射源** 让网格表面产生烟火。取消「替换原喷发」可同时保留原本的喷发。调节「发射强度」到 0 可停止发射，已生成的烟火继续模拟。网格发射依然受喷发强度轨道、烟量和火光控制。
@@ -134,7 +143,7 @@ PictureSize=256,256
 - 时间轴以 0 起算，起止帧均包含在输出内。调 FPS 只改变播放速度。循环开关只控制预览，最后一帧有意淡出至透明。
 - 256 帧及以内预览为 512²，257 至 1024 帧为 256²，1025 至 4096 帧为 128²，更长的工程为 64²。导出按指定分辨率重新渲染，支持 256、384、512、768 或 1024 的正方形。输出分辨率只改变渲染采样，模拟网格由单独的精度选项决定。96 帧 1024² 展开约 384 MiB。
 - 需要支持计算着色器的 Vulkan 或 DX12 显卡和中文字体。实测平台为 Windows x64、RTX 5090、Vulkan。运行错误日志位于 %TEMP%\OreoFX-Studio.log。
-- 本版不提供多发射器节点编辑、VDB 导入导出或通用粒子编辑器。
+- 多个发射源共享同一体积场。暂不提供节点图、VDB 导入导出或通用粒子编辑器。
 
 ## 从源码构建
 
@@ -143,10 +152,13 @@ Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 及 Windows SDK�
 ```powershell
 cargo build --release --locked
 blender --background --factory-startup --python tests/create_motion.py
-cargo test --release --locked -- --include-ignored
+cargo test --release --locked -- --include-ignored --test-threads=1
 python tests/check_directions.py
 .\target\release\oreofx-studio.exe --test | Out-String
 python tests/check_export.py
+npm install --prefix test-output/node-client --ignore-scripts @modelcontextprotocol/sdk@1
+node tests/mcp.mjs
+python tests/check_shp.py
 ```
 
-在 EXE 的 --test 后加 --stress 可运行 20480 帧模拟和四档预设触边测试。最后一项需 Python 与 Pillow。显卡测试在当前目录的 test-output 下生成测试文件和六组预设和网格示例，重复运行会刷新同名文件。使用专门的测试目录。运行 `./package.ps1` 可从已构建并测试的版本整理便携包。
+在 EXE 的 --test 后加 --stress 可运行 20480 帧模拟和四档预设触边测试。独立图像检查需要 Python 与 Pillow。测试客户端使用 Node.js 和官方 TypeScript MCP SDK。显卡测试在当前目录的 test-output 下生成测试文件和六组预设和网格示例，重复运行会刷新同名文件。使用专门的测试目录。运行 `./package.ps1` 可从已构建并测试的版本整理便携包。

@@ -349,8 +349,8 @@ impl Project {
         self.grid == b.grid
             && self.scene.focus == b.scene.focus
             && self.scene.pitch == b.scene.pitch
-            && self.scene.active() == b.scene.active()
-            && (self.scene.active().is_none() || self.fps == b.fps)
+            && self.scene.enabled().eq(b.scene.enabled())
+            && (self.scene.enabled().next().is_none() || self.fps == b.fps)
             && self.seed == b.seed
             && self.preset == b.preset
             && self.spread == b.spread
@@ -423,7 +423,7 @@ impl Project {
         self.first = 0;
         self.last = self.frames - 1;
         self.size = 512;
-        if self.scene.active().is_none() {
+        if self.scene.enabled().next().is_none() {
             self.fps = 30;
         }
         self.yaw += self.scene.angle();
@@ -470,9 +470,9 @@ impl Project {
             [self.light, self.spikes, self.spread, self.preset as f32],
         ];
         let sh = self.shading;
-        let emitter = self
+        let mut emitters = self
             .scene
-            .active()
+            .enabled()
             .filter(|m| m.role != crate::mesh::Role::Solid);
         data.push(rgb(sh.ember, sh.warmth));
         data.push(rgb(sh.core, sh.glow));
@@ -486,7 +486,11 @@ impl Project {
             self.emission * self.curves[SIM].sample(frame as f32) * 0.01,
             self.vortex,
             (self.frames - 1) as f32,
-            emitter.map_or(0., |m| m.pose(frame).power),
+            if self.scene.enabled().count() > 1 {
+                1.
+            } else {
+                emitters.next().map_or(0., |m| m.pose(frame).power)
+            },
         ]);
         data.push([
             if self.fx.wave { self.fx.intensity } else { 0. },
@@ -496,7 +500,11 @@ impl Project {
         ]);
         for n in 0..3 {
             let (start, mut gain, scale) = self.fx.stage(n);
-            if emitter.is_some_and(|m| m.replace) {
+            if self
+                .scene
+                .enabled()
+                .any(|m| m.role != crate::mesh::Role::Solid && m.replace)
+            {
                 gain = 0.;
             }
             let t = frame as f32 - start as f32;

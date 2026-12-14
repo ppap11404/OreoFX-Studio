@@ -16,7 +16,7 @@ use std::{
 };
 
 pub enum Job {
-    Preview(u64, Project, usize),
+    Preview(u64, Project, usize, bool),
     Export(Project, Format, PathBuf),
 }
 pub enum Reply {
@@ -61,7 +61,7 @@ impl Worker {
                 let mut make_cards = true;
                 'jobs: for job in requests {
                     let grid = match &job {
-                        Job::Preview(rev, p, _) => {
+                        Job::Preview(rev, p, _, _) => {
                             if *rev != revision.load(Relaxed) {
                                 continue;
                             }
@@ -97,7 +97,10 @@ impl Worker {
                     }
                     let gpu = engine.as_ref().unwrap();
                     match job {
-                        Job::Preview(rev, p, key) => {
+                        Job::Preview(rev, p, key, reset) => {
+                            if reset {
+                                gpu.clear_cache();
+                            }
                             if rev != revision.load(Relaxed) {
                                 continue;
                             }

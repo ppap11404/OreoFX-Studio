@@ -19,6 +19,8 @@ pub struct Scene {
     pub pitch: f32,
     pub wire: bool,
     pub collider: Option<Collider>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Collider>,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -30,6 +32,7 @@ impl Default for Scene {
             pitch: 0.,
             wire: true,
             collider: None,
+            others: vec![],
         }
     }
 }
@@ -40,11 +43,40 @@ impl Scene {
     pub fn angle(&self) -> f32 {
         self.view as f32 * 360. / self.faces as f32 * if self.reverse { -1. } else { 1. }
     }
-    pub fn active(&self) -> Option<&Collider> {
-        self.collider.as_ref().filter(|c| c.enabled)
+    pub fn all(&self) -> impl Iterator<Item = &Collider> {
+        self.collider.iter().chain(self.others.iter())
+    }
+    pub fn enabled(&self) -> impl Iterator<Item = &Collider> {
+        self.all().filter(|c| c.enabled)
+    }
+    pub fn insert(&mut self, c: Collider, append: bool) -> Result<(), String> {
+        if append && self.others.len() >= 7 {
+            return Err("最多支持 8 个网格".into());
+        }
+        if let Some(old) = self.collider.replace(c)
+            && append
+        {
+            self.others.push(old)
+        }
+        Ok(())
+    }
+    pub fn select(&mut self, i: usize) -> Result<(), String> {
+        if i > self.others.len() || self.collider.is_none() {
+            return Err("Unknown mesh slot".into());
+        }
+        if i != 0 {
+            std::mem::swap(self.collider.as_mut().unwrap(), &mut self.others[i - 1])
+        }
+        Ok(())
+    }
+    pub fn remove(&mut self) {
+        self.collider = self.others.pop();
     }
     pub fn valid(&self) -> bool {
-        matches!(self.faces, 1 | 8 | 16 | 32)
+        self.others.len() <= 7
+            && (self.others.is_empty() || self.collider.is_some())
+            && self.others.iter().all(Collider::valid)
+            && matches!(self.faces, 1 | 8 | 16 | 32)
             && self.view < self.faces
             && (0.0..=1.).contains(&self.focus)
             && (-30.0..=90.).contains(&self.pitch)
@@ -359,6 +391,43 @@ pub struct Mask {
     n: usize,
 }
 impl Mask {
+    // Keep the compact one-object fast path. Multiple meshes share a solid
+    // bitset and a separate packed emission field with independent powers.
+    pub fn scene(objects: &[Collider], n: usize, t: usize, fps: u16) -> Self {
+        if objects.len() <= 1 {
+            return Self::bake(objects.first(), n, t, fps);
+        }
+        let mut merged = Self::bake(None, n, t, fps);
+        let offset = merged.words.len();
+        merged.words.resize(offset + n.pow(3).div_ceil(4), 0);
+        merged.words[0] = 4;
+        for c in objects {
+            let mask = Self::bake(Some(c), n, t, fps);
+            merged.words[0] |= mask.words[0];
+            let strength = (c.pose(t).power * 25.5).round() as u32;
+            for (j, &bits) in mask.words[1..].iter().enumerate() {
+                if bits == 0 {
+                    continue;
+                }
+                if c.role != Role::Emit {
+                    merged.words[j + 1] |= bits
+                }
+                if c.role == Role::Solid || strength == 0 {
+                    continue;
+                }
+                let mut row = bits;
+                while row != 0 {
+                    let i = j * 32 + row.trailing_zeros() as usize;
+                    let shift = (i % 4) * 8;
+                    let slot = &mut merged.words[offset + i / 4];
+                    let sum = (((*slot >> shift) & 255) + strength).min(255);
+                    *slot = (*slot & !(255 << shift)) | (sum << shift);
+                    row &= row - 1;
+                }
+            }
+        }
+        merged
+    }
     pub fn bake(c: Option<&Collider>, n: usize, t: usize, fps: u16) -> Self {
         let mut mask = Self {
             words: vec![0; 1 + n.pow(3).div_ceil(32)],
