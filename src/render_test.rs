@@ -4,7 +4,7 @@ use crate::{
     project::*,
 };
 pub fn run() -> Result<(), String> {
-    let gpu = Gpu::new()?;
+    let gpu = Gpu::new(DEFAULT_GRID)?;
     let dir = std::path::Path::new("test-output");
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut log = format!("{}\n", gpu.name);
@@ -224,13 +224,57 @@ pub fn run() -> Result<(), String> {
             start.elapsed()
         ));
     }
+    drop(gpu);
+    for grid in GRIDS {
+        let gpu = Gpu::new(grid)?;
+        if std::env::args().any(|s| s == "--stress") && grid != DEFAULT_GRID {
+            for j in 0..PRESETS.len() {
+                let mut check = Project::preset(j);
+                check.grid = grid;
+                for i in 0..check.frames {
+                    let pixels = gpu.frame(&check, i, 512)?;
+                    assert!(
+                        !output::border(&pixels, 512),
+                        "grid {grid} preset {j} frame {i} touches border"
+                    );
+                }
+            }
+            log.push_str(&format!("All presets passed border check at {grid}^3\n"));
+        }
+        let mut trial = Project::preset(1);
+        trial.grid = grid;
+        trial.resize(48);
+        trial.size = 384;
+        let start = std::time::Instant::now();
+        let dest = dir.join(format!("grid-{grid}.png"));
+        assert!(!output::render(
+            &gpu,
+            &trial,
+            &dest,
+            Format::Animation,
+            |_, _| true
+        )?);
+        gpu.prepare(&trial, 9);
+        for i in 0..9 {
+            gpu.frame(&trial, i, 0)?;
+        }
+        let frame = gpu.frame(&trial, 9, 384)?;
+        assert!(frame.chunks_exact(4).any(|x| x[3] > 220));
+        output::still(&dir.join(format!("grid-{grid}-9.png")), 384, 384, &frame)?;
+        log.push_str(&format!(
+            "{grid}^3 48 frames and scrub {:?}\n",
+            start.elapsed()
+        ));
+    }
     // An optional previous release exercises real-world project migration.
     if let Some(folder) = std::env::args_os().nth(2).filter(|v| v != "--stress") {
+        let gpu = Gpu::new(192)?;
         for n in 1..=6 {
             let name = format!("FX_{n:02}.json");
             let legacy = crate::editor::load_project(&std::path::Path::new(&folder).join(name))?;
-            assert_eq!(legacy.version, 5);
-            assert_eq!(legacy.frames, 60);
+            assert_eq!(legacy.version, 6);
+            assert_eq!(legacy.grid, 192);
+            assert!([60, 96].contains(&legacy.frames));
             output::render(
                 &gpu,
                 &legacy,

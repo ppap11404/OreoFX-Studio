@@ -40,7 +40,9 @@ fn uv() -> Rect {
 }
 struct Controls<'a> {
     curve: &'a mut curves::CurveEditor,
-    tracks: &'a [crate::animation::Track],
+    tracks: &'a mut [crate::animation::Track],
+    frame: usize,
+    paused: bool,
 }
 impl Controls<'_> {
     fn button(&mut self, ui: &mut Ui, i: usize) {
@@ -94,9 +96,34 @@ impl Controls<'_> {
             self.curve.drag = None;
         }
     }
+    fn keyed(&self, i: usize) -> bool {
+        self.paused && self.curve.open && self.curve.channel == i && self.tracks[i].has(self.frame)
+    }
+    // Keep the horizontal range identical to the graph, including offset channels.
+    fn edit_key(&mut self, ui: &mut Ui, i: usize, label: &str) {
+        let t = &mut self.tracks[i];
+        let f = self.frame;
+        let mut value = t.percent(f);
+        ui.add_sized(
+            [60., 23.],
+            Label::new(RichText::new(label).color(HOT).strong()),
+        );
+        ui.spacing_mut().slider_width = (ui.available_width() - 68.).max(30.);
+        let response = ui
+            .add(Slider::new(&mut value, 0..=200).suffix("%"))
+            .on_hover_text(format!("编辑第 {f} 帧的曲线值。收起曲线后可调整基础值。"));
+        if response.changed() {
+            t.set(f, value, t.ease(f));
+            ui.ctx().request_repaint();
+        }
+    }
     fn slider(&mut self, ui: &mut Ui, i: usize, label: &str, x: &mut f32, min: f32, max: f32) {
         ui.horizontal(|ui| {
             self.button(ui, i);
+            if self.keyed(i) {
+                self.edit_key(ui, i, label);
+                return;
+            }
             ui.add_sized([60., 23.], Label::new(label).halign(Align::Min));
             ui.spacing_mut().slider_width = ui.available_width() - 61.;
             // A display slider quantizes its bound value even on first layout.
@@ -201,7 +228,12 @@ impl Editor {
             frames: vec![None; p.frames],
             cards: vec![None; PRESETS.len()],
             last: None,
-            playhead: 10usize.clamp(p.first, p.last),
+            playhead: if shot.is_some() && std::env::args().any(|v| v == "--curves") {
+                12
+            } else {
+                10usize
+            }
+            .clamp(p.first, p.last),
             playing: false,
             repeat: true,
             tick: Instant::now(),
@@ -242,7 +274,10 @@ impl Editor {
     fn poll(&mut self, ctx: &Context) {
         while let Ok(msg) = self.worker.rx.try_recv() {
             match msg {
-                Reply::Adapter(s) => self.adapter = s,
+                Reply::Adapter(s) => {
+                    self.adapter = s;
+                    self.dead = false;
+                }
                 Reply::Cache(n, count) if n == self.revision => self.reused = count,
                 Reply::Card(n, img) => {
                     self.cards[n] =
@@ -274,6 +309,12 @@ impl Editor {
                             e
                         }
                     };
+                }
+                Reply::GridError(e) => {
+                    self.status = e;
+                    self.adapter = "请切换模拟精度".into();
+                    self.dead = true;
+                    self.playing = false;
                 }
                 Reply::Error(e) => {
                     self.status = e;
@@ -435,7 +476,9 @@ impl Editor {
             );
             if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 let (size, fps, total) = (self.p.size, self.p.fps, self.p.frames);
+                let grid = self.p.grid;
                 self.p = Project::preset(j);
+                self.p.grid = grid;
                 self.p.resize(total);
                 self.p.size = size;
                 self.p.fps = fps;
@@ -493,14 +536,40 @@ impl Editor {
                 "{:.2} 秒",
                 self.p.frames as f32 / self.p.fps as f32
             ));
-            if !self.p.visible() {
-                ui.colored_label(HOT, "空图层");
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ComboBox::from_id_salt("grid")
+                    .width(116.)
+                    .selected_text(format!("模拟 {}³", self.p.grid))
+                    .show_ui(ui, |ui| {
+                        for (grid, name) in
+                            GRIDS.into_iter().zip(["草稿", "标准", "精细", "超精细"])
+                        {
+                            if ui
+                                .selectable_value(
+                                    &mut self.p.grid,
+                                    grid,
+                                    format!("{grid}³  {name}"),
+                                )
+                                .on_hover_text(format!(
+                                    "模拟资源约 {:.1} GiB，另需预览和系统显存",
+                                    crate::gpu::memory_gib(grid)
+                                ))
+                                .changed()
+                            {
+                                self.playing = false;
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("模拟网格决定烟火运动细节。导出尺寸单独设置。");
+            });
         });
         ui.separator();
         let mut controls = Controls {
             curve: &mut self.curve,
-            tracks: &self.p.curves,
+            tracks: &mut self.p.curves,
+            frame: self.playhead,
+            paused: !self.playing,
         };
         if self.tab == 0 {
             title(ui, "火焰与余烬");
@@ -559,6 +628,12 @@ impl Editor {
                 }
             });
             ui.separator();
+            let channel = controls.curve.channel;
+            if (28..=31).contains(&channel) && controls.keyed(channel) {
+                ui.horizontal(|ui| {
+                    controls.edit_key(ui, channel, crate::animation::NAMES[channel]);
+                });
+            }
             title(ui, "体积光照");
             controls.slider(ui, 21, "光源方位", &mut self.p.shading.sun, -180., 180.);
             controls.slider(ui, 11, "烟雾受光", &mut self.p.light, 0.2, 2.);
@@ -634,6 +709,10 @@ impl Editor {
             controls.slider(ui, 7, "波环厚度", &mut fx.width, 0.25, 3.);
             ui.horizontal(|ui| {
                 controls.button(ui, 27);
+                if controls.keyed(27) {
+                    controls.edit_key(ui, 27, "持续帧数");
+                    return;
+                }
                 ui.label("持续帧数");
                 ui.add(DragValue::new(&mut fx.duration).range(5..=36));
             });
@@ -770,6 +849,8 @@ impl Editor {
         let count = self.frames.iter().filter(|f| f.is_some()).count();
         let status = if self.dead {
             "显卡不可用".into()
+        } else if !self.p.visible() {
+            "空图层".into()
         } else if count < self.p.frames {
             format!(
                 "{}   {count} / {total}",
@@ -985,7 +1066,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.5").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.6").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1174,7 +1255,9 @@ mod tests {
     #[ignore = "requires a GPU"]
     fn interaction() {
         let ctx = Context::default();
-        let mut app = Editor::new(&ctx, None, Project::default());
+        let mut project = Project::default();
+        project.grid = 192;
+        let mut app = Editor::new(&ctx, None, project);
         let input = |app: &mut Editor, events: Vec<Event>, modifiers: Modifiers| {
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
@@ -1227,6 +1310,7 @@ mod tests {
         };
         click(&mut app, pos2(65., 204.));
         assert_eq!(app.p.preset, 1);
+        assert_eq!(app.p.grid, 192);
         key(&mut app, Key::Z, true);
         assert_eq!(app.p.preset, 0);
         key(&mut app, Key::Y, true);
@@ -1357,8 +1441,60 @@ mod tests {
         click(&mut app, late);
         assert_eq!(app.playhead, 71);
         assert_eq!(app.p.curves[0].percent(71), 125);
+        app.p.curves[0].set(71, 125, crate::animation::Ease::Hold);
+        let before = app.p.clone();
+        let from = pos2(846., 235.);
+        let to = pos2(880., 235.);
+        input(
+            &mut app,
+            vec![
+                Event::PointerMoved(from),
+                Event::PointerButton {
+                    pos: from,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            Modifiers::NONE,
+        );
+        input(&mut app, vec![Event::PointerMoved(to)], Modifiers::NONE);
+        let value = app.p.curves[0].percent(71);
+        assert!(value > 150, "dragged key is {value}%");
+        input(
+            &mut app,
+            vec![Event::PointerButton {
+                pos: to,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+            Modifiers::NONE,
+        );
+        let mut expected = before.clone();
+        expected.curves[0].set(71, value, crate::animation::Ease::Hold);
+        assert_eq!(
+            app.p, expected,
+            "slider changed a different key, easing, or base value"
+        );
+        key(&mut app, Key::Z, true);
+        assert_eq!(app.p, before);
+        key(&mut app, Key::Y, true);
+        assert_eq!(app.p, expected);
         click(&mut app, pos2(690., 235.));
         assert!(!app.curve.open);
         assert!(app.p.valid());
+        // Simulate changing precision and undoing a selection while the worker is active.
+        for grid in [128, 192] {
+            app.p.grid = grid;
+            app.refresh();
+            let start = Instant::now();
+            while app.frames[71].is_none() && start.elapsed().as_secs() < 10 {
+                std::thread::sleep(Duration::from_millis(12));
+                input(&mut app, vec![], Modifiers::NONE);
+            }
+            assert!(!app.dead && app.frames[71].is_some());
+            assert!(app.adapter.contains(&format!("{grid}³")));
+        }
     }
 }

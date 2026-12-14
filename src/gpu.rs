@@ -1,10 +1,20 @@
+use crate::project::GRIDS;
 use crate::project::Project;
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 use wgpu::*;
-const N: u32 = 192;
 // Even size preserves the solver's ping-pong parity on wrap.
-pub const CACHE: usize = 96;
+pub fn cache_slots(grid: u32) -> usize {
+    match grid {
+        320 => 24,
+        256 => 64,
+        _ => 96,
+    }
+}
+pub fn memory_gib(grid: u32) -> f32 {
+    // Six RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
+    ((60 + cache_slots(grid) * 4) as f64 * (grid as f64).powi(3) / 1073741824. + 0.05) as f32
+}
 const MAX: u64 = 1024 * 1024 * 4;
 
 struct Kernel {
@@ -21,6 +31,7 @@ impl Kernel {
 }
 pub struct Gpu {
     pub name: String,
+    pub grid: u32,
     device: Device,
     queue: Queue,
     uniform: Buffer,
@@ -39,7 +50,10 @@ pub struct Gpu {
     ready: Cell<usize>,
 }
 impl Gpu {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(grid: u32) -> Result<Self, String> {
+        if !GRIDS.contains(&grid) {
+            return Err("模拟精度不受支持".into());
+        }
         let instance = Instance::new(InstanceDescriptor {
             backends: Backends::PRIMARY,
             ..InstanceDescriptor::new_without_display_handle()
@@ -56,7 +70,11 @@ impl Gpu {
                 .map_err(|e| e.to_string())?;
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Volume"),
-            source: ShaderSource::Wgsl(include_str!("volume.wgsl").into()),
+            source: ShaderSource::Wgsl(
+                include_str!("volume.wgsl")
+                    .replace("GRID_SIZE", &grid.to_string())
+                    .into(),
+            ),
         });
         let buf = |size, usage| {
             device.create_buffer(&BufferDescriptor {
@@ -69,7 +87,9 @@ impl Gpu {
         let uniform = buf(182 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
-        let pressures = [0, 1].map(|_| buf(u64::from(N).pow(3) * 8, BufferUsages::STORAGE));
+        let scalar = || buf(u64::from(grid).pow(3) * 4, BufferUsages::STORAGE);
+        let pressures = [scalar(), scalar()];
+        let divergence = scalar();
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
@@ -103,11 +123,12 @@ impl Gpu {
                 })
                 .create_view(&Default::default())
         };
-        let flow = || tex(N, TextureFormat::Rgba16Float);
+        let flow = || tex(grid, TextureFormat::Rgba16Float);
         let vel = flow();
         let tmp = flow();
         let inks = [flow(), flow()];
         let predicted = flow();
+        let transported = flow();
         let volume_noise = tex(128, TextureFormat::Rgba8Unorm);
         let kernel = |name: &str, entries: &[(u32, BindingResource)]| {
             let pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -144,6 +165,7 @@ impl Gpu {
                     (2, T(&vel)),
                     (3, T(&inks[i])),
                     (5, T(&predicted)),
+                    (4, T(&transported)),
                 ],
             )
         });
@@ -158,6 +180,7 @@ impl Gpu {
                     (4, T(&tmp)),
                     (5, T(&inks[1 - i])),
                     (14, T(&predicted)),
+                    (16, T(&transported)),
                     (10, T(&volume_noise)),
                     (11, S(&repeat)),
                 ],
@@ -165,7 +188,11 @@ impl Gpu {
         });
         let div = kernel(
             "divergence",
-            &[(2, T(&tmp)), (7, pressures[0].as_entire_binding())],
+            &[
+                (2, T(&tmp)),
+                (7, pressures[0].as_entire_binding()),
+                (15, divergence.as_entire_binding()),
+            ],
         );
         let jac = [0, 1].map(|i| {
             kernel(
@@ -173,6 +200,7 @@ impl Gpu {
                 &[
                     (6, pressures[i].as_entire_binding()),
                     (7, pressures[1 - i].as_entire_binding()),
+                    (15, divergence.as_entire_binding()),
                 ],
             )
         });
@@ -187,8 +215,8 @@ impl Gpu {
         // Capture density, heat and advected tracers once. Render-only edits reuse these fields.
         let mut capture = Vec::new();
         let mut render = Vec::new();
-        for i in 0..CACHE {
-            let sample = tex(N, TextureFormat::Rgba8Unorm);
+        for i in 0..cache_slots(grid) {
+            let sample = tex(grid, TextureFormat::Rgba8Unorm);
             capture.push(kernel(
                 "snapshot",
                 &[(3, T(&inks[1 - i % 2])), (9, T(&sample))],
@@ -224,6 +252,7 @@ impl Gpu {
         );
         Ok(Self {
             name,
+            grid,
             device,
             queue,
             uniform,
@@ -260,13 +289,17 @@ impl Gpu {
     }
     // Before sequential traversal, rewind only if the requested start was evicted.
     pub fn prepare(&self, p: &Project, first: usize) {
-        if self.cached_frames(p) > first + CACHE {
+        if self.cached_frames(p) > first + self.capture.len() {
             self.clear_cache();
         }
     }
     pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
+        if p.grid != self.grid {
+            return Err("请切换至工程指定的模拟精度".into());
+        }
         let ready = self.cached_frames(p);
-        if width > 0 && i + CACHE < ready {
+        let slots = self.capture.len();
+        if width > 0 && i + slots < ready {
             return Err("请从头重新计算已移出缓存的帧".into());
         }
         if i < ready && width == 0 {
@@ -281,17 +314,22 @@ impl Gpu {
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
         if i == ready {
-            let g = N / 4;
+            let g = self.grid / 4;
             if i > 0 {
                 self.predict[i % 2].dispatch(&mut e, g, g);
             }
             self.adv[i % 2].dispatch(&mut e, g, g);
             self.div.dispatch(&mut e, g, g);
-            for j in 0..16 {
+            for j in 0..match self.grid {
+                128 => 12,
+                192 => 16,
+                256 => 20,
+                _ => 24,
+            } {
                 self.jac[j % 2].dispatch(&mut e, g, g);
             }
             self.project.dispatch(&mut e, g, g);
-            self.capture[i % CACHE].dispatch(&mut e, g, g);
+            self.capture[i % slots].dispatch(&mut e, g, g);
             if ready == 0 {
                 self.cached.replace(Some(p.clone()));
             }
@@ -299,7 +337,7 @@ impl Gpu {
         }
         let bytes = u64::from(width).pow(2) * 4;
         if width > 0 {
-            self.render[i % CACHE].dispatch(&mut e, width / 8, 1);
+            self.render[i % slots].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
             self.composite.dispatch(&mut e, width / 8, 1);
             e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);

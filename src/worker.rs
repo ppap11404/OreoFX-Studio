@@ -26,6 +26,7 @@ pub enum Reply {
     Progress(usize, usize),
     Done(Result<bool, String>),
     Error(String),
+    GridError(String),
 }
 pub struct Worker {
     pub tx: Sender<Job>,
@@ -54,10 +55,45 @@ impl Worker {
                 ctx.request_repaint();
             };
             let work = || -> Result<(), String> {
-                let gpu = Gpu::new()?;
-                send(Reply::Adapter(gpu.name.clone()));
+                let mut engine: Option<Gpu> = None;
                 let mut make_cards = true;
                 'jobs: for job in requests {
+                    let grid = match &job {
+                        Job::Preview(rev, p, _) => {
+                            if *rev != revision.load(Relaxed) {
+                                continue;
+                            }
+                            p.grid
+                        }
+                        Job::Export(p, ..) => p.grid,
+                    };
+                    if engine.as_ref().is_none_or(|g| g.grid != grid) {
+                        // Release the previous grid before allocating the next one.
+                        drop(engine.take());
+                        send(Reply::Adapter(format!("正在初始化 {grid}³ 模拟")));
+                        let created = std::panic::catch_unwind(|| Gpu::new(grid));
+                        match created {
+                            Ok(Ok(g)) => {
+                                send(Reply::Adapter(format!("{} · {grid}³", g.name)));
+                                engine = Some(g);
+                            }
+                            other => {
+                                let detail = match other {
+                                    Ok(Err(reason)) => reason,
+                                    _ => "请检查显存和显卡驱动".into(),
+                                };
+                                let message =
+                                    format!("{grid}³ 初始化失败，请尝试较低精度。{detail}");
+                                if matches!(job, Job::Export(..)) {
+                                    send(Reply::Done(Err(message)));
+                                } else {
+                                    send(Reply::GridError(message));
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    let gpu = engine.as_ref().unwrap();
                     match job {
                         Job::Preview(rev, p, key) => {
                             if rev != revision.load(Relaxed) {
@@ -67,7 +103,7 @@ impl Worker {
                             // Resolve the exact playhead first, even for keys beyond the ring.
                             gpu.prepare(&p, key);
                             let ready = gpu.cached_frames(&p);
-                            send(Reply::Cache(rev, ready.min(crate::gpu::CACHE)));
+                            send(Reply::Cache(rev, ready.min(crate::gpu::cache_slots(grid))));
                             for i in ready..key {
                                 if rev != revision.load(Relaxed) {
                                     continue 'jobs;
@@ -87,7 +123,8 @@ impl Worker {
                             ));
                             if make_cards && revision.load(Relaxed) == rev {
                                 for n in 0..PRESETS.len() {
-                                    let preset = Project::preset(n);
+                                    let mut preset = Project::preset(n);
+                                    preset.grid = grid;
                                     for i in 0..=10 {
                                         let data =
                                             gpu.frame(&preset, i, if i == 10 { 128 } else { 0 })?;
@@ -115,7 +152,7 @@ impl Worker {
                             }
                         }
                         Job::Export(p, fmt, path) => {
-                            let result = output::render(&gpu, &p, &path, fmt, |i, n| {
+                            let result = output::render(gpu, &p, &path, fmt, |i, n| {
                                 send(Reply::Progress(i, n));
                                 !cancel.load(Relaxed)
                             });
