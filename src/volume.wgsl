@@ -1,7 +1,7 @@
 struct Settings {
     time: vec4f, motion: vec4f, camera: vec4f, flame: vec4f, ash: vec4f, look: vec4f,
     ember:vec4f, core:vec4f, pyro:vec4f, accents:vec4f,
-    sources: array<vec4f,56>
+    wave:vec4f, stages:array<vec4f,171>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var filt: sampler;
@@ -108,29 +108,40 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     let eddy=(grains(q).xyz-0.5)+0.5*(grains(q.yzx*2.73).yzx-0.5);
     vel+=u.motion.y*eddy*0.012*(0.045+min(1.,dye.x*1.7+dye.y));
     vel+=vec3f(u.motion.z*0.0015,u.motion.x*min(1.,dye.x*0.72+dye.y)*0.0024,0.);
-    if t<14.&&length(p-vec3f(0.,-0.36,0.))<u.look.z*1.15 {
-        let fade=1.-smoothstep(5.,14.,t);
+    for(var j=0;j<171;j+=57){
+        let event=u.stages[j];
+        let age=event.x;
+        if age<0. || age>=14. || event.y<=0. || length(p-vec3f(0.,-0.36,0.))>u.look.z*1.28*event.z {continue;}
+        let fade=(1.-smoothstep(5.,14.,age))*event.y*u.accents.x;
+        if fade<=0.{continue;}
         var src=0.;var impulse=vec3f(0);var amount=0.;
         let origin=vec3f(0.,-0.36,0.);
         for(var i=0;i<56;i+=2){
-            let a=u.sources[i];let b=u.sources[i+1];
+            let a=u.stages[j+1+i];let b=u.stages[j+2+i];
             let axis=a.xyz-origin;
             let h=clamp(dot(p-a.xyz,axis)/max(dot(axis,axis),0.00001),-0.98,0.);
             let trail=select(select(0.1,0.55+0.45*u.look.y,i>=26),0.97,u.look.w==1.);
-            let radius=a.w*mix(1.,0.52-h*1.23,trail);
+            let radius=a.w*mix(1.,0.69-h*0.58,trail);
             let rel=(p-a.xyz-axis*h*trail)/radius;
-            let w=max(0.,1.-dot(rel,rel)*0.55);
-            let s=w*w*b.w*(1.+h*trail*select(0.21,0.29,u.look.w==1.));
+            let tip=smoothstep(-0.42,0.,h)*trail;
+            let w=max(0.,1.-dot(rel,rel)*(0.58-0.18*tip));
+            let s=w*w*b.w*(1.+h*trail*select(0.29,0.47,u.look.w==1.));
             src=max(src,s);
             impulse+=s*(b.xyz+rel*(0.008-0.006*trail));
             amount+=s;
         }
+        if u.look.w==1. && age<6.{
+            let offset=p-origin;
+            let core=(1.-smoothstep(2.,6.,age))*max(0.,1.-dot(offset,offset)/pow(0.05+age*0.021,2.));
+            src=max(src,core);
+            amount+=core;
+        }
         if amount>0.{
             let grain=grains(p*2.1+seed);
             let m=fade*src*(0.43+grain.w*1.08+0.24*grain.x);
-            let hot=1.-smoothstep(4.,12.,t);
+            let hot=1.-smoothstep(5.,12.,age);
             dye=max(dye,vec4f(m*1.05,m*1.58*hot,m*grain.z,m*grain.y));
-            vel=mix(vel,impulse/amount,min(1.,amount*2.5)*fade*0.9);
+            vel=mix(vel,impulse/amount,min(1.,amount*2.5*fade)*min(fade,1.)*0.9);
         }
     }
     if p.y< -0.39 {vel.y=max(vel.y,0.);}
@@ -222,20 +233,24 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let fine=c.xyz-0.5;
         let micro=grains(g*2.32+fine*0.13);
         let lace=grains(g*4.84+micro.xyz*0.15);
-        let loc=p+(warp*0.135+fold*0.071+fine*0.038+(micro.xyz-0.5)*0.018)*d;
+        let loc=p+(warp*0.125+fold*0.069+fine*0.035+(micro.xyz-0.5)*0.018)*d;
         let s=sampleInk(loc);
         let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.25,0.46,0.20,0.09));
         let turbulence=dot(vec4f(fold.x,fine.x,micro.z-0.5,lace.y-0.5),vec4f(0.33,0.28,0.23,0.16));
         let billow=puffs*u.pyro.y*d;
-        let rim=max(0.,1.+5.7*billow+1.9*turbulence*d);
+        let rim=max(0.,1.+6.7*billow+2.18*turbulence*d);
         let column=mix(s.x,m.x,0.28)*rim;
-        let detailed=max(0.,column-0.058);
+        let fissure=abs(fold.z+fine.x*0.46+(micro.y-0.5)*0.24);
+        let ridge=1.-smoothstep(0.012,0.128,fissure);
+        let detailed=max(0.,column-0.069+0.03*(lace.w-0.5)*d);
         let density=detailed*endFade*smoothstep(0.,0.032,m.x);
         if density<0.00001{continue;}
-        let variation=(turbulence*3.65+0.82*(c.w-0.51)+0.58*(micro.w-0.5)+2.3*(s.z-s.w)+1.25*warp.z)*u.pyro.x*d;
-        let heat=s.y*heatScale*max(0.03,0.90+variation+0.20*blast);
+        let variation=((ridge-0.36)*0.67+turbulence*3.95+0.92*(c.w-0.51)+0.58*(micro.w-0.5)+2.3*(s.z-s.w)+1.25*warp.z)*u.pyro.x*d;
+        let radial=length(p-vec3f(0.,-0.36,0.));
+        let profile=select(1.,mix(0.75,1.12,smoothstep(0.09,0.54,radial)),u.look.w==1.);
+        let heat=s.y*heatScale*profile*max(0.03,0.85+variation+0.14*blast);
         let outer=smoothstep(0.06,0.42,column)*(1.-smoothstep(0.42,0.94,s.x));
-        let fire=smoothstep(0.31,0.9,heat);
+        let fire=smoothstep(0.33,0.87,heat);
         let smoke=density*u.ash.w*(1.-0.94*fire)*(1.+outer*(2.62-1.86*blast));
         let burning=density*fire;
         let ext=smoke*21.+burning*24.;
@@ -245,13 +260,45 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let grainside=grains(g+sun*0.032).w;
         let faces=clamp((b.w-lobe)*2.4+(c.w-grainside)*1.15,-0.6,0.6);
         let side=clamp(0.88+billow*0.64+faces*u.pyro.y*d*0.62+turbulence*0.79,0.32,1.45);
-        let ambient=(0.55+lit.x*0.81)*u.look.x*side;
-        let scattered=pow(min(1.,(lit.y*0.3+s.y*0.67)*heatScale),3.)*0.146;
+        let ambient=(0.47+lit.x*0.96)*u.look.x*side;
+        let scattered=pow(min(1.,(lit.y*0.3+s.y*0.67)*heatScale),3.)*0.114;
         let soot=u.ash.xyz*u.ash.xyz*ambient*ambient+u.flame.xyz*u.flame.xyz*scattered;
-        let hot=ramp(heat)*(0.08+min(3.1,heat*heat*0.74));
+        let hot=ramp(heat)*(0.08+min(2.7,heat*heat*0.69));
         let color=(soot*smoke*21.+hot*burning*24.)/ext;
         let a=(1.-alpha)*(1.-exp(-ext*stepSize));
         rgb+=a*color;alpha+=a;
+    }
+    // Ground plane projected through the same camera. The opaque volume occludes
+    // the rear arc. Vary the dust front in world space so it follows the camera.
+    if u.wave.x>0. && u.wave.y>0. && u.wave.z>0. && endFade>0. {
+        let flat=max(0.045,sin(el));
+        let local=vec2f(uv.x,(uv.y-u.camera.w)-0.385*cos(el)*u.camera.z)/u.camera.z;
+        let disk=vec2f(local.x,local.y/flat);
+        let plane=right*disk.x+vec3f(sin(az),0.,cos(az))*disk.y;
+        let dust=grains(plane*0.88+seed);
+        let fleck=grains(plane*3.55+dust.xyz*0.08+seed);
+        let r=length(disk);
+        for(var j=0;j<171;j+=57){
+            let evt=u.stages[j];
+            let f=evt.x/u.wave.w;
+            if f<=0. || f>=1. || evt.y<=0.{continue;}
+            let radius=u.wave.y*evt.z*(1.-pow(1.-f,2.25));
+            let width=(0.015+f*0.039)*u.wave.z*evt.z;
+            let d=(r-radius)/max(width,1./(u.time.y*u.camera.z));
+            if d>2.2 || d< -5. {continue;}
+            let haze=grains(plane*1.85+seed+vec3f(0.,evt.x*0.018,0.));
+            let grit=select(1.,0.34,u.look.w>=4.);
+            let x=d+grit*(1.38*(dust.x-0.5)+0.67*(fleck.y-0.5)+0.75*(haze.w-0.5));
+            let crest=exp(-6.*x*x);
+            let echo=exp(-7.*(x+1.38)*(x+1.38));
+            let skirt=exp(-0.51*(x+1.)*(x+1.))*smoothstep(0.18,0.88,dust.w*0.69+fleck.w*0.69);
+            let bank=smoothstep(0.28,0.85,haze.w*0.7+dust.x*0.45+fleck.z*0.36);
+            let power=(crest*(1.-0.45*grit)+echo*0.15+skirt*bank*grit*1.52)*(0.24+dust.z*0.81+fleck.y*0.41);
+            let weight=clamp(power*evt.y*u.wave.x*endFade*smoothstep(0.,0.11,f)*(1.-smoothstep(0.14,1.,f)),0.,0.97);
+            let col=mix(u.ash.xyz,mix(u.flame.xyz,u.core.xyz,0.6),0.39+crest*0.61);
+            let a=weight*(1.-alpha);
+            rgb+=col*col*a;alpha+=a;
+        }
     }
     lighting[id.x+id.y*n]=vec4f(rgb,alpha);
 }

@@ -65,8 +65,9 @@ pub fn run() -> Result<(), String> {
                 cold.elapsed(),
                 cached_time
             ));
-            for layer in 0..4 {
+            for layer in 0..5 {
                 let mut trial = p;
+                trial.fx.wave = layer == 4;
                 trial.shading.show_fire = layer == 0;
                 trial.shading.show_smoke = layer == 1;
                 trial.shading.show_sparks = layer == 2;
@@ -76,6 +77,49 @@ pub fn run() -> Result<(), String> {
                 assert_eq!(trial.visible(), visible);
                 output::still(&dir.join(format!("layer-{layer}.png")), 512, 512, &pixels)?;
             }
+            // Shader and particle passes must sample the same frame as the graph.
+            let mut ring = p;
+            ring.shading.show_fire = false;
+            ring.shading.show_smoke = false;
+            ring.shading.show_sparks = false;
+            ring.curves[5] = crate::animation::Track::shape(&[(6, 0), (9, 180)]);
+            assert_eq!(gpu.cached_frames(&ring), 16);
+            assert!(gpu.frame(&ring, 6, 512)?.iter().all(|x| *x == 0));
+            assert!(gpu.frame(&ring, 9, 512)?.chunks_exact(4).any(|x| x[3] > 80));
+            let mut single = p;
+            single.fx.enabled = [false; 2];
+            single.shading.show_sparks = false;
+            single.fx.wave = false;
+            let mut multiple = single;
+            multiple.fx.enabled = [true, true];
+            let mut two = multiple;
+            two.fx.enabled[1] = false;
+            let mut samples = Vec::new();
+            for q in [single, two, multiple] {
+                assert_eq!(gpu.cached_frames(&q), 0);
+                let mut keys = Vec::new();
+                for i in 0..=29 {
+                    let image = gpu.frame(&q, i, if matches!(i, 8 | 15 | 29) { 256 } else { 0 })?;
+                    if !image.is_empty() {
+                        keys.push(image);
+                    }
+                }
+                samples.push(keys);
+            }
+            assert!(samples[0][0] == samples[1][0] && samples[0][1] != samples[1][1]);
+            assert!(samples[1][1] == samples[2][1] && samples[1][2] != samples[2][2]);
+            let mut gated = multiple;
+            gated.curves[14] = crate::animation::Track::shape(&[(0, 0), (10, 0), (12, 100)]);
+            for i in 0..=15 {
+                let image = gpu.frame(&gated, i, if matches!(i, 8 | 15) { 256 } else { 0 })?;
+                if i == 8 {
+                    assert!(image.iter().all(|x| *x == 0));
+                }
+                if i == 15 {
+                    assert!(image.chunks_exact(4).any(|px| px[3] > 40));
+                }
+            }
+            log.push_str("Stage timing, emission and ring animation passed.\n");
             p.first = 8;
             p.last = 13;
             let sequence = dir.join(format!("sequence-{}", std::process::id()));
@@ -131,7 +175,7 @@ pub fn run() -> Result<(), String> {
         for n in 1..=6 {
             let name = format!("FX_{n:02}.json");
             let legacy = crate::editor::load_project(&std::path::Path::new(&folder).join(name))?;
-            assert_eq!(legacy.version, 3);
+            assert_eq!(legacy.version, 4);
             output::render(
                 &gpu,
                 &legacy,

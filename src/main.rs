@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod animation;
 mod editor;
 mod gpu;
 mod icon;
@@ -61,7 +62,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  0.3.0",
+        "Oreo FX Studio  ·  0.4.0",
         opts,
         Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, shot, p)))),
     )

@@ -63,7 +63,7 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         };
-        let uniform = buf(66 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        let uniform = buf(182 * 16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let output = buf(MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let staging = buf(MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
         let pressures = [0, 1].map(|_| buf(u64::from(N).pow(3) * 8, BufferUsages::STORAGE));
@@ -245,7 +245,8 @@ impl Gpu {
             return Err(format!("缺少模拟帧 {ready}"));
         }
         let mut e = self.device.create_command_encoder(&Default::default());
-        let uniforms = p.uniforms(i, width);
+        let sample = p.evaluated(i);
+        let uniforms = sample.uniforms(i, width);
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
         if i == ready {
@@ -287,7 +288,7 @@ impl Gpu {
             .map_err(|e| e.to_string())?
             .to_vec();
         self.staging.unmap();
-        crate::sparks::draw(p, i, width, &uniforms, &mut bytes);
+        crate::sparks::draw(&sample, i, width, &uniforms, &mut bytes);
         Ok(bytes)
     }
 }

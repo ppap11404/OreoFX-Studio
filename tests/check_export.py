@@ -39,10 +39,10 @@ with Image.open(base / 'repacked.png') as packed:
         packed.seek(i)
         assert packed.tobytes()==Image.open(sequence/f'FX_{i:03}.png').tobytes()
 print("Repacked sequence in correct order")
-for i in range(4):
+for i in range(5):
     with Image.open(base/f"layer-{i}.png") as im:
-        assert bool(im.getbbox()) == (i < 3)
-        if i < 3:
+        assert bool(im.getbbox()) == (i != 3)
+        if i != 3:
             assert im.getchannel("A").getextrema()[1] > 40
         from PIL import ImageChops
         empty = im.getchannel("A").point(lambda a: 255 if a==0 else 0)

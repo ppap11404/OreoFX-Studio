@@ -53,106 +53,168 @@ fn line(
     }
 }
 pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &mut [u8]) {
-    if p.shading.sparks == 0. || !p.shading.show_sparks || frame > 32 || frame == 0 {
+    if p.shading.sparks == 0. || !p.shading.show_sparks || frame >= 59 || frame == 0 {
         return;
     }
-    let t = frame as f32;
-    let (sa, ca) = p.yaw.to_radians().sin_cos();
-    let (se, ce) = p.elevation.to_radians().sin_cos();
-    let mut seed = p.seed.wrapping_add(71).wrapping_mul(171461);
-    let mut rand = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        (seed >> 8) as f32 / 16777216.
-    };
-    let scale = w as f32 / 512. * p.zoom;
-    let spray = p.preset == 1;
-    let count = if spray { 3850. } else { 1800. };
-    for k in 0..(count * p.shading.sparks) as usize {
-        let j = if p.preset == 1 { k % 28 } else { 13 + k % 15 };
-        let s = uniforms[10 + 2 * j];
-        let axis = [s[0], s[1] + 0.36, s[2]];
-        let filament = spray && k % 3 != 0;
-        let skew = if filament {
-            0.032 + rand() * 0.147
-        } else {
-            0.07 + rand() * 0.35
-        };
-        let dir = axis.map(|v| v + (rand() - 0.5) * skew);
-        let radius = 0.24 + rand().powi(4) * 0.66;
-        let life = 6. + rand().powi(2) * 18.;
-        let birth = rand() * 3.5;
-        let extent = if filament {
-            0.72 + rand() * 0.44
-        } else {
-            0.57 + rand() * 0.72
-        };
-        let gravity = 0.0004 + rand() * 0.0011;
-        let streak = if filament {
-            0.31 + rand() * 1.08
-        } else {
-            rand() * 0.39 + 0.09
-        };
-        let brightness = 0.52 + rand() * 0.47;
-        let age = t - birth;
-        if age < 0. || age >= life {
+    for n in 0..3 {
+        let base = 11 + n * 57;
+        let [t, gain, span, _] = uniforms[base];
+        if t <= 0. || gain <= 0. || t > 32. {
             continue;
         }
-        let travel = extent * age / (t + 0.1);
-        let pos = |a: f32| {
-            let factor = travel * (1. - (-a * 0.19).exp()) / (1. - (-t * 0.137).exp());
-            let x = dir[0] * factor + p.wind * a * 0.006;
-            let y = dir[1] * factor - 0.36 - gravity * a * a;
-            let z = dir[2] * factor;
-            let horizontal = x * ca - z * sa;
-            let vertical = y * ce - (z * ca + x * sa) * se;
-            [
-                (1. + horizontal * p.zoom) * w as f32 * 0.5,
-                (1. + p.offset - vertical * p.zoom) * w as f32 * 0.5,
-                y * se + (z * ca + x * sa) * ce,
-                y,
-            ]
+        let end = smooth((59 - frame) as f32 / 8.);
+        let extension = 1. - (-0.137 * (t + 0.45)).exp();
+        let (sa, ca) = p.yaw.to_radians().sin_cos();
+        let (se, ce) = p.elevation.to_radians().sin_cos();
+        let mut seed = p
+            .seed
+            .wrapping_add(71 + 7919 * n as u32)
+            .wrapping_mul(171461);
+        let mut rand = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / 16777216.
         };
-        let b = pos(age);
-        let a = pos((age - streak).max(0.));
-        let front = smooth((b[2] + 0.35) * 1.7);
-        let border = b[0].min(b[1]).min(w as f32 - b[0]).min(w as f32 - b[1]);
-        let strength = smooth(age)
-            * smooth((life - age) * 0.22)
-            * brightness
-            * (0.27 + 0.73 * front)
-            * smooth((b[3] + 0.55) * 7.)
-            * smooth(border / (scale * 24.));
-        if strength < 0.008 {
-            continue;
-        }
-        let hot = smooth(1. - age / life);
-        if filament {
-            let tail = pos((age - streak * 3.7).max(0.));
-            let ember = p.flame.map(|c| c as f32 / 255.);
+        let scale = w as f32 / 512. * p.zoom;
+        let spray = p.preset == 1;
+        let count = if spray { 3850. } else { 1800. };
+        for k in 0..(count * p.shading.sparks * gain) as usize {
+            let j = if p.preset == 1 { k % 28 } else { 13 + k % 15 };
+            let s = uniforms[base + 1 + 2 * j];
+            let axis = [s[0], s[1] + 0.36, s[2]];
+            let filament = if spray { k % 3 != 0 } else { k % 5 == 0 };
+            let skew = if filament {
+                0.032 + rand() * 0.147
+            } else {
+                0.07 + rand() * 0.35
+            };
+            let dir = axis.map(|v| v / extension + (rand() - 0.5) * skew * span);
+            let wisp = spray && filament && k % 2 == 0;
+            let radius = (0.24 + rand().powi(4) * 0.71) * p.fx.size;
+            let life = 6. + rand().powi(2) * 21.;
+            let birth = rand() * 3.5;
+            let extent = if wisp {
+                0.49 + rand() * 0.48
+            } else if filament {
+                0.72 + rand() * 0.44
+            } else {
+                0.57 + rand() * 0.72
+            };
+            let gravity = (0.0004 + rand() * 0.0011) * p.fx.gravity;
+            let streak = if filament {
+                0.31 + rand() * 1.08
+            } else {
+                rand() * 0.39 + 0.09
+            };
+            let brightness = 0.52 + rand() * 0.47;
+            let streak = streak * p.fx.trail * if wisp { 1.47 } else { 1. };
+            let spin = (rand() - 0.5) * 0.00058;
+            let phase = rand() * 6.28;
+            let age = t - birth;
+            if age < 0. || age >= life {
+                continue;
+            }
+
+            let pos = |a: f32| {
+                let factor = extent * (1. - (-a * 0.176).exp());
+                let x = dir[0] * factor + p.wind * a * 0.006 + spin * a * a;
+                let y = dir[1] * factor - 0.36 - gravity * a * a;
+                let z = dir[2] * factor;
+                let horizontal = x * ca - z * sa;
+                let vertical = y * ce - (z * ca + x * sa) * se;
+                [
+                    (1. + horizontal * p.zoom) * w as f32 * 0.5,
+                    (1. + p.offset - vertical * p.zoom) * w as f32 * 0.5,
+                    y * se + (z * ca + x * sa) * ce,
+                    y,
+                ]
+            };
+            let b = pos(age);
+            let a = pos((age - streak).max(0.));
+            let front = smooth((b[2] + 0.35) * 1.7);
+            let border = b[0].min(b[1]).min(w as f32 - b[0]).min(w as f32 - b[1]);
+            let strength = if wisp { 0.69 } else { 1. }
+                * end
+                * (0.84 + 0.16 * (phase + age * 0.96).sin())
+                * smooth(age)
+                * smooth((life - age) * 0.22)
+                * brightness
+                * (0.27 + 0.73 * front)
+                * smooth((b[3] + 0.55) * 7.)
+                * smooth(border / (scale * 24.));
+            if strength < 0.008 {
+                continue;
+            }
+            let hot = smooth(1. - age / life);
+            if filament && streak > 0. {
+                let tail = pos((age - streak * 3.7).max(age * 0.22));
+                let ember = p.flame.map(|c| c as f32 / 255.);
+                line(
+                    pixels,
+                    w as i32,
+                    [tail[0], tail[1]],
+                    [b[0], b[1]],
+                    radius * scale * if wisp { 3.3 } else { 1.7 },
+                    strength * if wisp { 0.24 } else { 0.11 } * hot,
+                    ember,
+                );
+            }
+            let hot = if wisp {
+                smooth(1. - age / (life + 5.))
+            } else {
+                hot
+            };
+            let color = std::array::from_fn(|i| {
+                let warm = p.shading.ember[i] as f32 * (1. - hot) + p.flame[i] as f32 * hot;
+                (warm + (p.shading.core[i] as f32 - warm) * hot.powi(3) * brightness) / 255.
+            });
+            if radius > 0.67 || streak < 0.01 {
+                let head = [b[0], b[1]];
+                line(
+                    pixels,
+                    w as i32,
+                    head,
+                    head,
+                    radius * scale * 2.6,
+                    strength * 0.16,
+                    p.flame.map(|v| v as f32 / 255.),
+                );
+                line(
+                    pixels,
+                    w as i32,
+                    head,
+                    head,
+                    radius * scale * 1.08,
+                    strength * 0.86,
+                    color,
+                );
+            }
+            let bend = pos((age - streak * 0.48).max(0.));
+            if streak > 1.2 {
+                line(
+                    pixels,
+                    w as i32,
+                    [a[0], a[1]],
+                    [bend[0], bend[1]],
+                    radius * scale * 0.78,
+                    strength * 0.51,
+                    color,
+                );
+            }
             line(
                 pixels,
                 w as i32,
-                [tail[0], tail[1]],
+                if streak > 1.2 {
+                    [bend[0], bend[1]]
+                } else {
+                    [a[0], a[1]]
+                },
                 [b[0], b[1]],
-                radius * scale * 1.7,
-                strength * 0.075 * hot,
-                ember,
+                radius * scale,
+                strength,
+                color,
             );
         }
-        let color = std::array::from_fn(|i| {
-            let warm = p.shading.ember[i] as f32 * (1. - hot) + p.flame[i] as f32 * hot;
-            (warm + (p.shading.core[i] as f32 - warm) * hot.powi(3) * brightness) / 255.
-        });
-        line(
-            pixels,
-            w as i32,
-            [a[0], a[1]],
-            [b[0], b[1]],
-            radius * scale,
-            strength,
-            color,
-        );
     }
 }

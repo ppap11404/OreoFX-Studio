@@ -1,3 +1,4 @@
+use crate::animation::{Curves, Effects, SIM, Track};
 use serde::{Deserialize, Serialize};
 
 pub const FRAMES: usize = 60;
@@ -60,6 +61,10 @@ impl Shading {
 pub struct Project {
     pub version: u32,
     #[serde(default)]
+    pub fx: Effects,
+    #[serde(default)]
+    pub curves: Curves,
+    #[serde(default)]
     pub shading: Shading,
     pub preset: usize,
     pub seed: u32,
@@ -92,7 +97,9 @@ impl Default for Project {
 impl Project {
     pub fn preset(n: usize) -> Self {
         let mut p = Self {
-            version: 3,
+            version: 4,
+            fx: Effects::default(),
+            curves: Curves::default(),
             shading: Shading::default(),
             preset: n,
             seed: 297,
@@ -128,7 +135,7 @@ impl Project {
                 p.smoke = 0.58;
                 p.fire = 1.33;
                 p.curl = 0.75;
-                p.flame = [255, 132, 48];
+                p.flame = [255, 111, 29];
                 p.ash = [83, 79, 77];
             }
             2 => {
@@ -176,6 +183,8 @@ impl Project {
                 p.shading.sparks = 1.52;
                 p.shading.glow = 1.05;
                 p.shading.warmth = 1.14;
+                p.shading.core = [255, 221, 144];
+                p.shading.ember = [181, 37, 7];
             }
             2 => {
                 p.shading.billows = 1.07;
@@ -190,6 +199,52 @@ impl Project {
             }
             _ => {}
         }
+        p.fx.wave = matches!(n, 0 | 1 | 3 | 4 | 5);
+        p.curves[0] = Track::shape(&[(0, 125), (5, 106), (12, 100), (22, 88), (36, 60)]);
+        match n {
+            0 => {
+                p.fx.enabled[0] = true;
+                p.fx.gain[0] = 0.87;
+                p.fx.delay[0] = 10;
+                p.curves[0] = Track::shape(&[(0, 130), (7, 89), (12, 118), (18, 98), (30, 70)]);
+                p.curves[1] = Track::shape(&[(0, 63), (12, 88), (27, 113), (53, 100)]);
+            }
+            1 => {
+                p.fx.fan = 0.92;
+                p.fx.trail = 1.25;
+                p.curves[1] = Track::shape(&[(0, 60), (10, 74), (19, 105), (32, 116)]);
+                p.curves[4] = Track::shape(&[(0, 64), (5, 94), (10, 154), (17, 42), (28, 24)]);
+                p.fx.radius = 0.97;
+                p.fx.intensity = 0.56;
+                p.fx.size = 1.04;
+                p.curves[0] =
+                    Track::shape(&[(0, 96), (5, 88), (11, 110), (16, 113), (22, 89), (28, 59)]);
+            }
+            2 => {
+                p.curves[0] = Track::default();
+            }
+            3 => {
+                p.curves[0] = Track::default();
+                p.fx.width = 1.9;
+                p.fx.duration = 23;
+            }
+            4 => {
+                p.fx.enabled = [true, true];
+                p.fx.gain = [1., 0.88];
+                p.fx.delay = [9, 18];
+                p.fx.width = 0.58;
+                p.fx.intensity = 1.3;
+                p.curves[0] =
+                    Track::shape(&[(0, 120), (8, 68), (11, 118), (17, 75), (21, 117), (32, 82)]);
+            }
+            5 => {
+                p.fx.enabled[0] = true;
+                p.fx.gain[0] = 0.91;
+                p.fx.delay[0] = 14;
+                p.fx.duration = 13;
+            }
+            _ => {}
+        }
         p
     }
     pub fn visible(&self) -> bool {
@@ -197,12 +252,18 @@ impl Project {
         (s.show_fire && self.fire > 0.)
             || (s.show_smoke && self.smoke > 0.)
             || (s.show_sparks && s.sparks > 0.)
+            || (self.fx.wave && self.fx.intensity > 0. && self.fx.radius > 0.)
     }
     pub fn upgrade(mut self) -> Self {
         if self.version == 2 {
             self.version = 3;
             self.shading = Shading::for_color(self.flame);
             self.shading.sparks = 0.;
+        }
+        if self.version == 3 {
+            self.fx = Effects::default();
+            self.curves = Curves::default();
+            self.version = 4;
         }
         self
     }
@@ -215,9 +276,16 @@ impl Project {
             && self.spikes == b.spikes
             && self.wind == b.wind
             && self.decay == b.decay
+            && self.fx.enabled == b.fx.enabled
+            && self.fx.fan == b.fx.fan
+            && self.fx.delay == b.fx.delay
+            && self.fx.gain == b.fx.gain
+            && self.fx.scale == b.fx.scale
+            && self.curves[SIM..] == b.curves[SIM..]
     }
     pub fn valid(&self) -> bool {
-        self.version == 3
+        self.version == 4
+            && self.fx.valid()
             && self.preset < PRESETS.len()
             && self.seed <= 999999
             && self.first < self.last
@@ -297,15 +365,33 @@ impl Project {
         data.push(rgb(sh.ember, sh.warmth));
         data.push(rgb(sh.core, sh.glow));
         data.push([sh.breakup, sh.billows, sh.shadow, sh.sun.to_radians()]);
-        data.push([sh.sparks, 0., 0., 0.]);
-        let mut seed = self.seed.wrapping_add(1);
+        data.push([self.curves[SIM].sample(frame as f32) * 0.01, 0., 0., 0.]);
+        data.push([
+            if self.fx.wave { self.fx.intensity } else { 0. },
+            self.fx.radius,
+            self.fx.width,
+            self.fx.duration as f32,
+        ]);
+        for n in 0..3 {
+            let (start, gain, scale) = self.fx.stage(n);
+            let t = frame as f32 - start as f32;
+            data.push([t, gain, scale, 0.]);
+            if gain == 0. || t < 0. || t > 32. {
+                data.resize(data.len() + 56, [0.; 4]);
+                continue;
+            }
+            self.sources(&mut data, t, scale, n);
+        }
+        data
+    }
+    fn sources(&self, data: &mut Vec<[f32; 4]>, t: f32, scale: f32, n: usize) {
+        let mut seed = self.seed.wrapping_add(1 + 2179 * n as u32);
         let mut rand = || {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
             (seed >> 8) as f32 / 16777216.
         };
-        let t = frame as f32;
         for j in 0..28 {
             let a = rand() * std::f32::consts::TAU + j as f32 * 2.4;
             let branch = j >= 13;
@@ -360,6 +446,12 @@ impl Project {
             } else {
                 (length, rad)
             };
+            let lean = dir[0].atan2(dir[1]) * self.fx.fan;
+            let xy = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+            dir[0] = xy * lean.sin();
+            dir[1] = xy * lean.cos();
+            let length = length * scale;
+            let rad = rad * scale.sqrt();
             let d = (1. - (-0.137 * (t + 0.45)).exp()) * length;
             let radius = (0.32 + 0.68 * (1. - (-0.38 * t).exp())) * rad * self.spread;
             data.push([dir[0] * d, -0.36 + dir[1] * d, dir[2] * d, radius]);
@@ -371,7 +463,6 @@ impl Project {
             };
             data.push([dir[0] * speed, dir[1] * speed, dir[2] * speed, weight]);
         }
-        data
     }
 }
 #[cfg(test)]
@@ -386,7 +477,7 @@ mod tests {
                 p,
                 serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap()
             );
-            assert_eq!(p.uniforms(10, 512).len(), 66);
+            assert_eq!(p.uniforms(10, 512).len(), 182);
         }
     }
     #[test]
@@ -410,7 +501,7 @@ mod tests {
         raw["version"] = 2.into();
         raw.as_object_mut().unwrap().remove("shading");
         let b = serde_json::from_value::<Project>(raw).unwrap().upgrade();
-        assert_eq!(b.version, 3);
+        assert_eq!(b.version, 4);
         assert!(b.valid());
         assert_eq!(a.flame, b.flame);
         assert_eq!(b.shading.sparks, 0.);

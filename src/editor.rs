@@ -1,3 +1,4 @@
+mod curves;
 use crate::{
     output::{self, Format},
     project::*,
@@ -77,6 +78,7 @@ pub struct Editor {
     tick: Instant,
     bg: usize,
     tab: usize,
+    curve: curves::CurveEditor,
     reused: usize,
     adapter: String,
     clip: bool,
@@ -146,7 +148,15 @@ impl Editor {
             repeat: true,
             tick: Instant::now(),
             bg: 0,
-            tab: 0,
+            tab: if std::env::args().any(|v| v == "--curves") {
+                3
+            } else {
+                0
+            },
+            curve: curves::CurveEditor {
+                open: std::env::args().any(|v| v == "--curves"),
+                ..Default::default()
+            },
             reused: 0,
             adapter: "正在连接显卡".into(),
             clip: false,
@@ -397,7 +407,12 @@ impl Editor {
     }
     fn properties(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (i, label) in ["烟火细节", "光照调色", "运动镜头"].iter().enumerate() {
+            ui.spacing_mut().button_padding.x = 5.;
+            ui.spacing_mut().item_spacing.x = 4.;
+            for (i, label) in ["烟火细节", "光照调色", "运动镜头", "喷发"]
+                .iter()
+                .enumerate()
+            {
                 ui.selectable_value(&mut self.tab, i, *label);
             }
         });
@@ -406,6 +421,7 @@ impl Editor {
             ui.checkbox(&mut self.p.shading.show_fire, "火焰");
             ui.checkbox(&mut self.p.shading.show_smoke, "烟雾");
             ui.checkbox(&mut self.p.shading.show_sparks, "火星");
+            ui.checkbox(&mut self.p.fx.wave, "冲击波");
         });
         ui.label(
             RichText::new(if self.p.visible() {
@@ -474,7 +490,7 @@ impl Editor {
             slider(ui, "自阴影", &mut self.p.shading.shadow, 0., 2.);
             slider(ui, "辉光", &mut self.p.shading.glow, 0., 2.);
             slider(ui, "火光", &mut self.p.fire, 0., 1.6);
-        } else {
+        } else if self.tab == 2 {
             title(ui, "形态与运动");
             slider(ui, "扩散", &mut self.p.spread, 0.5, 1.4);
             slider(ui, "升腾", &mut self.p.lift, 0., 1.6);
@@ -490,6 +506,52 @@ impl Editor {
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
             }
+        } else {
+            title(ui, "多阶段喷发");
+            let fx = &mut self.p.fx;
+            for i in 0..2 {
+                ui.push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut fx.enabled[i], ["二段", "三段"][i]);
+                        ui.label("起始帧");
+                        let (a, b) = if i == 0 {
+                            (3, if fx.enabled[1] { fx.delay[1] - 1 } else { 43 })
+                        } else {
+                            (if fx.enabled[0] { fx.delay[0] + 1 } else { 4 }, 44)
+                        };
+                        let range = a..=b;
+                        ui.add(DragValue::new(&mut fx.delay[i]).range(range));
+                        if ui.small_button("用当前帧").clicked() {
+                            fx.delay[i] = (self.playhead as u8).clamp(a, b);
+                        }
+                        if i == 0 {
+                            fx.delay[1] = fx.delay[1].max(fx.delay[0] + 1);
+                        } else {
+                            fx.delay[0] = fx.delay[0].min(fx.delay[1] - 1);
+                        }
+                    });
+                    if fx.enabled[i] {
+                        slider(ui, "强度", &mut fx.gain[i], 0.01, 1.6);
+                        slider(ui, "规模", &mut fx.scale[i], 0.3, 1.2);
+                    }
+                });
+            }
+            ui.separator();
+            title(ui, "放射与粒子");
+            slider(ui, "张角", &mut fx.fan, 0.25, 1.2);
+            slider(ui, "火星数量", &mut self.p.shading.sparks, 0., 2.);
+            slider(ui, "粒径", &mut fx.size, 0.3, 3.);
+            slider(ui, "拖尾长度", &mut fx.trail, 0., 3.);
+            slider(ui, "下坠", &mut fx.gravity, 0., 3.);
+            ui.separator();
+            title(ui, "冲击波");
+            slider(ui, "波环亮度", &mut fx.intensity, 0., 2.);
+            slider(ui, "波环半径", &mut fx.radius, 0.2, 1.3);
+            slider(ui, "波环厚度", &mut fx.width, 0.25, 3.);
+            ui.horizontal(|ui| {
+                ui.label("持续帧数");
+                ui.add(DragValue::new(&mut fx.duration).range(5..=36));
+            });
         }
         ui.separator();
         title(ui, "导出设置");
@@ -561,14 +623,15 @@ impl Editor {
                 if ui.button("复位").clicked() {
                     self.reset_view();
                 }
+                let camera = self.p.evaluated(self.playhead);
                 let label = if ui.available_width() < 150. {
-                    format!("{:.0}%", 100. * self.p.zoom)
+                    format!("{:.0}%", 100. * camera.zoom)
                 } else {
                     format!(
                         "{:.0}° / {:.0}°    {:.0}%",
-                        self.p.yaw,
-                        self.p.elevation,
-                        100. * self.p.zoom
+                        camera.yaw,
+                        camera.elevation,
+                        100. * camera.zoom
                     )
                 };
                 ui.label(RichText::new(label).color(MUTED));
@@ -670,10 +733,30 @@ impl Editor {
                 self.seek(self.playhead + 1);
             }
             ui.checkbox(&mut self.repeat, "循环");
+            ui.toggle_value(&mut self.curve.open, "参数曲线")
+                .on_hover_text("C  展开或收起曲线");
+            if self.curve.open && ui.available_width() > 560. {
+                ui.separator();
+                for (i, t) in self
+                    .p
+                    .curves
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.frames().next().is_some())
+                    .take(4)
+                {
+                    let name = crate::animation::NAMES[i];
+                    ui.selectable_value(
+                        &mut self.curve.channel,
+                        i,
+                        format!("{} {:.0}%", name, t.sample(self.playhead as f32)),
+                    );
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
-                        "{:02} / {:02}    {:.2} s",
+                        "{:02}/{:02}  {:.2}s",
                         self.playhead,
                         self.p.last,
                         (self.playhead - self.p.first) as f32 / self.p.fps as f32
@@ -683,6 +766,10 @@ impl Editor {
                 );
             });
         });
+        if self.curve.open && ui.available_width() > 800. {
+            self.curve_panel(ui);
+            return;
+        }
         let (r, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), 60.), Sense::click_and_drag());
         let paint = ui.painter_at(r);
@@ -786,6 +873,9 @@ impl Editor {
             self.open();
         }
         if !ctx.egui_wants_keyboard_input() {
+            if key(Key::C) && !ctrl {
+                self.curve.open = !self.curve.open;
+            }
             if key(Key::Space) {
                 self.toggle();
             }
@@ -821,7 +911,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.3").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.4").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -909,6 +999,12 @@ impl Editor {
                     .on_hover_text(&self.status);
                 });
             });
+        let expanded = self.curve.open;
+        if expanded {
+            Panel::bottom("curves")
+                .frame(Frame::new().fill(PANEL).inner_margin(10))
+                .show(root, |ui| self.timeline(ui));
+        }
         Panel::left("presets")
             .exact_size(192.)
             .resizable(false)
@@ -928,9 +1024,11 @@ impl Editor {
                     .show(ui, |ui| self.properties(ui));
             });
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
-        Panel::bottom("timeline")
-            .frame(frame())
-            .show(root, |ui| self.timeline(ui));
+        if !expanded {
+            Panel::bottom("timeline")
+                .frame(frame())
+                .show(root, |ui| self.timeline(ui));
+        }
         CentralPanel::default()
             .frame(frame().fill(BASE))
             .show(root, |ui| self.canvas(ui));
@@ -1087,7 +1185,7 @@ mod tests {
             input(&mut app, vec![], Modifiers::NONE);
         }
         assert_eq!(app.reused, FRAMES);
-        click(&mut app, pos2(876., 88.));
+        click(&mut app, pos2(849., 88.));
         assert_eq!(app.tab, 2);
         assert_eq!(app.p.offset, Project::preset(1).offset);
         key(&mut app, Key::Z, true);
@@ -1097,5 +1195,71 @@ mod tests {
         assert_ne!(app.p.spread, original);
         key(&mut app, Key::Z, true);
         assert_eq!(app.p.spread, original);
+        click(&mut app, pos2(928., 88.));
+        assert_eq!(app.tab, 3);
+        key(&mut app, Key::C, false);
+        for _ in 0..40 {
+            input(&mut app, vec![], Modifiers::NONE);
+        }
+        let graph = app.curve.graph.unwrap();
+        let at = |f: f32, v: f32| {
+            pos2(
+                graph.left() + graph.width() * f / 59.,
+                graph.bottom() - graph.height() * v / 200.,
+            )
+        };
+        let pos = at(36., 150.);
+        click(&mut app, pos);
+        assert_eq!(app.playhead, 36);
+        click(&mut app, pos);
+        assert_eq!(app.p.curves[0].percent(36), 150);
+        input(
+            &mut app,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            Modifiers::NONE,
+        );
+        let dest = at(39., 65.);
+        input(&mut app, vec![Event::PointerMoved(dest)], Modifiers::NONE);
+        input(
+            &mut app,
+            vec![Event::PointerButton {
+                pos: dest,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+            Modifiers::NONE,
+        );
+        assert_eq!(app.p.curves[0].percent(39), 65);
+        assert!(!app.p.curves[0].has(36));
+        key(&mut app, Key::Z, true);
+        assert_eq!(app.p.curves[0].percent(36), 150);
+        key(&mut app, Key::Y, true);
+        assert_eq!(app.p.curves[0].percent(39), 65);
+        for pressed in [true, false] {
+            input(
+                &mut app,
+                vec![
+                    Event::PointerMoved(dest),
+                    Event::PointerButton {
+                        pos: dest,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                Modifiers::NONE,
+            );
+        }
+        assert!(!app.p.curves[0].has(39));
+        assert!(app.p.valid());
     }
 }
