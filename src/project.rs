@@ -148,7 +148,6 @@ impl Project {
                 p.curl = 1.14;
                 p.vortex = 1.16;
                 p.detail = 1.10;
-                p.decay = 1.5;
                 p.flame = [255, 111, 29];
                 p.ash = [83, 79, 77];
             }
@@ -158,7 +157,6 @@ impl Project {
                 p.lift = 1.84;
                 p.ash = [73, 70, 71];
                 p.smoke = 1.35;
-                p.decay = 1.21;
                 p.curl = 1.25;
             }
             3 => {
@@ -205,7 +203,6 @@ impl Project {
             1 => {
                 p.shading.sparks = 0.73;
                 p.shading.breakup = 1.14;
-                p.shading.glow = 1.18;
                 p.shading.warmth = 1.16;
                 p.shading.core = [255, 209, 131];
                 p.shading.ember = [181, 37, 7];
@@ -213,7 +210,6 @@ impl Project {
             2 => {
                 p.shading.billows = 1.17;
                 p.depth = 1.18;
-                p.scatter = 1.15;
                 p.fx.wave = false;
                 p.fx.delay[0] = 7;
                 p.fx.gain[0] = 0.57;
@@ -222,15 +218,10 @@ impl Project {
                 p.shading.breakup = 1.19;
                 p.zoom = 0.74;
                 p.offset = -0.27;
-                p.shading.shadow = 1.12;
                 p.shading.sparks = 0.22;
             }
             3 => {
                 p.shading.sparks = 0.;
-                p.shading.shadow = 0.8;
-            }
-            4 | 5 => {
-                p.shading.glow = 1.22;
             }
             _ => {}
         }
@@ -240,13 +231,10 @@ impl Project {
                 p.fx.gain[0] = 0.40;
                 p.fx.scale[0] = 0.55;
                 p.fx.fan = 0.87;
-                p.fx.trail = 1.04;
                 p.curves[1] =
-                    Track::shape(&[(0, 62), (10, 87), (19, 116), (26, 73), (34, 12), (46, 4)]);
+                    Track::shape(&[(0, 62), (10, 87), (19, 116), (26, 73), (34, 28), (53, 0)]);
                 p.curves[4] = Track::shape(&[(0, 64), (5, 94), (10, 154), (17, 42), (28, 24)]);
-                p.fx.radius = 0.97;
                 p.fx.intensity = 0.23;
-                p.fx.size = 0.94;
                 p.curves[0] =
                     Track::shape(&[(0, 99), (5, 91), (11, 74), (16, 93), (22, 80), (28, 42)]);
             }
@@ -261,7 +249,7 @@ impl Project {
                     (22, 83),
                     (34, 38),
                     (48, 9),
-                    (72, 6),
+                    (53, 0),
                 ]);
                 p.curves[16] = Track::shape(&[(0, 111), (20, 108), (50, 68), (92, 41)]);
             }
@@ -678,11 +666,32 @@ mod tests {
     fn base_art_direction() {
         let saved: Project = serde_json::from_str(include_str!("orange.json")).unwrap();
         assert_eq!(Project::default(), saved);
-        assert_eq!(saved.seed, 297);
-        assert_eq!(saved.fx.stage(1), (10, 0.87, 0.77));
+        assert_eq!(saved.seed, 558397);
+        assert_eq!(saved.curves[1].percent(53), 0);
+        assert_eq!(saved.curves[38].percent(25), 33);
+        assert_eq!(saved.fx.enabled, [false, false]);
+        assert_eq!(saved.fx.stage(1), (10, 0., 0.77));
         assert_eq!(saved.curves[0].percent(12), 118);
         for n in 1..PRESETS.len() {
             let p = Project::preset(n);
+            assert_eq!(
+                (
+                    p.fx.size,
+                    p.fx.trail,
+                    p.shading.shadow,
+                    p.shading.glow,
+                    p.shading.sun,
+                    p.scatter
+                ),
+                (
+                    saved.fx.size,
+                    saved.fx.trail,
+                    saved.shading.shadow,
+                    saved.shading.glow,
+                    saved.shading.sun,
+                    saved.scatter
+                )
+            );
             assert_eq!(
                 (p.grid, p.size, p.frames, p.fps, p.elevation, p.yaw),
                 (
@@ -727,6 +736,7 @@ mod tests {
         p.shading.warmth = 8.;
         p.shading.breakup = 10.;
         p.shading.billows = 10.;
+
         p.fx.size = 15.;
         p.fx.duration = 180;
         p.fx.gain = [8., 8.];
@@ -757,7 +767,7 @@ mod tests {
         assert!(p.valid());
         let loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(p, loaded);
-        assert_eq!(loaded.evaluated(MAX_FRAMES - 1).fx.size, 1.4);
+        assert_eq!(loaded.evaluated(MAX_FRAMES - 1).fx.size, 2.8);
         p.resize(8);
         assert_eq!(p.fx.delay, [5, 6]);
         assert!(p.valid());

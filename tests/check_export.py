@@ -1,8 +1,10 @@
 """Run with Python and Pillow after oreofx-studio.exe --test."""
+import json
 from pathlib import Path
 from PIL import Image, ImageChops
 
 base = Path("test-output")
+assert json.loads((base / "FX_01.json").read_bytes()) == json.loads(Path("src/orange.json").read_bytes())
 sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
 assert len(list(sequence.glob("*.png"))) == 6
 for k in range(6):
@@ -32,7 +34,9 @@ for k in range(6):
                 cooling[i] = (sum(red.histogram()[128:]), sum(alpha.histogram()[64:]))
             if i == 9:
                 assert sum(bool(x) for x in alpha.histogram()) > 180
-        assert active[0] == 0 and 65 <= active[-1] < 95
+        assert active == list(range(len(active))) and 46 <= active[-1] <= 52, (k, active)
+        if k == 0:
+            assert active[-1] == 52, "orange smoke fades to zero on frame 53"
         if cooling:
             bright, mixed, embers, smoke = (cooling[i] for i in (9, 16, 24, 34))
             assert bright[0] > mixed[0] > embers[0], (k, cooling)

@@ -10,7 +10,6 @@ mod render_test;
 mod sequence;
 mod sparks;
 mod worker;
-use project::Project;
 use std::path::PathBuf;
 fn main() {
     let log = std::env::temp_dir().join("OreoFX-Studio.log");
@@ -41,10 +40,12 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let p = if let Some(file) = args.get(1).filter(|s| s.ends_with(".json")) {
-        editor::load_project(std::path::Path::new(file))?
+    let explicit = if let Some(file) = args.get(1).filter(|s| s.to_lowercase().ends_with(".json")) {
+        let file = std::path::absolute(file).map_err(|e| e.to_string())?;
+        let p = editor::load_project(&file)?;
+        Some((file, p))
     } else {
-        Project::default()
+        None
     };
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size(if args.iter().any(|s| s == "--compact") {
@@ -63,9 +64,15 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  0.8.0",
+        "Oreo FX Studio  ·  0.8.1",
         opts,
-        Box::new(move |cc| Ok(Box::new(editor::Editor::new(&cc.egui_ctx, shot, p)))),
+        Box::new(move |cc| {
+            Ok(Box::new(editor::Editor::launch(
+                &cc.egui_ctx,
+                shot,
+                explicit,
+            )))
+        }),
     )
     .map_err(|e| e.to_string())
 }

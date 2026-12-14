@@ -40,35 +40,36 @@ pub fn run() -> Result<(), String> {
             start.elapsed()
         ));
         if k == 0 {
+            gpu.prepare(&p, 22);
+            for i in 0..32 {
+                gpu.frame(&p, i, 0)?;
+            }
             let mut test = p.clone();
             let t = std::time::Instant::now();
-            assert_eq!(gpu.cached_frames(&test), p.frames);
-            let cached = gpu.frame(&test, 72, 512)?;
+            assert_eq!(gpu.cached_frames(&test), 32);
+            let cached = gpu.frame(&test, 22, 512)?;
             let cached_time = t.elapsed();
             test.shading.sun = 70.;
             test.yaw = 45.;
             test.shading.billows = 1.4;
-            assert_eq!(gpu.cached_frames(&test), p.frames);
-            assert_ne!(gpu.frame(&test, 72, 512)?, cached);
+            assert_eq!(gpu.cached_frames(&test), 32);
+            assert_ne!(gpu.frame(&test, 22, 512)?, cached);
             test = p.clone();
             test.wind = 0.3;
             assert_eq!(gpu.cached_frames(&test), 0);
             gpu.clear_cache();
             let cold = std::time::Instant::now();
-            for i in 0..72 {
+            for i in 0..22 {
                 gpu.frame(&p, i, 0)?;
             }
-            let recalculated = gpu.frame(&p, 72, 512)?;
+            let recalculated = gpu.frame(&p, 22, 512)?;
             assert_eq!(cached, recalculated, "cached and recomputed frames differ");
             log.push_str(&format!(
-                "Frame 72: from reset {:?}, cached {:?}\n",
+                "Frame 22: from reset {:?}, cached {:?}\n",
                 cold.elapsed(),
                 cached_time
             ));
-            gpu.prepare(&p, 0);
-            for i in 0..16 {
-                gpu.frame(&p, i, 0)?;
-            }
+
             for layer in 0..5 {
                 let mut trial = p.clone();
                 trial.fx.wave = layer == 4;
@@ -87,9 +88,10 @@ pub fn run() -> Result<(), String> {
             ring.shading.show_smoke = false;
             ring.shading.show_sparks = false;
             ring.curves[5] = crate::animation::Track::shape(&[(6, 0), (9, 180)]);
-            assert_eq!(gpu.cached_frames(&ring), 16);
+            assert_eq!(gpu.cached_frames(&ring), 23);
             assert!(gpu.frame(&ring, 6, 512)?.iter().all(|x| *x == 0));
             assert!(gpu.frame(&ring, 9, 512)?.chunks_exact(4).any(|x| x[3] > 80));
+            gpu.clear_cache();
             let mut single = p.clone();
             single.fx.enabled = [false; 2];
             single.shading.show_sparks = false;
@@ -151,12 +153,12 @@ pub fn run() -> Result<(), String> {
             let cancelled = dir.join("canceled-seq");
             assert!(output::render(&gpu, &p, &cancelled, Format::Sequence, |i, _| i < 2).is_err());
             assert!(!cancelled.exists());
-            p.zoom = 2.0;
+            p.zoom = 3.0;
             assert!(output::render(
                 &gpu,
                 &p,
                 &dir.join("cut.png"),
-                Format::Still(34),
+                Format::Still(16),
                 |_, _| true
             )?);
             for w in SIZES {
@@ -177,6 +179,17 @@ pub fn run() -> Result<(), String> {
     // Cross the snapshot ring several times, including a burst beyond u8 frame indices.
     let mut long = Project::preset(4);
     long.resize(320);
+    long.curves[1] = crate::animation::Track::shape(&[
+        (0, 63),
+        (12, 88),
+        (53, 0),
+        (71, 0),
+        (82, 86),
+        (125, 0),
+        (260, 0),
+        (275, 86),
+        (310, 0),
+    ]);
     long.size = 256;
     long.fx.delay = [72, 262];
     long.curves[0] = crate::animation::Track::shape(&[(0, 100), (240, 65), (268, 140), (300, 85)]);
