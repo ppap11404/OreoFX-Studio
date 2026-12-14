@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "0.6.0"
+$version = "0.7.0"
 $name = "OreoFX-Studio-v$version-win64"
 $root = Join-Path $PSScriptRoot "dist/$name"
 $exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"

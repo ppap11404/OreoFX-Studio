@@ -1,9 +1,11 @@
 use super::*;
-use crate::animation::{Ease, NAMES, SIM, Track};
+use crate::animation::{Ease, KEY_MAX, NAMES, SIM, Track};
 
 #[derive(Default)]
 pub(super) struct CurveEditor {
     pub open: bool,
+    pub(super) wide: bool,
+    pub(super) dragging_wide: bool,
     pub focus: Option<usize>,
     pub channel: usize,
     pub(super) drag: Option<usize>,
@@ -49,7 +51,7 @@ impl Editor {
             let mut v = t.sample(frame as f32).round() as u16;
             let mut ease = t.ease(frame);
             let change = ui
-                .add(DragValue::new(&mut v).range(0..=200).suffix(" %"))
+                .add(DragValue::new(&mut v).range(0..=KEY_MAX).suffix(" %"))
                 .on_hover_text("修改数值会在当前帧写入关键帧")
                 .changed();
             if ui
@@ -127,10 +129,15 @@ impl Editor {
         {
             self.curve.graph = Some(r);
         }
+        let wide = self.curve.wide
+            || (self.curve.drag.is_some() && self.curve.dragging_wide)
+            || t.frames().any(|i| t.percent(i) > 200);
+        let top = if wide { KEY_MAX as f32 } else { 200. };
+        self.curve.dragging_wide = wide;
         let point = |frame: f32, v: f32| {
             pos2(
                 r.left() + r.width() * (frame - start as f32) / span as f32,
-                r.bottom() - r.height() * v / 200.,
+                r.bottom() - r.height() * v / top,
             )
         };
         let key = |i: usize| point(i as f32, t.percent(i) as f32);
@@ -147,7 +154,11 @@ impl Editor {
         };
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 5, BASE);
-        for v in [0, 50, 100, 150, 200] {
+        for v in if wide {
+            [0, 100, 400, 700, KEY_MAX]
+        } else {
+            [0, 50, 100, 150, 200]
+        } {
             let y = point(0., v as f32).y;
             painter.hline(
                 r.x_range(),
@@ -171,10 +182,12 @@ impl Editor {
                 );
             }
         }
-        let step = [1, 2, 5, 10, 15, 20, 25, 30, 50, 100, 200, 250, 500]
-            .into_iter()
-            .find(|&n| n as f32 * r.width() / span as f32 >= 54.)
-            .unwrap_or(500);
+        let step = [
+            1, 2, 5, 10, 15, 20, 25, 30, 50, 100, 200, 250, 500, 1000, 2000, 5000,
+        ]
+        .into_iter()
+        .find(|&n| n as f32 * r.width() / span as f32 >= 54.)
+        .unwrap_or(5000);
         for i in (start..last)
             .step_by(step)
             .filter(|&i| i == start || last - i > step / 2)
@@ -208,10 +221,12 @@ impl Editor {
             }
         }
         let mut points = Vec::new();
-        for k in start * 4..=last * 4 {
+        // Sample short segments densely. Long views only need one point per frame plus keys.
+        let stride = if span > 2000 { 4 } else { 1 };
+        for k in (start * 4..=last * 4).step_by(stride) {
             let f = k as f32 * 0.25;
             if k % 4 == 0 && k > 0 && t.has(k / 4) {
-                points.push(point(f, t.sample(f - 0.001)));
+                points.push(point(f, t.sample(f - 0.002)));
             }
             points.push(point(f, t.sample(f)));
         }
@@ -230,7 +245,7 @@ impl Editor {
         for (a, b) in [(start, self.p.first), (self.p.last, last)] {
             if a < b {
                 painter.rect_filled(
-                    Rect::from_two_pos(point(a as f32, 0.), point(b as f32, 200.)),
+                    Rect::from_two_pos(point(a as f32, 0.), point(b as f32, top)),
                     0,
                     Color32::from_black_alpha(149),
                 );
@@ -250,8 +265,8 @@ impl Editor {
             let f = (start + ((pos.x - r.left()) / r.width() * span as f32).round() as usize)
                 .min(last)
                 .clamp(self.p.first, self.p.last);
-            let v = ((r.bottom() - pos.y) / r.height() * 200.)
-                .clamp(0., 200.)
+            let v = ((r.bottom() - pos.y) / r.height() * top)
+                .clamp(0., top)
                 .round() as u16;
             if response.double_clicked() {
                 self.playing = false;
@@ -299,17 +314,19 @@ impl Editor {
             "已选关键帧 · 右侧橙色参数滑块直接改这一键，收起曲线可调基础值"
         } else {
             match channel {
-                13 | 21 => "0% 至 200% 对应角度偏移 −180° 至 +180°",
-                23 => "100% 为原俯角，偏移范围为 ±90°",
-                24 => "100% 为原位置，偏移范围为 ±0.5",
+                13 | 21 => "100% 为原角度，每增减 100% 偏移 180°",
+                23 => "每增减 100% 偏移 90°",
+                24 => "每增减 100% 偏移 0.5",
                 28..=31 => "曲线调节所选颜色的亮度，100% 为右侧原色",
-                19 => "0% 至 200% 对应侧风偏移 −1 至 +1",
+                19 => "100% 为原侧风，每增减 100% 偏移 1",
                 SIM => "100% 为原始喷发量，仅在各段喷发期间生效",
-                12 | 15 | 17 | 18 => "100% 为右侧基础值，极端数值会限制在可用范围内",
-                _ => "100% 为右侧基础值，0% 为零，200% 为两倍",
+                12 | 15 | 20 | 27 | 35 | 37 => "100% 为右侧基础值，过低的倍率会保留最小值",
+                _ => "100% 为右侧基础值，200% 为两倍，1000% 为十倍",
             }
         };
         ui.horizontal(|ui| {
+            ui.toggle_value(&mut self.curve.wide, "1000%")
+                .on_hover_text("展开纵轴至 1000%，有关键帧超过 200% 时自动展开");
             ui.label(
                 RichText::new("双击加键   ·   拖点改时间和数值   ·   右击删键   ·   拖空白定位")
                     .size(12.)

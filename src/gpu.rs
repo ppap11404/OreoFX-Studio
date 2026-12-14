@@ -6,14 +6,15 @@ use wgpu::*;
 // Even size preserves the solver's ping-pong parity on wrap.
 pub fn cache_slots(grid: u32) -> usize {
     match grid {
-        320 => 24,
-        256 => 64,
+        320 => 12,
+        256 => 32,
+        192 => 48,
         _ => 96,
     }
 }
 pub fn memory_gib(grid: u32) -> f32 {
-    // Six RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
-    ((60 + cache_slots(grid) * 4) as f64 * (grid as f64).powi(3) / 1073741824. + 0.05) as f32
+    // Eight RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
+    ((76 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.05) as f32
 }
 const MAX: u64 = 1024 * 1024 * 4;
 
@@ -127,6 +128,7 @@ impl Gpu {
         let vel = flow();
         let tmp = flow();
         let inks = [flow(), flow()];
+        let history = [flow(), flow()];
         let predicted = flow();
         let transported = flow();
         let volume_noise = tex(128, TextureFormat::Rgba8Unorm);
@@ -181,6 +183,8 @@ impl Gpu {
                     (5, T(&inks[1 - i])),
                     (14, T(&predicted)),
                     (16, T(&transported)),
+                    (17, T(&history[i])),
+                    (18, T(&history[1 - i])),
                     (10, T(&volume_noise)),
                     (11, S(&repeat)),
                 ],
@@ -217,9 +221,15 @@ impl Gpu {
         let mut render = Vec::new();
         for i in 0..cache_slots(grid) {
             let sample = tex(grid, TextureFormat::Rgba8Unorm);
+            let motion = tex(grid, TextureFormat::Rgba8Unorm);
             capture.push(kernel(
                 "snapshot",
-                &[(3, T(&inks[1 - i % 2])), (9, T(&sample))],
+                &[
+                    (3, T(&inks[1 - i % 2])),
+                    (9, T(&sample)),
+                    (17, T(&history[1 - i % 2])),
+                    (19, T(&motion)),
+                ],
             ));
             render.push(kernel(
                 "render",
@@ -227,6 +237,7 @@ impl Gpu {
                     (0, uniform.as_entire_binding()),
                     (1, S(&sampler)),
                     (3, T(&sample)),
+                    (17, T(&motion)),
                     (10, T(&volume_noise)),
                     (11, S(&repeat)),
                     (12, lighting.as_entire_binding()),

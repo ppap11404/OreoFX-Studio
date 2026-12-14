@@ -7,7 +7,7 @@ fn legacy_grid() -> u32 {
     192
 }
 pub const DEFAULT_FRAMES: usize = 96;
-pub const MAX_FRAMES: usize = 4096;
+pub const MAX_FRAMES: usize = 20480;
 fn legacy_frames() -> usize {
     60
 }
@@ -117,7 +117,7 @@ impl Default for Project {
 impl Project {
     pub fn preset(n: usize) -> Self {
         let mut p = Self {
-            version: 6,
+            version: 7,
             grid: DEFAULT_GRID,
             frames: DEFAULT_FRAMES,
             vortex: 1.,
@@ -154,21 +154,23 @@ impl Project {
                 p.spikes = 1.;
                 p.spread = 0.94;
                 p.zoom = 0.90;
-                p.offset = -0.077;
+                p.offset = -0.17;
                 p.lift = 0.49;
-                p.smoke = 0.58;
+                p.smoke = 0.82;
                 p.fire = 1.33;
-                p.curl = 0.75;
+                p.curl = 1.14;
+                p.vortex = 1.16;
+                p.detail = 1.10;
                 p.flame = [255, 111, 29];
                 p.ash = [83, 79, 77];
             }
             2 => {
                 p.seed = 136;
-                p.fire = 0.71;
-                p.lift = 1.07;
+                p.fire = 0.87;
+                p.lift = 1.56;
                 p.ash = [73, 70, 71];
                 p.smoke = 1.35;
-                p.decay = 0.75;
+                p.decay = 0.96;
                 p.curl = 1.25;
             }
             3 => {
@@ -209,16 +211,20 @@ impl Project {
         p.shading = Shading::for_color(p.flame);
         match n {
             1 => {
-                p.shading.sparks = 1.02;
-                p.shading.glow = 0.90;
+                p.shading.sparks = 0.81;
+                p.shading.breakup = 1.14;
+                p.shading.glow = 1.06;
                 p.shading.warmth = 1.11;
-                p.shading.core = [255, 221, 144];
+                p.shading.core = [255, 209, 131];
                 p.shading.ember = [181, 37, 7];
             }
             2 => {
-                p.shading.billows = 0.98;
-                p.zoom = 0.91;
-                p.offset = -0.085;
+                p.shading.billows = 1.17;
+                p.detail = 1.09;
+                p.spikes = 0.21;
+                p.shading.breakup = 1.19;
+                p.zoom = 0.74;
+                p.offset = -0.27;
                 p.shading.shadow = 0.84;
                 p.shading.sparks = 0.22;
             }
@@ -243,19 +249,29 @@ impl Project {
             }
             1 => {
                 p.fx.fan = 0.87;
-                p.fx.trail = 1.25;
-                p.curves[1] = Track::shape(&[(0, 60), (10, 74), (19, 105), (32, 116)]);
+                p.fx.trail = 1.04;
+                p.curves[1] =
+                    Track::shape(&[(0, 62), (10, 89), (19, 120), (26, 110), (36, 61), (52, 34)]);
                 p.curves[4] = Track::shape(&[(0, 64), (5, 94), (10, 154), (17, 42), (28, 24)]);
                 p.fx.radius = 0.97;
-                p.fx.intensity = 0.39;
+                p.fx.intensity = 0.24;
                 p.fx.size = 0.94;
                 p.curves[0] =
-                    Track::shape(&[(0, 93), (5, 82), (11, 93), (16, 106), (22, 77), (28, 51)]);
+                    Track::shape(&[(0, 89), (5, 88), (11, 79), (16, 101), (22, 84), (28, 49)]);
             }
             2 => {
-                p.curves[0] = Track::shape(&[(0, 118), (6, 168), (12, 144), (17, 108), (24, 56)]);
+                p.curves[0] =
+                    Track::shape(&[(0, 135), (6, 200), (10, 198), (14, 152), (17, 91), (22, 45)]);
                 p.curves[38] = Track::shape(&[(0, 62), (15, 126), (31, 102), (67, 48)]);
-                p.curves[1] = Track::shape(&[(0, 96), (22, 90), (39, 64), (72, 38)]);
+                p.curves[1] = Track::shape(&[
+                    (0, 41),
+                    (10, 42),
+                    (17, 90),
+                    (22, 83),
+                    (34, 57),
+                    (48, 16),
+                    (72, 11),
+                ]);
                 p.curves[16] = Track::shape(&[(0, 111), (20, 108), (50, 68), (92, 41)]);
             }
             3 => {
@@ -313,6 +329,9 @@ impl Project {
             self.grid = legacy_grid();
             self.version = 6;
         }
+        if self.version == 6 {
+            self.version = 7;
+        }
         self
     }
     pub fn resize(&mut self, n: usize) {
@@ -329,7 +348,8 @@ impl Project {
         match self.frames {
             0..=256 => 512,
             257..=1024 => 256,
-            _ => 128,
+            1025..=4096 => 128,
+            _ => 64,
         }
     }
     pub fn same_simulation(&self, b: &Self) -> bool {
@@ -357,42 +377,42 @@ impl Project {
                 .all(|(i, (a, b))| !crate::animation::simulation(i) || a == b)
     }
     pub fn valid(&self) -> bool {
-        self.version == 6
+        self.version == 7
             && GRIDS.contains(&self.grid)
             && self.curves.len() == crate::animation::NAMES.len()
             && (8..=MAX_FRAMES).contains(&self.frames)
             && self.fx.delay[1] < self.frames - 1
-            && (0.0..=2.).contains(&self.vortex)
-            && (0.0..=2.).contains(&self.emission)
+            && (0.0..=10.).contains(&self.vortex)
+            && (0.0..=10.).contains(&self.emission)
             && self.fx.valid()
             && self.preset < PRESETS.len()
             && self.seed <= 999999
             && self.first < self.last
             && self.last < self.frames
             && SIZES.contains(&self.size)
-            && (6..=60).contains(&self.fps)
+            && (1..=300).contains(&self.fps)
             && [
-                (self.shading.warmth, 0.5, 1.6),
-                (self.shading.glow, 0., 2.),
-                (self.shading.breakup, 0., 2.),
-                (self.shading.billows, 0., 2.),
-                (self.shading.shadow, 0., 2.),
-                (self.shading.sun, -180., 180.),
-                (self.shading.sparks, 0., 2.),
-                (self.spread, 0.5, 1.4),
-                (self.lift, 0., 1.6),
-                (self.curl, 0., 2.),
-                (self.spikes, 0., 1.),
-                (self.wind, -1., 1.),
-                (self.fire, 0., 1.6),
-                (self.smoke, 0., 2.),
-                (self.decay, 0.5, 1.6),
-                (self.detail, 0., 1.8),
-                (self.light, 0.2, 2.),
-                (self.yaw, -180., 180.),
-                (self.elevation, 0., 90.),
-                (self.zoom, 0.5, 2.0),
-                (self.offset, -0.5, 0.5),
+                (self.shading.warmth, 0.1, 8.),
+                (self.shading.glow, 0., 10.),
+                (self.shading.breakup, 0., 10.),
+                (self.shading.billows, 0., 10.),
+                (self.shading.shadow, 0., 10.),
+                (self.shading.sun, -900., 900.),
+                (self.shading.sparks, 0., 10.),
+                (self.spread, 0.1, 7.),
+                (self.lift, 0., 8.),
+                (self.curl, 0., 10.),
+                (self.spikes, 0., 5.),
+                (self.wind, -5., 5.),
+                (self.fire, 0., 8.),
+                (self.smoke, 0., 10.),
+                (self.decay, 0.1, 8.),
+                (self.detail, 0., 9.),
+                (self.light, 0.04, 10.),
+                (self.yaw, -900., 900.),
+                (self.elevation, 0., 450.),
+                (self.zoom, 0.1, 10.),
+                (self.offset, -2.5, 2.5),
             ]
             .iter()
             .all(|(x, a, b)| (*a..=*b).contains(x))
@@ -476,6 +496,9 @@ impl Project {
             seed ^= seed << 5;
             (seed >> 8) as f32 / 16777216.
         };
+        // Keep source widths positive even for animated values above 100%.
+        let excess = (self.spikes - 1.).max(0.);
+        let taper = self.spikes.min(1.) + excess / (1. + excess * 1.5);
         for j in 0..28 {
             let a = rand() * std::f32::consts::TAU + j as f32 * 2.4;
             let branch = j >= 13;
@@ -494,18 +517,12 @@ impl Project {
             } else {
                 0.24 + 0.5 * rand()
             };
-            let length = self.spread
-                * s
-                * (if branch {
-                    0.52 + 0.42 * self.spikes
-                } else {
-                    0.56
-                });
+            let length = self.spread * s * (if branch { 0.52 + 0.42 * taper } else { 0.56 });
             let mut dir = [a.cos() * r, y, a.sin() * r];
             let rad = if branch {
-                (0.046 + rand() * 0.051) * (1.12 - self.spikes * 0.44)
+                (0.046 + rand() * 0.051) * (1.12 - taper * 0.44)
             } else {
-                (0.11 + rand() * 0.092) * (1. - self.spikes * 0.48)
+                (0.11 + rand() * 0.092) * (1. - taper * 0.48)
             };
             let (length, rad) = if self.preset == 1 {
                 let k = j % 7;
@@ -516,15 +533,15 @@ impl Project {
                 let xy = (1. - z * z).sqrt();
                 dir = [lean.sin() * xy, lean.cos() * xy, z];
                 let strength = [0.55f32, 0.95, 1.04, 1.01, 1.00, 0.68, 0.54][k];
-                let scale = if j < 7 { 1. } else { 0.70 + rand() * 0.40 };
+                let scale = if j < 7 { 1. } else { 0.57 + rand() * 0.61 };
                 (
-                    strength * self.spread * scale * (0.6 + 0.4 * self.spikes),
+                    strength * self.spread * scale * (0.6 + 0.4 * taper),
                     if j < 7 {
-                        0.062 + 0.020 * rand()
+                        0.047 + 0.020 * rand()
                     } else if j < 14 {
                         0.051
                     } else {
-                        0.025 + rand() * 0.027
+                        0.026 + rand() * 0.037
                     },
                 )
             } else {
@@ -541,7 +558,7 @@ impl Project {
             data.push([dir[0] * d, -0.36 + dir[1] * d, dir[2] * d, radius]);
             let speed = length * 0.056 * (-0.14 * t).exp();
             let weight = if branch {
-                (0.3 + self.spikes * 0.82) * (0.7 + rand() * 0.52)
+                (0.3 + taper * 0.82) * (0.7 + rand() * 0.52)
             } else {
                 0.86 + rand() * 0.44
             };
@@ -575,33 +592,57 @@ mod tests {
         assert!(a.same_simulation(&b));
         b.curl = 0.7;
         assert!(!a.same_simulation(&b));
-        b.shading.shadow = 3.0;
+        b.shading.shadow = 10.01;
         assert!(!b.valid());
     }
     #[test]
-    fn legacy() {
-        let a = Project::preset(4);
-        let mut raw = serde_json::to_value(&a).unwrap();
-        raw["version"] = 2.into();
-        raw.as_object_mut().unwrap().remove("shading");
-        let b = serde_json::from_value::<Project>(raw).unwrap().upgrade();
-        assert_eq!(b.version, 6);
-        assert_eq!(b.grid, 192);
-        assert!(b.valid());
-        assert_eq!(a.flame, b.flame);
-        assert_eq!(b.shading.sparks, 0.);
+    fn expanded_parameters() {
+        let mut p = Project::preset(0);
+        p.fire = 8.;
+        p.smoke = 10.;
+        p.vortex = 10.;
+        p.detail = 9.;
+        p.spikes = 5.;
+        p.curl = 10.;
+        p.wind = -5.;
+        p.zoom = 10.;
+        p.offset = -2.5;
+        p.elevation = 450.;
+        p.yaw = 900.;
+        p.shading.warmth = 8.;
+        p.shading.breakup = 10.;
+        p.shading.billows = 10.;
+        p.fx.size = 15.;
+        p.fx.duration = 180;
+        p.fx.gain = [8., 8.];
+        p.fx.scale = [6., 6.];
+        p.fps = 300;
+        for track in &mut p.curves {
+            *track = Track::shape(&[(0, 100), (12, 1000)]);
+        }
+        assert!(p.valid());
+        let loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(loaded, p);
+        let q = loaded.evaluated(12);
+        assert_eq!(q.fire, 80.);
+        assert_eq!(q.fx.duration, 1800);
+        let data = q.uniforms(12, 512);
+        assert!(data.iter().flatten().all(|v| v.is_finite()));
+        assert!((12..68).step_by(2).all(|i| data[i][3] > 0.));
+        p.fire = 8.01;
+        assert!(!p.valid());
     }
     #[test]
     fn dynamic_length() {
         let mut p = Project::preset(4);
         p.resize(MAX_FRAMES);
-        assert_eq!(p.last, 4095);
+        assert_eq!(p.last, MAX_FRAMES - 1);
         p.fx.delay = [170, 4078];
-        p.curves[25] = Track::shape(&[(1200, 65), (4095, 140)]);
+        p.curves[25] = Track::shape(&[(1200, 65), (MAX_FRAMES - 1, 140)]);
         assert!(p.valid());
         let loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(p, loaded);
-        assert_eq!(loaded.evaluated(4095).fx.size, 1.4);
+        assert_eq!(loaded.evaluated(MAX_FRAMES - 1).fx.size, 1.4);
         p.resize(8);
         assert_eq!(p.fx.delay, [5, 6]);
         assert!(p.valid());
@@ -611,8 +652,8 @@ mod tests {
         p.resize(200);
         assert_eq!((p.first, p.last), (12, 123));
         p.resize(MAX_FRAMES);
-        assert_eq!(p.curves[25].percent(4095), 140);
-        p.frames = 4097;
+        assert_eq!(p.curves[25].percent(MAX_FRAMES - 1), 140);
+        p.frames = MAX_FRAMES + 1;
         assert!(!p.valid());
     }
     #[test]

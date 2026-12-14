@@ -25,7 +25,7 @@ impl TryFrom<Vec<Key>> for Track {
         keys.sort_by_key(|k| k.frame);
         if keys
             .iter()
-            .any(|k| k.frame >= MAX_FRAMES || k.percent > 200)
+            .any(|k| k.frame >= MAX_FRAMES || k.percent > KEY_MAX)
             || keys.windows(2).any(|pair| pair[0].frame == pair[1].frame)
         {
             return Err("关键帧越界或重复".into());
@@ -51,7 +51,7 @@ impl Track {
     pub fn set(&mut self, f: usize, v: u16, ease: Ease) {
         let key = Key {
             frame: f,
-            percent: v.min(200),
+            percent: v.min(KEY_MAX),
             ease,
         };
         match self.lookup(f) {
@@ -96,6 +96,7 @@ impl Track {
         t
     }
 }
+pub const KEY_MAX: u16 = 1000;
 pub const NAMES: [&str; 39] = [
     "火光",
     "烟量",
@@ -153,7 +154,7 @@ pub struct Effects {
     pub intensity: f32,
     pub radius: f32,
     pub width: f32,
-    pub duration: u8,
+    pub duration: u16,
     pub fan: f32,
     pub size: f32,
     pub trail: f32,
@@ -184,19 +185,19 @@ impl Default for Effects {
 }
 impl Effects {
     pub fn valid(&self) -> bool {
-        (5..=36).contains(&self.duration)
+        (1..=180).contains(&self.duration)
             && (3..MAX_FRAMES - 1).contains(&self.delay[0])
             && (self.delay[0] + 1..MAX_FRAMES).contains(&self.delay[1])
-            && self.gain.iter().all(|v| (0.01..=1.6).contains(v))
-            && self.scale.iter().all(|v| (0.3..=1.2).contains(v))
+            && self.gain.iter().all(|v| (0.01..=8.).contains(v))
+            && self.scale.iter().all(|v| (0.06..=6.).contains(v))
             && [
-                (self.intensity, 0., 2.),
-                (self.radius, 0.2, 1.3),
-                (self.width, 0.25, 3.),
-                (self.fan, 0.25, 1.2),
-                (self.size, 0.3, 3.),
-                (self.trail, 0., 3.),
-                (self.gravity, 0., 3.),
+                (self.intensity, 0., 10.),
+                (self.radius, 0.04, 6.5),
+                (self.width, 0.05, 15.),
+                (self.fan, 0.05, 6.),
+                (self.size, 0.06, 15.),
+                (self.trail, 0., 15.),
+                (self.gravity, 0., 15.),
             ]
             .iter()
             .all(|&(v, a, b)| (a..=b).contains(&v))
@@ -235,29 +236,29 @@ impl Project {
         p.light *= k(11);
         p.zoom = (p.zoom * k(12)).max(0.1);
         p.yaw += (k(13) - 1.) * 180.;
-        p.spread = (p.spread * k(15)).clamp(0.1, 1.65);
+        p.spread = (p.spread * k(15)).max(0.02);
         p.lift *= k(16);
-        p.curl = (p.curl * k(17)).min(2.5);
-        p.spikes = (p.spikes * k(18)).min(1.);
-        p.wind = (p.wind + (k(19) - 1.)).clamp(-1., 1.);
-        p.shading.warmth = (p.shading.warmth * k(20)).clamp(0.25, 2.);
+        p.curl *= k(17);
+        p.spikes *= k(18);
+        p.wind += k(19) - 1.;
+        p.shading.warmth = (p.shading.warmth * k(20)).max(0.05);
         p.shading.sun += (k(21) - 1.) * 180.;
         p.shading.shadow *= k(22);
-        p.elevation = (p.elevation + (k(23) - 1.) * 90.).clamp(0., 90.);
+        p.elevation = (p.elevation + (k(23) - 1.) * 90.).max(0.);
         p.offset += (k(24) - 1.) * 0.5;
         p.fx.size *= k(25);
         p.fx.gravity *= k(26);
-        p.fx.duration = (p.fx.duration as f32 * k(27)).round().max(1.) as u8;
+        p.fx.duration = (p.fx.duration as f32 * k(27)).round().max(1.) as u16;
         let tint = |c: [u8; 3], i| c.map(|v| (v as f32 * k(i)).round() as u8);
         p.shading.ember = tint(p.shading.ember, 28);
         p.flame = tint(p.flame, 29);
         p.shading.core = tint(p.shading.core, 30);
         p.ash = tint(p.ash, 31);
         p.decay *= k(32);
-        p.fx.fan = (p.fx.fan * k(33)).min(1.5);
+        p.fx.fan *= k(33);
         for n in 0..2 {
             p.fx.gain[n] *= k(34 + 2 * n);
-            p.fx.scale[n] = (p.fx.scale[n] * k(35 + 2 * n)).clamp(0.05, 1.4);
+            p.fx.scale[n] = (p.fx.scale[n] * k(35 + 2 * n)).max(0.01);
         }
         p.vortex *= k(38);
         p
@@ -287,9 +288,9 @@ mod tests {
         let raw = serde_json::to_string(&t).unwrap();
         assert_eq!(t, serde_json::from_str(&raw).unwrap());
         for bad in [
-            raw.replace("28", "4096"),
+            raw.replace("28,", &format!("{MAX_FRAMES},")),
             raw.replace("28,", "20,"),
-            raw.replace("200", "201"),
+            raw.replace("200", "1001"),
         ] {
             assert!(serde_json::from_str::<Track>(&bad).is_err());
         }

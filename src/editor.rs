@@ -99,7 +99,7 @@ impl Controls<'_> {
     fn keyed(&self, i: usize) -> bool {
         self.paused && self.curve.open && self.curve.channel == i && self.tracks[i].has(self.frame)
     }
-    // Keep the horizontal range identical to the graph, including offset channels.
+    // Edit the full range even when the graph is zoomed in vertically.
     fn edit_key(&mut self, ui: &mut Ui, i: usize, label: &str) {
         let t = &mut self.tracks[i];
         let f = self.frame;
@@ -110,7 +110,7 @@ impl Controls<'_> {
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 68.).max(30.);
         let response = ui
-            .add(Slider::new(&mut value, 0..=200).suffix("%"))
+            .add(Slider::new(&mut value, 0..=crate::animation::KEY_MAX).suffix("%"))
             .on_hover_text(format!("编辑第 {f} 帧的曲线值。收起曲线后可调整基础值。"));
         if response.changed() {
             t.set(f, value, t.ease(f));
@@ -526,7 +526,7 @@ impl Editor {
             let mut n = self.p.frames;
             if ui
                 .add(DragValue::new(&mut n).range(8..=MAX_FRAMES))
-                .on_hover_text("8 至 4096 帧，缩短时间轴会保留范围外的关键帧")
+                .on_hover_text("8 至 20480 帧，缩短时间轴会保留范围外的关键帧")
                 .changed()
             {
                 self.p.resize(n);
@@ -573,18 +573,18 @@ impl Editor {
         };
         if self.tab == 0 {
             title(ui, "火焰与余烬");
-            controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 1.6);
-            controls.slider(ui, 20, "余热时长", &mut self.p.shading.warmth, 0.5, 1.6);
-            controls.slider(ui, 8, "火舌破碎", &mut self.p.shading.breakup, 0., 2.);
-            controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 2.);
-            controls.slider(ui, 3, "火星数量", &mut self.p.shading.sparks, 0., 2.);
+            controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 8.);
+            controls.slider(ui, 20, "余热时长", &mut self.p.shading.warmth, 0.1, 8.);
+            controls.slider(ui, 8, "火舌破碎", &mut self.p.shading.breakup, 0., 10.);
+            controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 10.);
+            controls.slider(ui, 3, "火星数量", &mut self.p.shading.sparks, 0., 10.);
             ui.separator();
             title(ui, "烟团层次");
-            controls.slider(ui, 38, "涡旋细节", &mut self.p.vortex, 0., 2.);
-            controls.slider(ui, 1, "烟量", &mut self.p.smoke, 0., 2.);
-            controls.slider(ui, 9, "烟团卷边", &mut self.p.shading.billows, 0., 2.);
-            controls.slider(ui, 10, "细节强度", &mut self.p.detail, 0., 1.8);
-            controls.slider(ui, 32, "消散速度", &mut self.p.decay, 0.5, 1.6);
+            controls.slider(ui, 38, "涡旋细节", &mut self.p.vortex, 0., 10.);
+            controls.slider(ui, 1, "烟量", &mut self.p.smoke, 0., 10.);
+            controls.slider(ui, 9, "烟团卷边", &mut self.p.shading.billows, 0., 10.);
+            controls.slider(ui, 10, "细节强度", &mut self.p.detail, 0., 9.);
+            controls.slider(ui, 32, "消散速度", &mut self.p.decay, 0.1, 8.);
         } else if self.tab == 1 {
             title(ui, "火焰色带");
             let colors = [self.p.shading.ember, self.p.flame, self.p.shading.core];
@@ -635,30 +635,30 @@ impl Editor {
                 });
             }
             title(ui, "体积光照");
-            controls.slider(ui, 21, "光源方位", &mut self.p.shading.sun, -180., 180.);
-            controls.slider(ui, 11, "烟雾受光", &mut self.p.light, 0.2, 2.);
-            controls.slider(ui, 22, "自阴影", &mut self.p.shading.shadow, 0., 2.);
-            controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 2.);
-            controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 1.6);
+            controls.slider(ui, 21, "光源方位", &mut self.p.shading.sun, -900., 900.);
+            controls.slider(ui, 11, "烟雾受光", &mut self.p.light, 0.04, 10.);
+            controls.slider(ui, 22, "自阴影", &mut self.p.shading.shadow, 0., 10.);
+            controls.slider(ui, 2, "辉光", &mut self.p.shading.glow, 0., 10.);
+            controls.slider(ui, 0, "火光", &mut self.p.fire, 0., 8.);
         } else if self.tab == 2 {
             title(ui, "形态与运动");
-            controls.slider(ui, 15, "扩散", &mut self.p.spread, 0.5, 1.4);
-            controls.slider(ui, 16, "升腾", &mut self.p.lift, 0., 1.6);
-            controls.slider(ui, 17, "翻滚", &mut self.p.curl, 0., 2.);
-            controls.slider(ui, 18, "放射", &mut self.p.spikes, 0., 1.);
-            controls.slider(ui, 19, "侧风", &mut self.p.wind, -1., 1.);
+            controls.slider(ui, 15, "扩散", &mut self.p.spread, 0.1, 7.);
+            controls.slider(ui, 16, "升腾", &mut self.p.lift, 0., 8.);
+            controls.slider(ui, 17, "翻滚", &mut self.p.curl, 0., 10.);
+            controls.slider(ui, 18, "放射", &mut self.p.spikes, 0., 5.);
+            controls.slider(ui, 19, "侧风", &mut self.p.wind, -5., 5.);
             ui.separator();
             title(ui, "正交镜头");
-            controls.slider(ui, 13, "水平角", &mut self.p.yaw, -180., 180.);
-            controls.slider(ui, 23, "俯角", &mut self.p.elevation, 0., 90.);
-            controls.slider(ui, 12, "缩放", &mut self.p.zoom, 0.5, 2.);
-            controls.slider(ui, 24, "垂直偏移", &mut self.p.offset, -0.5, 0.5);
+            controls.slider(ui, 13, "水平角", &mut self.p.yaw, -900., 900.);
+            controls.slider(ui, 23, "俯角", &mut self.p.elevation, 0., 450.);
+            controls.slider(ui, 12, "缩放", &mut self.p.zoom, 0.1, 10.);
+            controls.slider(ui, 24, "垂直偏移", &mut self.p.offset, -2.5, 2.5);
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
             }
         } else {
             title(ui, "多阶段喷发");
-            controls.slider(ui, 14, "喷发强度", &mut self.p.emission, 0., 2.);
+            controls.slider(ui, 14, "喷发强度", &mut self.p.emission, 0., 10.);
             let fx = &mut self.p.fx;
             let end = self.p.frames - 2;
             for i in 0..2 {
@@ -690,23 +690,23 @@ impl Editor {
                         }
                     });
                     if fx.enabled[i] {
-                        controls.slider(ui, 34 + i * 2, "强度", &mut fx.gain[i], 0.01, 1.6);
-                        controls.slider(ui, 35 + i * 2, "规模", &mut fx.scale[i], 0.3, 1.2);
+                        controls.slider(ui, 34 + i * 2, "强度", &mut fx.gain[i], 0.01, 8.);
+                        controls.slider(ui, 35 + i * 2, "规模", &mut fx.scale[i], 0.06, 6.);
                     }
                 });
             }
             ui.separator();
             title(ui, "放射与粒子");
-            controls.slider(ui, 33, "张角", &mut fx.fan, 0.25, 1.2);
-            controls.slider(ui, 3, "火星数量", &mut self.p.shading.sparks, 0., 2.);
-            controls.slider(ui, 25, "粒径", &mut fx.size, 0.3, 3.);
-            controls.slider(ui, 4, "拖尾长度", &mut fx.trail, 0., 3.);
-            controls.slider(ui, 26, "下坠", &mut fx.gravity, 0., 3.);
+            controls.slider(ui, 33, "张角", &mut fx.fan, 0.05, 6.);
+            controls.slider(ui, 3, "火星数量", &mut self.p.shading.sparks, 0., 10.);
+            controls.slider(ui, 25, "粒径", &mut fx.size, 0.06, 15.);
+            controls.slider(ui, 4, "拖尾长度", &mut fx.trail, 0., 15.);
+            controls.slider(ui, 26, "下坠", &mut fx.gravity, 0., 15.);
             ui.separator();
             title(ui, "冲击波");
-            controls.slider(ui, 5, "波环亮度", &mut fx.intensity, 0., 2.);
-            controls.slider(ui, 6, "波环半径", &mut fx.radius, 0.2, 1.3);
-            controls.slider(ui, 7, "波环厚度", &mut fx.width, 0.25, 3.);
+            controls.slider(ui, 5, "波环亮度", &mut fx.intensity, 0., 10.);
+            controls.slider(ui, 6, "波环半径", &mut fx.radius, 0.04, 6.5);
+            controls.slider(ui, 7, "波环厚度", &mut fx.width, 0.05, 15.);
             ui.horizontal(|ui| {
                 controls.button(ui, 27);
                 if controls.keyed(27) {
@@ -714,7 +714,7 @@ impl Editor {
                     return;
                 }
                 ui.label("持续帧数");
-                ui.add(DragValue::new(&mut fx.duration).range(5..=36));
+                ui.add(DragValue::new(&mut fx.duration).range(1..=180));
             });
         }
         ui.separator();
@@ -741,7 +741,11 @@ impl Editor {
                         ui.selectable_value(&mut self.p.size, n, format!("{n} × {n}"));
                     }
                 });
-            ui.add(DragValue::new(&mut self.p.fps).range(6..=60).suffix(" fps"));
+            ui.add(
+                DragValue::new(&mut self.p.fps)
+                    .range(1..=300)
+                    .suffix(" fps"),
+            );
         });
         ui.horizontal(|ui| {
             ui.label("帧段");
@@ -809,12 +813,12 @@ impl Editor {
             .on_hover_cursor(CursorIcon::Grab);
         if response.dragged() {
             let d = response.drag_delta();
-            self.p.yaw = (self.p.yaw + d.x * 0.62 + 180.).rem_euclid(360.) - 180.;
-            self.p.elevation = (self.p.elevation + d.y * 0.42).clamp(0., 90.);
+            self.p.yaw = (self.p.yaw + d.x * 0.62).clamp(-900., 900.);
+            self.p.elevation = (self.p.elevation + d.y * 0.42).clamp(0., 450.);
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            self.p.zoom = (self.p.zoom + scroll * 0.0015).clamp(0.5, 2.);
+            self.p.zoom = (self.p.zoom + scroll * 0.0015).clamp(0.1, 10.);
         }
         if response.double_clicked() {
             self.reset_view();
@@ -1066,7 +1070,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   0.6").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   0.7").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1256,7 +1260,7 @@ mod tests {
     fn interaction() {
         let ctx = Context::default();
         let mut project = Project::default();
-        project.grid = 192;
+        project.grid = 128;
         let mut app = Editor::new(&ctx, None, project);
         let input = |app: &mut Editor, events: Vec<Event>, modifiers: Modifiers| {
             let raw = RawInput {
@@ -1310,7 +1314,7 @@ mod tests {
         };
         click(&mut app, pos2(65., 204.));
         assert_eq!(app.p.preset, 1);
-        assert_eq!(app.p.grid, 192);
+        assert_eq!(app.p.grid, 128);
         key(&mut app, Key::Z, true);
         assert_eq!(app.p.preset, 0);
         key(&mut app, Key::Y, true);
@@ -1460,7 +1464,7 @@ mod tests {
         );
         input(&mut app, vec![Event::PointerMoved(to)], Modifiers::NONE);
         let value = app.p.curves[0].percent(71);
-        assert!(value > 150, "dragged key is {value}%");
+        assert!(value > 600, "dragged key is {value}%");
         input(
             &mut app,
             vec![Event::PointerButton {
@@ -1470,6 +1474,10 @@ mod tests {
                 modifiers: Modifiers::NONE,
             }],
             Modifiers::NONE,
+        );
+        assert!(
+            app.curve.dragging_wide,
+            "editing a high key should expand the graph"
         );
         let mut expected = before.clone();
         expected.curves[0].set(71, value, crate::animation::Ease::Hold);

@@ -25,7 +25,21 @@ fn line(
     for y in
         ((a[1].min(b[1]) - r).floor() as i32).max(0)..((a[1].max(b[1]) + r).ceil() as i32).min(w)
     {
-        for x in xmin..xmax {
+        // Intersect this scanline with the capsule's swept bounding box.
+        // A long diagonal trail should cost roughly its length times its width.
+        let (left, right) = if dy.abs() > 0.001 {
+            let t = (y as f32 + 0.5 - a[1]) / dy;
+            let margin = r / dy.abs();
+            let x0 = a[0] + dx * (t - margin).clamp(0., 1.);
+            let x1 = a[0] + dx * (t + margin).clamp(0., 1.);
+            (
+                xmin.max((x0.min(x1) - r).floor() as i32),
+                xmax.min((x0.max(x1) + r).ceil() as i32),
+            )
+        } else {
+            (xmin, xmax)
+        };
+        for x in left..right {
             let sx = x as f32 + 0.5 - a[0];
             let sy = y as f32 + 0.5 - a[1];
             let h = ((sx * dx + sy * dy) * inv).clamp(0., 1.);
@@ -79,13 +93,17 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
         let scale = w as f32 / 512. * p.zoom;
         let spray = p.preset == 1;
         let count = if spray { 3850. } else { 1800. };
-        for k in 0..(count * p.shading.sparks * gain) as usize {
+        // Bound CPU raster work when particle size, count and zoom are all animated.
+        let area = (scale * p.fx.size).max(1.).powi(2);
+        let budget = (3_000_000. / area).clamp(64., 42_000.);
+        let wanted = count * p.shading.sparks * gain;
+        for k in 0..wanted.min(budget) as usize {
             let j = if p.preset == 1 { k % 28 } else { 13 + k % 15 };
             let s = uniforms[base + 1 + 2 * j];
             let axis = [s[0], s[1] + 0.36, s[2]];
             let filament = if spray { k % 3 != 0 } else { k % 5 == 0 };
             let skew = if filament {
-                0.032 + rand() * 0.147
+                0.048 + rand() * 0.196
             } else {
                 0.07 + rand() * 0.35
             };
@@ -95,7 +113,7 @@ pub fn draw(p: &Project, frame: usize, w: u32, uniforms: &[[f32; 4]], pixels: &m
             let life = 6. + rand().powi(2) * 21.;
             let birth = rand() * 3.5;
             let extent = if wisp {
-                0.49 + rand() * 0.48
+                0.44 + rand() * 0.54
             } else if filament {
                 0.72 + rand() * 0.44
             } else {

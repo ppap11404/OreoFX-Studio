@@ -1,6 +1,6 @@
 """Run with Python and Pillow after oreofx-studio.exe --test."""
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 
 base = Path("test-output")
 sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
@@ -9,6 +9,7 @@ for k in range(6):
     with Image.open(base / f"FX_{k+1:02}.png") as anim:
         assert anim.n_frames == 96 and anim.mode == "RGBA" and anim.size == (512,512)
         active = []
+        cooling = {}
         for i in range(96):
             anim.seek(i)
             assert abs(anim.info["duration"]-1000/30)<0.1
@@ -24,9 +25,19 @@ for k in range(6):
                 assert Image.open(sequence / f"FX_{i-8:03}.png").tobytes() == anim.tobytes()
             if k == 0 and i == 9:
                 assert Image.open(base / "still.png").tobytes() == anim.tobytes()
+            if k in (1, 2) and i in (9, 16, 24, 34):
+                # Measure visible red light and coverage separately so a fade
+                # to transparent cannot masquerade as a transition to smoke.
+                red = ImageChops.multiply(anim.getchannel("R"), alpha)
+                cooling[i] = (sum(red.histogram()[128:]), sum(alpha.histogram()[64:]))
             if i == 9:
                 assert sum(bool(x) for x in alpha.histogram()) > 180
         assert active[0] == 0 and 65 <= active[-1] < 95
+        if cooling:
+            bright, mixed, embers, smoke = (cooling[i] for i in (9, 16, 24, 34))
+            assert bright[0] > mixed[0] > embers[0], (k, cooling)
+            assert mixed[0] > 200 and mixed[1] > mixed[0], (k, cooling)
+            assert smoke[0] < bright[0] * 0.05 and smoke[1] > 1000, (k, cooling)
         print(f"preset {k}: {len(active)} visible frames, 96 frames checked")
 for n in (256,384,512,768,1024):
     im = Image.open(base/f"angle-{n}.png")
@@ -44,7 +55,6 @@ for i in range(5):
         assert bool(im.getbbox()) == (i != 3)
         if i != 3:
             assert im.getchannel("A").getextrema()[1] > 40
-        from PIL import ImageChops
         empty = im.getchannel("A").point(lambda a: 255 if a==0 else 0)
         for chan in "RGB":
             assert ImageChops.multiply(empty,im.getchannel(chan)).getbbox() is None

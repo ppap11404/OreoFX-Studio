@@ -232,7 +232,7 @@ impl Pack {
                     if ui.add(Slider::new(&mut self.idx, 0..=len - 1)).changed() {
                         self.playing = false;
                     }
-                    ui.add(DragValue::new(&mut self.fps).range(6..=60).suffix(" fps"));
+                    ui.add(DragValue::new(&mut self.fps).range(1..=300).suffix(" fps"));
                 });
                 ui.horizontal(|ui| {
                     if ui
