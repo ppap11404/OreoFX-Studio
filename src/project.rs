@@ -40,6 +40,8 @@ pub struct Shading {
     pub shadow: f32,
     pub sun: f32,
     pub sparks: f32,
+    #[serde(default)]
+    pub mushroom: bool,
     pub show_fire: bool,
     pub show_smoke: bool,
     pub show_sparks: bool,
@@ -56,6 +58,7 @@ impl Default for Shading {
             shadow: 1.,
             sun: -52.,
             sparks: 0.45,
+            mushroom: false,
             show_fire: true,
             show_smoke: true,
             show_sparks: true,
@@ -526,7 +529,12 @@ impl Project {
         data.push([self.variation, self.scatter, self.depth, self.scene.focus]);
         let e = self.electric;
         data.push(rgb(e.color, e.scatter * (1. - e.black_flash)));
-        data.push([if e.active() { 1. } else { 0. }, e.occlusion, 0., 0.]);
+        data.push([
+            if e.active() { 1. } else { 0. },
+            e.occlusion,
+            if sh.mushroom { 1. } else { 0. },
+            0.,
+        ]);
         data
     }
     // Each source occupies three vec4s: tip/radius, velocity/strength, root/heat.

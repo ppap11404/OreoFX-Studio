@@ -181,6 +181,42 @@ fn gpu_scene() -> Result<(), String> {
 }
 #[test]
 #[ignore = "requires a GPU"]
+fn crown_lifecycle() -> Result<(), String> {
+    let mut p = Project::preset(0);
+    p.grid = 128;
+    p.fx.wave = false;
+    p.shading.show_sparks = false;
+    p.shading.mushroom = true;
+    p.curves.fill(Default::default());
+    p.resize(32);
+    let g = Gpu::new(128)?;
+    let mut frames = Vec::new();
+    for i in 0..32 {
+        let draw = matches!(i, 0 | 7 | 20 | 31);
+        let rgba = g.frame(&p, i, if draw { 256 } else { 0 })?;
+        if draw {
+            frames.push(rgba);
+        }
+    }
+    let coverage = |im: &[u8]| im.chunks_exact(4).filter(|px| px[3] > 64).count();
+    let hot = |im: &[u8]| {
+        im.chunks_exact(4)
+            .filter(|px| px[0] > 185 && px[3] > 64)
+            .count()
+    };
+    assert!(coverage(&frames[1]) > 2 * coverage(&frames[0]));
+    assert!(hot(&frames[1]) > 2000);
+    assert!(coverage(&frames[2]) > 2000 && hot(&frames[2]) < 100);
+    assert_eq!(coverage(&frames[3]), 0);
+    assert_eq!(g.frame(&p, 7, 256)?, frames[1]);
+    p.shading.show_fire = false;
+    p.shading.show_smoke = false;
+    assert_eq!(coverage(&g.frame(&p, 7, 256)?), 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a GPU"]
 fn arc_depth_and_scattering() -> Result<(), String> {
     let mut p = Project::preset(0);
     p.grid = 128;

@@ -353,6 +353,7 @@ fn shade(p:vec3f,sun:vec3f,local:f32)->vec3f{
     }
     return vec3f(direct,sky/6.,fill/6.);
 }
+// CROWN_VOLUME
 // Three editable ramp knots, evaluated in scene-linear radiance.
 fn ramp(h:f32)->vec3f{
     let base=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.24,0.82,h));
@@ -390,6 +391,25 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let p=start+eye*dist;
         dist-=stepSize;
         if any(abs(p)>vec3f(1.)){continue;}
+        if u.arcOptions.z>0. {
+            let sample=crownVolume(p,sun,t,seed);
+            if sample.w<0. {
+                dist-=min(0.08,-sample.w);
+                continue;
+            }
+            if sample.w<0.0001 {continue;}
+            let a=(1.-alpha)*(1.-exp(-sample.w*stepSize));
+            rgb+=a*sample.rgb;
+            alpha+=a;
+            if arcing {
+                transmission=select(transmission,vec2f(1.-alpha),vec2f(dist+stepSize)>=strand.yw);
+                if u.arcTint.w>0. && u.ash.w>0. {
+                    let l=textureSampleLevel(arcField,filt,p*0.5+0.5,0.).r;
+                    rgb+=a*(u.arcTint.rgb*u.arcTint.rgb+vec3f(0.18*l*l))*(l*l*3.1*u.arcTint.w);
+                }
+            }
+            continue;
+        }
         let m=sampleInk(p);
         if m.x<0.00025 {dist-=0.008;continue;}
         let trail=vec2f(m.z-0.32*m.y,m.w-0.48*m.x)*d;

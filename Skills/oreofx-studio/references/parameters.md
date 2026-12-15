@@ -13,6 +13,10 @@
 - 只有 curve 为 true 的参数支持轨道。curve_set 整轨替换，空数组清空。keyframe_set 和 keyframe_delete 适合单点修改。百分比为 0 至 1000 的整数，100 为基准。Smooth、Linear、Hold 区分平滑、线性与保持。
 - yaw 和 shading.sun 在 100 时没有额外角度，每增加 1 增加 1.8°。elevation 每 1 增加 0.9°。wind 每 1 增加 0.01，offset 每 1 增加 0.005。颜色轨道按亮度乘算。
 
+## 环形蘑菇云
+
+将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。
+
 ## 电流
 
 先查询 parameter_list 确认 electric.enabled 可用。启用后用 electric.ring、electric.radial 和 electric.shell 分别控制地面电环、落地电弧和球面游丝。electric.radius 控制落点，electric.height 和 electric.shell_radius 控制球心高度和球体半径。electric.power、electric.width、electric.glow、electric.color、electric.roughness、electric.branches、electric.speed 和 electric.count 控制强度、粗细、辉光、色彩、曲折、分叉、跳动和组数。速度曲线积分控制时间，0 可冻结。按需将 power 在首末帧打 0% 键。关闭其他可见层可获得纯电流。

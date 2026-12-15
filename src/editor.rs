@@ -722,7 +722,14 @@ impl Editor {
             paused: !self.playing,
         };
         if self.tab == 0 {
-            title(ui, "火焰与余烬");
+            ui.add_space(5.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("火焰与余烬").strong().color(HOT).size(15.));
+                ui.add_space(12.);
+                ui.checkbox(&mut self.p.shading.mushroom, "环形蘑菇云")
+                    .on_hover_text("按总帧数生成火环、烟柱和翻卷云冠。独立控制火光、烟量与颜色，网格流场仅影响局部细节。");
+            });
+            ui.add_space(1.);
             controls.slider(ui, 0, "火光", &mut self.p.fire, defaults.fire, 0., 8.);
             controls.slider(
                 ui,
@@ -1600,7 +1607,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.3.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.4.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();

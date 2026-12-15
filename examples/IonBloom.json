@@ -887,6 +887,7 @@
     "shadow": 1.34,
     "sun": -49,
     "sparks": 0.14,
+    "mushroom": false,
     "show_fire": true,
     "show_smoke": true,
     "show_sparks": false

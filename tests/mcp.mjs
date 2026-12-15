@@ -17,7 +17,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'1.3.0'});
+client=new Client({name:'OreoFXTests',version:'1.4.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -44,7 +44,8 @@ assert.equal((await call('preset_list')).presets.length,6);
 await call('project_open',{path:'FX_01.json'});
 await call('project_create',{preset:1});
 await call('simulation_set',{grid:128,seed:418});
-assert.equal(Object.keys(await call('parameter_list')).length,71);
+assert.equal(Object.keys(await call('parameter_list')).length,72);
+assert.equal((await call('parameter_list'))['shading.mushroom'].type,'boolean');
 const arcSpec=await call('parameter_list');
 assert.equal(arcSpec['electric.color'].type,'rgb');
 assert.equal(arcSpec['electric.speed'].simulation,false);

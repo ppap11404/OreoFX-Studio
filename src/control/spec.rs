@@ -63,7 +63,7 @@ pub const PARAMS: [&str; 61] = [
     "electric.white_flash",
     "electric.black_flash",
 ];
-pub const EXTRA: [&str; 10] = [
+pub const EXTRA: [&str; 11] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -74,6 +74,7 @@ pub const EXTRA: [&str; 10] = [
     "shading.show_smoke",
     "shading.show_sparks",
     "electric.enabled",
+    "shading.mushroom",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -157,6 +158,7 @@ pub fn parameters(p: &Project) -> Value {
         "显示烟雾",
         "显示粒子",
         "启用电流",
+        "环形蘑菇云",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {

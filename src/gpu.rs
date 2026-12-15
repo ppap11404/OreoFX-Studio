@@ -80,6 +80,7 @@ impl Gpu {
             label: Some("Volume"),
             source: ShaderSource::Wgsl(
                 include_str!("volume.wgsl")
+                    .replace("// CROWN_VOLUME", include_str!("crown.wgsl"))
                     .replace("GRID_SIZE", &grid.to_string())
                     .replace("STAGE_WORDS", &crate::project::STAGE_WORDS.to_string())
                     .into(),
