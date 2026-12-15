@@ -196,6 +196,8 @@
     ]
   },
   "electric": {
+    "white_flash": 0.0,
+    "black_flash": 0.0,
     "enabled": true,
     "color": [
       90,
@@ -453,6 +455,8 @@
         "ease": "Smooth"
       }
     ],
+    [],
+    [],
     [],
     [],
     [],

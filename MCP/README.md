@@ -54,3 +54,5 @@ compare_reference 对比图片第一帧和当前渲染的可见边界、平均�
 用 `parameter_list` 查询 `electric.*`。用 `parameter_set` 设置 `electric.enabled` 为 true，再通过 `curve_set` 调整 `electric.radius` 和 `electric.power`。启用后 `render_layers` 增加独立的 electric 层。完整工程见便携包 Examples 下的 IonBloom.json，使用前将工程复制到 MCP 工作区内。
 
 云内闪电示例见 `Examples/StormBank.json`。设置 `electric.cloud` 控制短弧，`electric.occlusion` 控制烟火对弧线的遮挡，`electric.scatter` 控制烟团受光。这三项都可以打关键帧。检查遮挡与透光时应使用联合预览或 render_animation。单独的 electric 层不含前方烟雾。
+
+要让同一条闪电从白色瞬间切到黑色，先选有电弧的帧，用 parameter_set 将 `electric.white_flash` 和 `electric.black_flash` 均设为 1（范围 0 到 1）。用 curve_set 为两条曲线写入 Hold 键。例如从第 29 帧开始，白闪键为 0→0%、29→100%、31→0%、32→0%，黑闪键为 0→0%、29→0%、31→100%、32→0%。帧号从 0 起算。白闪起始的 Hold 键让这三帧共用电弧路径。先读取并保留其他时段的键，预览第 28 到 32 帧检查前后过渡。

@@ -22,3 +22,5 @@
 ```
 
 1.2 新增云内放电。先确认 parameter_list 包含 electric.cloud、electric.occlusion 和 electric.scatter。只需要云缝短闪时将 ring、radial 和 shell 调到 0，cloud 设为 1.3，通过 height 和 shell_radius 把短弧分布在烟内。occlusion 控制电弧前方的烟火遮挡，scatter 控制放电点照亮附近烟雾的程度。两者分别调节，检查时保持烟雾开启。看联合渲染，分层输出无法单独重现相互遮挡和透光。
+
+要让同一条闪电从白色瞬间切到黑色，先选有电弧的帧，用 parameter_set 将 `electric.white_flash` 和 `electric.black_flash` 均设为 1（范围 0 到 1）。用 curve_set 为两条曲线写入 Hold 键。例如从第 29 帧开始，白闪键为 0→0%、29→100%、31→0%、32→0%，黑闪键为 0→0%、29→0%、31→100%、32→0%。帧号从 0 起算。白闪起始的 Hold 键让这三帧共用电弧路径。先读取并保留其他时段的键，预览第 28 到 32 帧检查前后过渡。

@@ -989,6 +989,36 @@ impl Editor {
             controls.slider(ui, 44, "落地电弧", &mut e.radial, d.radial, 0., 3.);
             controls.slider(ui, 45, "球面游丝", &mut e.shell, d.shell, 0., 3.);
             controls.slider(ui, 56, "云内闪电", &mut e.cloud, d.cloud, 0., 3.);
+            title(ui, "白黑闪击");
+            let t = self.playhead;
+            let fits = t + 2 <= self.p.last;
+            let insert=ui.add_enabled(fits && !self.playing, Button::new("此帧插入白黑闪"))
+             .on_hover_text("从当前帧起，白闪 2 帧、黑闪 1 帧。覆盖这段内的白闪和黑闪键，可用 Ctrl+Z 撤销。")
+             .on_disabled_hover_text("请暂停并在播放范围内留出 3 帧");
+            if insert.clicked() {
+                e.insert_flash(controls.tracks, t);
+                controls.curve.open = true;
+                controls.curve.channel = 59;
+                controls.curve.focus = Some(t);
+            }
+            controls.slider(
+                ui,
+                59,
+                "白闪强度",
+                &mut e.white_flash,
+                d.white_flash,
+                0.,
+                1.,
+            );
+            controls.slider(
+                ui,
+                60,
+                "黑闪强度",
+                &mut e.black_flash,
+                d.black_flash,
+                0.,
+                1.,
+            );
             title(ui, "烟雾与电光");
             controls.slider(ui, 57, "烟雾遮挡", &mut e.occlusion, d.occlusion, 0., 4.);
             controls.slider(ui, 58, "云内透光", &mut e.scatter, d.scatter, 0., 6.);
@@ -1570,7 +1600,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.2.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.3.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();

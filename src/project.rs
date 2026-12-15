@@ -328,7 +328,7 @@ impl Project {
             }
             self.version = 8;
         }
-        if self.version == 8 && matches!(self.curves.len(), 42 | 56) {
+        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59) {
             self.curves
                 .resize_with(crate::animation::NAMES.len(), Track::default);
         }
@@ -525,7 +525,7 @@ impl Project {
         }
         data.push([self.variation, self.scatter, self.depth, self.scene.focus]);
         let e = self.electric;
-        data.push(rgb(e.color, e.scatter));
+        data.push(rgb(e.color, e.scatter * (1. - e.black_flash)));
         data.push([if e.active() { 1. } else { 0. }, e.occlusion, 0., 0.]);
         data
     }

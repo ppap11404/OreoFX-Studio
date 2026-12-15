@@ -99,7 +99,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 59] = [
+pub const NAMES: [&str; 61] = [
     "火光",
     "烟量",
     "辉光",
@@ -159,6 +159,8 @@ pub const NAMES: [&str; 59] = [
     "云内闪电",
     "烟雾遮挡",
     "云内透光",
+    "白闪强度",
+    "黑闪强度",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -241,6 +243,21 @@ impl Effects {
     }
 }
 impl Project {
+    // Keep a short hold-key pulse on one bolt even when seeking backwards.
+    // The camera, volume and appearance curves still advance each frame.
+    pub fn flash_anchor(&self, frame: usize) -> usize {
+        let white = &self.curves[59];
+        if self.electric.white_flash <= 0.
+            || (white.sample(frame as f32) == 0.
+                && (self.electric.black_flash <= 0. || self.curves[60].sample(frame as f32) == 0.))
+        {
+            return frame;
+        }
+        (frame.saturating_sub(2)..=frame)
+            .rev()
+            .find(|&t| white.has(t) && white.percent(t) > 0 && white.ease(t) == Ease::Hold)
+            .unwrap_or(frame)
+    }
     pub fn evaluated(&self, frame: usize) -> Self {
         let mut p = self.clone();
         let k = |i: usize| self.curves[i].sample(frame as f32) * 0.01;
@@ -286,23 +303,27 @@ impl Project {
         p.variation *= k(39);
         p.scatter *= k(40);
         p.depth *= k(41);
-        p.electric.power *= k(42);
-        p.electric.ring *= k(43);
-        p.electric.radial *= k(44);
-        p.electric.shell *= k(45);
-        p.electric.radius *= k(46);
-        p.electric.height *= k(47);
-        p.electric.shell_radius *= k(48);
-        p.electric.width *= k(49);
-        p.electric.roughness *= k(50);
-        p.electric.branches *= k(51);
+        let anchor = self.flash_anchor(frame);
+        let bolt = |i: usize| self.curves[i].sample(anchor as f32) * 0.01;
+        p.electric.power *= bolt(42);
+        p.electric.ring *= bolt(43);
+        p.electric.radial *= bolt(44);
+        p.electric.shell *= bolt(45);
+        p.electric.radius *= bolt(46);
+        p.electric.height *= bolt(47);
+        p.electric.shell_radius *= bolt(48);
+        p.electric.width *= bolt(49);
+        p.electric.roughness *= bolt(50);
+        p.electric.branches *= bolt(51);
         p.electric.glow *= k(52);
-        p.electric.speed *= k(53);
-        p.electric.count *= k(54);
+        p.electric.speed *= bolt(53);
+        p.electric.count *= bolt(54);
         p.electric.color = tint(p.electric.color, 55);
-        p.electric.cloud *= k(56);
+        p.electric.cloud *= bolt(56);
         p.electric.occlusion *= k(57);
         p.electric.scatter *= k(58);
+        p.electric.white_flash = (p.electric.white_flash * k(59)).min(1.);
+        p.electric.black_flash = (p.electric.black_flash * k(60)).min(1.);
         p
     }
 }

@@ -26,6 +26,8 @@ pub struct Electric {
     pub cloud: f32,
     pub occlusion: f32,
     pub scatter: f32,
+    pub white_flash: f32,
+    pub black_flash: f32,
 }
 impl Default for Electric {
     fn default() -> Self {
@@ -48,6 +50,8 @@ impl Default for Electric {
             cloud: 0.,
             occlusion: 1.,
             scatter: 1.,
+            white_flash: 0.,
+            black_flash: 0.,
         }
     }
 }
@@ -69,6 +73,39 @@ impl Electric {
             && (0.0..=3.).contains(&self.cloud)
             && (0.0..=4.).contains(&self.occlusion)
             && (0.0..=6.).contains(&self.scatter)
+            && (0.0..=1.).contains(&self.white_flash)
+            && (0.0..=1.).contains(&self.black_flash)
+    }
+    pub fn insert_flash(&mut self, tracks: &mut [crate::animation::Track], start: usize) {
+        use crate::animation::Ease;
+        use crate::project::MAX_FRAMES;
+        if start + 2 >= MAX_FRAMES {
+            return;
+        }
+        self.enabled = true;
+        if self.white_flash == 0. {
+            self.white_flash = 1.;
+        }
+        if self.black_flash == 0. {
+            self.black_flash = 1.;
+        }
+        for (idx, white) in [(59, true), (60, false)] {
+            let t = &mut tracks[idx];
+            if start > 0 && t.frames().next().is_none_or(|f| f >= start) {
+                t.set(0, 0, Ease::Hold);
+            }
+            let resume = if t.frames().next().is_none() {
+                0
+            } else {
+                t.sample((start + 3) as f32).round() as u16
+            };
+            t.set(start, if white { 100 } else { 0 }, Ease::Hold);
+            t.remove(start + 1);
+            t.set(start + 2, if white { 0 } else { 100 }, Ease::Hold);
+            if start + 3 < MAX_FRAMES && !t.has(start + 3) {
+                t.set(start + 3, resume, Ease::Hold);
+            }
+        }
     }
     pub fn active(&self) -> bool {
         self.enabled
@@ -256,6 +293,14 @@ impl Canvas {
                 continue;
             }
             let mut rng = Random(local.0 ^ (phase as u32 + next).wrapping_mul(0xa511e9b3));
+            // During a strike keep only the dominant radial path. A simultaneous
+            // crossfade would print a second, parallel black stroke.
+            let strike = e.white_flash.max(e.black_flash);
+            let radial_weight = if next == (phase.fract() >= 0.5) as u32 {
+                1.
+            } else {
+                1. - strike
+            };
             let energy = pulse * e.power;
             let angle = start + spacing * (rng.unit() - 0.5) * 0.55;
             let arc = spacing * (0.76 + rng.unit() * 0.54);
@@ -318,7 +363,7 @@ impl Canvas {
                 );
             }
             let end = polar(angle) * radius;
-            if id % 3 == 0 && e.radial > 0. {
+            if id % 3 == 0 && e.radial > 0. && radial_weight > 0. {
                 let root = Vec3::Y * e.height + polar(angle + 0.33) * e.shell_radius * 0.66;
                 let span = root.distance(end);
                 let lift = contact.unit() * 0.29;
@@ -326,10 +371,15 @@ impl Canvas {
                     &mut contact,
                     |t| root.lerp(end, t) + Vec3::Y * (TAU * 0.5 * t).sin() * span * lift,
                     span * 0.106,
-                    energy * e.radial,
+                    energy * e.radial * radial_weight,
                     1.18,
                 );
-                self.stroke(end, end, e.width * 3.6, energy * e.radial * 1.6);
+                self.stroke(
+                    end,
+                    end,
+                    e.width * 3.6,
+                    energy * e.radial * radial_weight * 1.6,
+                );
             }
             let lat = (rng.unit() - 0.74) * 1.9;
             let turn = (rng.unit() - 0.5) * 2.6;
@@ -382,7 +432,10 @@ impl Halo {
     }
 }
 pub fn raster(p: &Project, source: &Project, frame: usize, w: u32) -> Discharge {
-    let e = p.electric;
+    let mut e = p.electric;
+    let frame = source.flash_anchor(frame);
+    let flash = e.white_flash.max(e.black_flash);
+    e.width *= 1. + flash * 0.23;
     let n = w as usize;
     let (sa, ca) = p.yaw.to_radians().sin_cos();
     let (se, ce) = p.elevation.to_radians().sin_cos();
@@ -422,23 +475,30 @@ pub fn composite(e: Electric, w: u32, core: &[f32], pixels: &mut [u8]) {
     }
     let mid = Halo::down(mip.n, &mip.data);
     let wide = Halo::down(mid.n, &mid.data);
-    let color = Vec3::from_array(e.color.map(|c| c as f32 / 255.));
+    let white = e.white_flash;
+    let black = e.black_flash;
+    let color =
+        Vec3::from_array(e.color.map(|c| c as f32 / 255.)).lerp(Vec3::new(0.72, 0.89, 1.), white);
     for (i, pix) in pixels.chunks_exact_mut(4).enumerate() {
         let x = ((i % n) as f32 + 0.5) / w as f32;
         let y = ((i / n) as f32 + 0.5) / w as f32;
         let halo =
             e.glow * (mip.sample(x, y) * 1.4 + mid.sample(x, y) * 0.94 + wide.sample(x, y) * 0.78);
-        let light = core[i] * 3.1 + halo;
+        let light =
+            core[i] * (3.1 + white * 3.7 + black * 3.7) + halo * (1. + 0.4 * white) * (1. - black);
         if light < 0.002 {
             continue;
         }
         let alpha = 1. - (-light).exp();
-        let hue = color.lerp(Vec3::ONE, 1. - (-core[i] * 2.25).exp());
+        let hue = color.lerp(Vec3::ONE, 1. - (-core[i] * (2.25 + white * 7.)).exp());
         let old = pix[3] as f32 / 255.;
         let result = old + alpha * (1. - old);
         for k in 0..3 {
             let base = old * pix[k] as f32 / 255.;
-            pix[k] = ((base + (1. - base) * hue[k] * alpha) * 255. / result).round() as u8;
+            // A dark stroke needs source-over blending: additive black is invisible.
+            let bright = base + (1. - base) * hue[k] * alpha;
+            let ink = base * (1. - alpha) + alpha * [0.006, 0.009, 0.018][k];
+            pix[k] = ((bright + (ink - bright) * black) * 255. / result).round() as u8;
         }
         pix[3] = (result * 255.).round() as u8;
     }
@@ -473,6 +533,33 @@ mod tests {
         assert_eq!(render(&p, 8), render(&p, 9));
         p.curves[42].set(8, 0, crate::animation::Ease::Linear);
         assert!(render(&p, 8).iter().all(|v| *v == 0));
+    }
+    #[test]
+    fn flash_pair_reuses_shape_and_restores_normal_arc() {
+        let mut p = Project::preset(0);
+        p.electric.enabled = true;
+        p.curves[42] = crate::animation::Track::shape(&[(9, 100), (11, 0), (12, 100)]);
+        let before = render(&p, 8);
+        let after = render(&p, 12);
+        p.electric.insert_flash(&mut p.curves, 9);
+        assert_eq!(before, render(&p, 8));
+        assert_eq!(after, render(&p, 12));
+        let w = render(&p, 9);
+        let b = render(&p, 11);
+        assert_eq!(w, render(&p, 10));
+        assert_eq!(w, render(&p, 9));
+        let mut hits = 0;
+        for (light, shadow) in w.chunks_exact(4).zip(b.chunks_exact(4)) {
+            if shadow[3] > 200 {
+                assert!(shadow[0] < 10 && light[0] > 210 && light[3] >= shadow[3]);
+                hits += 1;
+            }
+        }
+        assert!(hits > 50);
+        let mut first = Project::preset(0);
+        first.electric.insert_flash(&mut first.curves, 0);
+        assert_eq!(first.evaluated(3).electric.white_flash, 0.);
+        assert_eq!(first.evaluated(3).electric.black_flash, 0.);
     }
     #[test]
     fn independent_channels() {

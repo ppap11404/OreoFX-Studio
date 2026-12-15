@@ -238,6 +238,8 @@
     ]
   },
   "electric": {
+    "white_flash": 0.0,
+    "black_flash": 0.0,
     "cloud": 0.0,
     "occlusion": 1.0,
     "scatter": 1.0,
@@ -859,6 +861,8 @@
         "ease": "Smooth"
       }
     ],
+    [],
+    [],
     [],
     [],
     [],
