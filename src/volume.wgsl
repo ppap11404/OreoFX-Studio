@@ -3,7 +3,7 @@
 struct Settings {
     time: vec4f, motion: vec4f, camera: vec4f, flame: vec4f, ash: vec4f, look: vec4f,
     ember:vec4f, core:vec4f, pyro:vec4f, accents:vec4f,
-    wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f
+    wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f, vapor:vec4f
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var filt: sampler;
@@ -354,6 +354,7 @@ fn shade(p:vec3f,sun:vec3f,local:f32)->vec3f{
     return vec3f(direct,sky/6.,fill/6.);
 }
 // CROWN_VOLUME
+// VAPOR_VOLUME
 // Three editable ramp knots, evaluated in scene-linear radiance.
 fn ramp(h:f32)->vec3f{
     let base=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.24,0.82,h));
@@ -386,16 +387,59 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let curls=shoulder(u.pyro.y,1.7,2.1);
     let heatScale=u.flame.w;
     let stepOffset=fract(52.982*(fract(dot(vec2f(id.xy),vec2f(0.06711,0.00584)))));
+    let vapor=u.vapor.x>0. && u.wave.x>0. && u.wave.y>0. && u.wave.z>0.;
+    var fronts:array<Front,3>;
+    var frontCount=0;
+    if vapor {
+        for(var i=0;i<3;i++){
+            let event=u.stages[i*STAGE_WORDS];
+            let phase=event.x/max(u.wave.w,1.);
+            let gain=vec3f(1.,u.vapor.zw)[i];
+            if phase>0. && phase<1. && gain>0. {
+                fronts[frontCount]=makeFront(phase,event.z,gain,seed+f32(i)*2.11);
+                frontCount++;
+            }
+        }
+    }
+    // If a delayed wave overlaps a fading crown, blend towards an
+    // independent wave pass so the crown's fade doesn't erase the white rim.
+    let fading=u.arcOptions.z>0. && clock.y>0.;
+    var freeWave=vec4f(0.);
+    var waveTransmission=vec2f(1.);
     var dist=1.72-stepSize*stepOffset;
     loop{
-        if dist< -1.72 || alpha>0.998 {break;}
+        if dist< -1.72 || (alpha>0.998 && !(fading && frontCount>0 && freeWave.a<0.998)) {break;}
         let p=start+eye*dist;
         dist-=stepSize;
         if any(abs(p)>vec3f(1.)){continue;}
+        var safeStep=0.08;
+        for(var j=0;j<frontCount;j++){
+            let mist=vaporSample(p,sun,fronts[j]);
+            safeStep=min(safeStep,max(0.,-mist.w));
+            if mist.w>0.0001 {
+                let opacity=1.-exp(-mist.w*stepSize);
+                if fading {
+                    freeWave+=vec4f(mist.rgb,1.)*((1.-freeWave.a)*opacity);
+                    if arcing {
+                        waveTransmission=select(waveTransmission,vec2f(1.-freeWave.a),vec2f(dist+stepSize)>=strand.yw);
+                    }
+                }
+                let a=(1.-alpha)*opacity;
+                rgb+=a*mist.rgb;
+                alpha+=a;
+                if arcing {
+                    transmission=select(transmission,vec2f(1.-alpha),vec2f(dist+stepSize)>=strand.yw);
+                }
+            }
+        }
+        if u.flame.w<=0. && u.ash.w<=0. {
+            dist-=safeStep;
+            continue;
+        }
         if u.arcOptions.z>0. {
             let sample=crownVolume(p,sun,clock,seed);
             if sample.w<0. {
-                dist-=min(0.08,-sample.w);
+                dist-=min(safeStep,-sample.w);
                 continue;
             }
             if sample.w<0.0001 {continue;}
@@ -412,7 +456,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
             continue;
         }
         let m=sampleInk(p);
-        if m.x<0.00025 {dist-=0.008;continue;}
+        if m.x<0.00025 {dist-=min(safeStep,0.008);continue;}
         let trail=vec2f(m.z-0.32*m.y,m.w-0.48*m.x)*d;
         let carried=trail/(0.16+m.x);
         let flow=textureSampleLevel(history,filt,p*0.5+0.5,0.);
@@ -515,11 +559,11 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     }
     // Fade the integrated, premultiplied volume as well as local density.
     // Correct visibility for any bolts behind it before composing the ground.
-    if u.arcOptions.z>0. && clock.y>0. {
+    if fading {
         let keep=1.-smoothstep(0.,1.,clock.y);
-        rgb*=keep;
-        alpha*=keep;
-        transmission=mix(vec2f(1.),transmission,keep);
+        rgb=mix(freeWave.rgb,rgb,keep);
+        alpha=mix(freeWave.a,alpha,keep);
+        transmission=mix(waveTransmission,transmission,keep);
     }
     if arcing{
         let energy=strand.xz*pow(max(vec2f(0.00001),transmission),vec2f(u.arcOptions.y));
@@ -527,7 +571,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     }
     // Ground plane projected through the same camera. The opaque volume occludes
     // the rear arc. Vary the dust front in world space so it follows the camera.
-    if u.wave.x>0. && u.wave.y>0. && u.wave.z>0. && endFade>0. {
+    if !vapor && u.wave.x>0. && u.wave.y>0. && u.wave.z>0. && endFade>0. {
         let flat=max(0.045,abs(sin(el)));
         let local=vec2f(uv.x,(uv.y-u.camera.w)-0.385*cos(el)*u.camera.z)/u.camera.z;
         let disk=vec2f(local.x,local.y/flat);

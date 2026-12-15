@@ -13,6 +13,10 @@
 - 只有 curve 为 true 的参数支持轨道。curve_set 整轨替换，空数组清空。keyframe_set 和 keyframe_delete 适合单点修改。百分比为 0 至 1000 的整数，100 为基准。Smooth、Linear、Hold 区分平滑、线性与保持。
 - yaw 和 shading.sun 在 100 时没有额外角度，每增加 1 增加 1.8°。elevation 每 1 增加 0.9°。wind 每 1 增加 0.01，offset 每 1 增加 0.005。颜色轨道按亮度乘算。
 
+## 白烟冲击波
+
+在 parameter_set 中将 fx.wave 和 fx.vapor 都设为 true。fx.vapor_lift 范围为 0 到 2，0 为贴地，0.76 为常用腾空高度。用 fx.radius、fx.width、fx.intensity 和 fx.duration 调整范围、厚度、亮度和持续帧数。白烟属于 wave 图层，独立于火焰、烟雾及电流。Examples/WhiteSurge.json 和 GroundSurge.json 是单独输出示例。用 preview_sheet 查看前沿、峰值和散开的末段。
+
 ## 环形蘑菇云
 
 将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。

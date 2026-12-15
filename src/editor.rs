@@ -50,6 +50,60 @@ struct Controls<'a> {
     paused: bool,
 }
 impl Controls<'_> {
+    fn wave(
+        &mut self,
+        ui: &mut Ui,
+        fx: &mut crate::animation::Effects,
+        defaults: &crate::animation::Effects,
+    ) {
+        if fx.vapor {
+            self.slider(
+                ui,
+                61,
+                "白烟抬升",
+                &mut fx.vapor_lift,
+                defaults.vapor_lift,
+                0.,
+                2.,
+            );
+        }
+        self.slider(
+            ui,
+            5,
+            "波环亮度",
+            &mut fx.intensity,
+            defaults.intensity,
+            0.,
+            10.,
+        );
+        self.slider(
+            ui,
+            6,
+            "波环半径",
+            &mut fx.radius,
+            defaults.radius,
+            0.04,
+            6.5,
+        );
+        self.slider(ui, 7, "波环厚度", &mut fx.width, defaults.width, 0.05, 15.);
+        ui.horizontal(|ui| {
+            self.button(ui, 27);
+            if self.keyed(27) {
+                self.edit_key(ui, 27, "持续帧数");
+                return;
+            }
+            ui.label("持续帧数");
+            ui.add(DragValue::new(&mut fx.duration).range(1..=180));
+            if Controls::reset_button(
+                ui,
+                fx.duration != defaults.duration,
+                format!("还原预设 · {} 帧", defaults.duration),
+            ) {
+                fx.duration = defaults.duration;
+            }
+        });
+    }
+
     fn button(&mut self, ui: &mut Ui, i: usize) {
         let active = self.curve.open && self.curve.channel == i;
         let keyed = self.tracks[i].frames().next().is_some();
@@ -316,6 +370,8 @@ impl Editor {
                 5
             } else if std::env::args().any(|s| s == "--scene") {
                 4
+            } else if p.fx.vapor && p.fx.wave {
+                3
             } else {
                 0
             },
@@ -512,7 +568,11 @@ impl Editor {
             self.tab = 5;
             self.seek(self.p.frames / 3);
         } else {
-            self.tab = 0;
+            self.tab = if self.p.fx.wave && self.p.fx.vapor {
+                3
+            } else {
+                0
+            };
             self.seek(10);
         }
         self.status = format!("已打开工程  {}", path.display());
@@ -1083,7 +1143,25 @@ impl Editor {
         } else if self.tab == 4 {
             self.scene_controls(ui);
         } else {
-            title(ui, "多阶段喷发");
+            let fx = &mut self.p.fx;
+            ui.add_space(5.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("多阶段喷发").strong().color(HOT).size(15.));
+                ui.add_space(12.);
+                if ui
+                    .checkbox(&mut fx.vapor, "白烟冲击波")
+                    .on_hover_text("启用体积白烟。抬升为 0 时贴地扩散，调高后向上卷起。")
+                    .changed()
+                    && fx.vapor
+                {
+                    fx.wave = true;
+                }
+            });
+            ui.add_space(1.);
+            if fx.vapor {
+                controls.wave(ui, fx, &defaults.fx);
+                ui.separator();
+            }
             controls.slider(
                 ui,
                 14,
@@ -1093,7 +1171,6 @@ impl Editor {
                 0.,
                 10.,
             );
-            let fx = &mut self.p.fx;
             let end = self.p.frames - 2;
             for i in 0..2 {
                 ui.push_id(i, |ui| {
@@ -1169,50 +1246,10 @@ impl Editor {
                 15.,
             );
             ui.separator();
-            title(ui, "冲击波");
-            controls.slider(
-                ui,
-                5,
-                "波环亮度",
-                &mut fx.intensity,
-                defaults.fx.intensity,
-                0.,
-                10.,
-            );
-            controls.slider(
-                ui,
-                6,
-                "波环半径",
-                &mut fx.radius,
-                defaults.fx.radius,
-                0.04,
-                6.5,
-            );
-            controls.slider(
-                ui,
-                7,
-                "波环厚度",
-                &mut fx.width,
-                defaults.fx.width,
-                0.05,
-                15.,
-            );
-            ui.horizontal(|ui| {
-                controls.button(ui, 27);
-                if controls.keyed(27) {
-                    controls.edit_key(ui, 27, "持续帧数");
-                    return;
-                }
-                ui.label("持续帧数");
-                ui.add(DragValue::new(&mut fx.duration).range(1..=180));
-                if Controls::reset_button(
-                    ui,
-                    fx.duration != defaults.fx.duration,
-                    format!("还原预设 · {} 帧", defaults.fx.duration),
-                ) {
-                    fx.duration = defaults.fx.duration;
-                }
-            });
+            if !fx.vapor {
+                title(ui, "冲击波");
+                controls.wave(ui, fx, &defaults.fx);
+            }
         }
         ui.separator();
         title(ui, "导出设置");
@@ -1629,7 +1666,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.4.1").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.5.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();

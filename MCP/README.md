@@ -49,6 +49,10 @@
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
 
+## 白烟冲击波
+
+在 parameter_set 中将 fx.wave 和 fx.vapor 都设为 true。fx.vapor_lift 范围为 0 到 2，0 为贴地，0.76 为常用腾空高度。用 fx.radius、fx.width、fx.intensity 和 fx.duration 调整范围、厚度、亮度和持续帧数。白烟属于 wave 图层，独立于火焰、烟雾及电流。Examples/WhiteSurge.json 和 GroundSurge.json 是单独输出示例。用 preview_sheet 查看前沿、峰值和散开的末段。
+
 ## 环形蘑菇云
 
 将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。

@@ -212,6 +212,8 @@
   "depth": 1.11,
   "fx": {
     "wave": false,
+    "vapor": false,
+    "vapor_lift": 0.8,
     "intensity": 0.32,
     "radius": 0.895,
     "width": 1.18,
@@ -861,6 +863,7 @@
         "ease": "Smooth"
       }
     ],
+    [],
     [],
     [],
     [],

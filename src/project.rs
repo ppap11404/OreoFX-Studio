@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const BRANCHES: usize = 28;
 pub const STAGE_WORDS: usize = 1 + 3 * BRANCHES;
-pub const UNIFORM_WORDS: usize = 14 + 3 * STAGE_WORDS;
+pub const UNIFORM_WORDS: usize = 15 + 3 * STAGE_WORDS;
 pub const GRIDS: [u32; 4] = [128, 192, 256, 320];
 pub const DEFAULT_GRID: u32 = 256;
 fn legacy_grid() -> u32 {
@@ -334,7 +334,7 @@ impl Project {
             }
             self.version = 8;
         }
-        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59) {
+        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59 | 61) {
             self.curves
                 .resize_with(crate::animation::NAMES.len(), Track::default);
         }
@@ -546,6 +546,13 @@ impl Project {
             e.occlusion,
             if sh.mushroom { 1. } else { 0. },
             sh.mist_tail as f32,
+        ]);
+        // Wave stages stay independent of the mesh emitter replacement flag.
+        data.push([
+            if self.fx.vapor { 1. } else { 0. },
+            self.fx.vapor_lift,
+            self.fx.stage(1).1,
+            self.fx.stage(2).1,
         ]);
         data
     }

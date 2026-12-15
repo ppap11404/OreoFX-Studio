@@ -288,3 +288,54 @@ fn arc_depth_and_scattering() -> Result<(), String> {
     assert_eq!(base, g.frame(&p, 14, 256)?);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a GPU"]
+fn white_wave_layers_and_timing() -> Result<(), String> {
+    let mut p = Project::preset(0);
+    p.grid = 128;
+    p.curves.fill(Default::default());
+    p.shading.show_fire = false;
+    p.shading.show_smoke = false;
+    p.shading.show_sparks = false;
+    p.fx.wave = true;
+    p.fx.vapor = true;
+    p.fx.vapor_lift = 0.8;
+    p.fx.width = 1.;
+    p.fx.radius = 0.67;
+    p.fx.duration = 24;
+    p.fx.enabled = [false, false];
+    let g = Gpu::new(128)?;
+    let mut frames = Vec::new();
+    for i in 0..=24 {
+        let draw = matches!(i, 0 | 3 | 10 | 19 | 24);
+        let rgba = g.frame(&p, i, if draw { 256 } else { 0 })?;
+        if draw {
+            frames.push(rgba);
+        }
+    }
+    let mass = |im: &[u8]| im.chunks_exact(4).map(|px| px[3] as u64).sum::<u64>();
+    let top = |im: &[u8]| im.chunks_exact(4).position(|px| px[3] > 32).unwrap() / 256;
+    assert_eq!(mass(&frames[0]), 0);
+    assert_eq!(mass(&frames[4]), 0);
+    assert!(mass(&frames[2]) > mass(&frames[1]) && mass(&frames[2]) > mass(&frames[3]));
+    assert!(
+        frames[2]
+            .chunks_exact(4)
+            .any(|p| p[3] > 160 && p[0..3].iter().all(|&x| x > 185))
+    );
+    assert_eq!(frames[2], g.frame(&p, 10, 256)?);
+    p.curves[61] = crate::animation::Track::shape(&[(10, 0)]);
+    assert!(top(&g.frame(&p, 10, 256)?) > top(&frames[2]) + 20);
+    p.fx.wave = false;
+    assert_eq!(mass(&g.frame(&p, 10, 256)?), 0);
+    p.fx.wave = true;
+    p.fx.enabled[0] = true;
+    p.fx.delay = [14, 26];
+    g.prepare(&p, 0);
+    for i in 0..24 {
+        g.frame(&p, i, 0)?;
+    }
+    assert!(mass(&g.frame(&p, 24, 256)?) > 0);
+    Ok(())
+}

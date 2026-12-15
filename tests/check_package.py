@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v1.4.1-win64"
+name = "OreoFX-Studio-v1.5.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -20,13 +20,17 @@ for line in (root / "SHA256.txt").read_text("ascii").splitlines():
     digest, rel = line.split("  ", 1)
     assert hashlib.sha256((root / rel).read_bytes()).hexdigest().lower() == digest.lower(), rel
 ion = json.loads((root / "Examples/IonBloom.json").read_bytes())
-assert ion['electric']['enabled'] and len(ion['curves']) == 61 and ion['frames'] == 79
+assert ion['electric']['enabled'] and len(ion['curves']) == 62 and ion['frames'] == 79
 storm = json.loads((root / "Examples/StormBank.json").read_bytes())
 assert storm["frames"] == 100 and storm["electric"]["cloud"] > 0 and not storm["scene"]["wire"]
 crown = json.loads((root / "Examples/Crown61.json").read_bytes())
 assert crown["frames"] == 61 and crown["shading"]["mushroom"] and not crown["electric"]["enabled"]
 mist = json.loads((root / "Examples/Mist91.json").read_bytes())
 assert mist["frames"] == 91 and mist["last"] == 90 and mist["shading"]["mist_tail"] == 30
+for name, frames in (("WhiteSurge", 54), ("GroundSurge", 36)):
+    wave = json.loads((root / "Examples" / (name + ".json")).read_bytes())
+    assert wave["frames"] == frames and wave["fx"]["wave"] and wave["fx"]["vapor"]
+    assert (wave["fx"]["vapor_lift"] == 0) == (name == "GroundSurge")
 exe = root / "OreoFX-MCP.exe"
 
 

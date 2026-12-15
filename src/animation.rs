@@ -99,7 +99,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 61] = [
+pub const NAMES: [&str; 62] = [
     "火光",
     "烟量",
     "辉光",
@@ -161,6 +161,7 @@ pub const NAMES: [&str; 61] = [
     "云内透光",
     "白闪强度",
     "黑闪强度",
+    "白烟抬升",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -175,6 +176,10 @@ pub fn simulation(i: usize) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Effects {
     pub wave: bool,
+    #[serde(default)]
+    pub vapor: bool,
+    #[serde(default = "default_vapor_lift")]
+    pub vapor_lift: f32,
     pub intensity: f32,
     pub radius: f32,
     pub width: f32,
@@ -188,10 +193,15 @@ pub struct Effects {
     pub gain: [f32; 2],
     pub scale: [f32; 2],
 }
+fn default_vapor_lift() -> f32 {
+    0.8
+}
 impl Default for Effects {
     fn default() -> Self {
         Self {
             wave: false,
+            vapor: false,
+            vapor_lift: default_vapor_lift(),
             intensity: 0.76,
             radius: 0.78,
             width: 1.,
@@ -215,6 +225,7 @@ impl Effects {
             && self.gain.iter().all(|v| (0.01..=8.).contains(v))
             && self.scale.iter().all(|v| (0.06..=6.).contains(v))
             && [
+                (self.vapor_lift, 0., 2.),
                 (self.intensity, 0., 10.),
                 (self.radius, 0.04, 6.5),
                 (self.width, 0.05, 15.),
@@ -269,6 +280,7 @@ impl Project {
         p.fx.intensity *= k(5);
         p.fx.radius *= k(6);
         p.fx.width *= k(7);
+        p.fx.vapor_lift *= k(61);
         p.shading.breakup *= k(8);
         p.shading.billows *= k(9);
         p.detail *= k(10);

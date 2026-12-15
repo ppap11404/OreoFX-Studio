@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-pub const PARAMS: [&str; 61] = [
+pub const PARAMS: [&str; 62] = [
     "fire",
     "smoke",
     "shading.glow",
@@ -62,8 +62,9 @@ pub const PARAMS: [&str; 61] = [
     "electric.scatter",
     "electric.white_flash",
     "electric.black_flash",
+    "fx.vapor_lift",
 ];
-pub const EXTRA: [&str; 12] = [
+pub const EXTRA: [&str; 13] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -76,6 +77,7 @@ pub const EXTRA: [&str; 12] = [
     "electric.enabled",
     "shading.mushroom",
     "shading.mist_tail",
+    "fx.vapor",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -85,7 +87,7 @@ pub fn parameters(p: &Project) -> Value {
     plain.scene = Default::default();
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
-    let bounds: [(f64, f64); 61] = [
+    let bounds: [(f64, f64); 62] = [
         (0., 8.),
         (0., 10.),
         (0., 10.),
@@ -147,6 +149,7 @@ pub fn parameters(p: &Project) -> Value {
         (0., 6.),
         (0., 1.),
         (0., 1.),
+        (0., 2.),
     ];
     let more = [
         "随机种子",
@@ -161,6 +164,7 @@ pub fn parameters(p: &Project) -> Value {
         "启用电流",
         "环形蘑菇云",
         "烟尾延长帧数",
+        "白烟冲击波",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
