@@ -888,6 +888,7 @@
     "sun": -49,
     "sparks": 0.14,
     "mushroom": false,
+    "mist_tail": 0,
     "show_fire": true,
     "show_smoke": true,
     "show_sparks": false

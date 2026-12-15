@@ -373,6 +373,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     var alpha=0.;var rgb=vec3f(0);
     let pixel=id.x+id.y*n;
     let arcing=u.arcOptions.x>0.;
+    let clock=crownClock(t);
     var strand=vec4f(0.);
     if arcing{strand=strands[pixel];}
     var transmission=vec2f(1.);
@@ -392,7 +393,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         dist-=stepSize;
         if any(abs(p)>vec3f(1.)){continue;}
         if u.arcOptions.z>0. {
-            let sample=crownVolume(p,sun,t,seed);
+            let sample=crownVolume(p,sun,clock,seed);
             if sample.w<0. {
                 dist-=min(0.08,-sample.w);
                 continue;
@@ -511,6 +512,14 @@ fn render(@builtin(global_invocation_id) id:vec3u){
                 rgb+=a*(smoke*21./ext)*cool*(light*light*4.2*u.arcTint.w);
             }
         }
+    }
+    // Fade the integrated, premultiplied volume as well as local density.
+    // Correct visibility for any bolts behind it before composing the ground.
+    if u.arcOptions.z>0. && clock.y>0. {
+        let keep=1.-smoothstep(0.,1.,clock.y);
+        rgb*=keep;
+        alpha*=keep;
+        transmission=mix(vec2f(1.),transmission,keep);
     }
     if arcing{
         let energy=strand.xz*pow(max(vec2f(0.00001),transmission),vec2f(u.arcOptions.y));

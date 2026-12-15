@@ -209,6 +209,29 @@ fn crown_lifecycle() -> Result<(), String> {
     assert!(coverage(&frames[2]) > 2000 && hot(&frames[2]) < 100);
     assert_eq!(coverage(&frames[3]), 0);
     assert_eq!(g.frame(&p, 7, 256)?, frames[1]);
+    p.set_mist_tail(16);
+    assert_eq!((p.frames, p.last), (48, 47));
+    g.prepare(&p, 0);
+    let mut density = Vec::new();
+    for i in 0..48 {
+        let draw = matches!(i, 7 | 21 | 30 | 37 | 47);
+        let rgba = g.frame(&p, i, if draw { 256 } else { 0 })?;
+        if i == 7 {
+            assert_eq!(rgba, frames[1]);
+        }
+        if draw && i > 7 {
+            let alpha: Vec<_> = rgba.chunks_exact(4).map(|px| px[3]).collect();
+            if i == 37 {
+                assert!(alpha.iter().all(|&a| a < 128));
+                assert!(alpha.iter().filter(|&&a| a > 15).count() > 500);
+            }
+            density.push(alpha.iter().map(|&a| a as u64).sum::<u64>());
+        }
+    }
+    assert!(density.windows(2).all(|pair| pair[0] > pair[1]));
+    assert_eq!(density.last(), Some(&0));
+    p.set_mist_tail(0);
+    assert_eq!((p.frames, p.last), (32, 31));
     p.shading.show_fire = false;
     p.shading.show_smoke = false;
     assert_eq!(coverage(&g.frame(&p, 7, 256)?), 0);

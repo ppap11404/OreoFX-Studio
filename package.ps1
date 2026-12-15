@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "1.4.0"
+$version = "1.4.1"
 $name = "OreoFX-Studio-v$version-win64"
 $root = Join-Path $PSScriptRoot "dist/$name"
 $exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"
@@ -36,7 +36,7 @@ foreach ($asset in @('Directional.json','Wall.json','Node-motion.json','Node-mot
     Copy-Item -LiteralPath (Join-Path "test-output" $asset) -Destination $examples
 }
 Copy-Item -LiteralPath "tests/wall.obj" -Destination $examples
-Copy-Item -LiteralPath "examples/IonBloom.json","examples/StormBank.json","examples/Crown61.json" -Destination $examples
+Copy-Item -LiteralPath "examples/IonBloom.json","examples/StormBank.json","examples/Crown61.json","examples/Mist91.json" -Destination $examples
 $files = Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object { $_.Name -ne "SHA256.txt" }
 $files | Sort-Object FullName | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash

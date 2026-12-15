@@ -395,6 +395,15 @@ impl Host {
                 v.frame = p.first;
             }
             "parameter_set" => {
+                if let Some(value) = a["values"].get("shading.mist_tail") {
+                    let extra: usize = read(value)?;
+                    if extra > project::MAX_FRAMES - p.frames + p.shading.mist_tail {
+                        return Err("Smoke tail exceeds timeline limit".into());
+                    }
+                    p.set_mist_tail(extra);
+                    v.frame = v.frame.clamp(p.first, p.last);
+                    out["frames"] = json!(p.frames);
+                }
                 let scene = std::mem::take(&mut p.scene);
                 let mut q = json!(p);
                 for (k, x) in a["values"].as_object().unwrap() {

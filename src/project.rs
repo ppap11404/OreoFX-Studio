@@ -42,6 +42,8 @@ pub struct Shading {
     pub sparks: f32,
     #[serde(default)]
     pub mushroom: bool,
+    #[serde(default)]
+    pub mist_tail: usize,
     pub show_fire: bool,
     pub show_smoke: bool,
     pub show_sparks: bool,
@@ -59,6 +61,7 @@ impl Default for Shading {
             sun: -52.,
             sparks: 0.45,
             mushroom: false,
+            mist_tail: 0,
             show_fire: true,
             show_smoke: true,
             show_sparks: true,
@@ -337,6 +340,13 @@ impl Project {
         }
         self
     }
+    // The extra frames are part of the timeline, but do not retime the flash.
+    pub fn set_mist_tail(&mut self, extra: usize) {
+        let base = self.frames - self.shading.mist_tail;
+        let extra = extra.min(MAX_FRAMES - base);
+        self.resize(base + extra);
+        self.shading.mist_tail = extra;
+    }
     pub fn resize(&mut self, n: usize) {
         let n = n.clamp(8, MAX_FRAMES);
         if self.last == self.frames - 1 || self.last >= n {
@@ -344,6 +354,7 @@ impl Project {
         }
         self.first = self.first.min(self.last - 1);
         self.frames = n;
+        self.shading.mist_tail = self.shading.mist_tail.min(n - 8);
         self.fx.delay[1] = self.fx.delay[1].min(n - 2);
         self.fx.delay[0] = self.fx.delay[0].min(self.fx.delay[1] - 1);
     }
@@ -390,6 +401,7 @@ impl Project {
             && GRIDS.contains(&self.grid)
             && self.curves.len() == crate::animation::NAMES.len()
             && (8..=MAX_FRAMES).contains(&self.frames)
+            && self.shading.mist_tail <= self.frames - 8
             && self.fx.delay[1] < self.frames - 1
             && (0.0..=10.).contains(&self.vortex)
             && (0.0..=10.).contains(&self.emission)
@@ -533,7 +545,7 @@ impl Project {
             if e.active() { 1. } else { 0. },
             e.occlusion,
             if sh.mushroom { 1. } else { 0. },
-            0.,
+            sh.mist_tail as f32,
         ]);
         data
     }

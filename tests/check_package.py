@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v1.4.0-win64"
+name = "OreoFX-Studio-v1.4.1-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -25,6 +25,8 @@ storm = json.loads((root / "Examples/StormBank.json").read_bytes())
 assert storm["frames"] == 100 and storm["electric"]["cloud"] > 0 and not storm["scene"]["wire"]
 crown = json.loads((root / "Examples/Crown61.json").read_bytes())
 assert crown["frames"] == 61 and crown["shading"]["mushroom"] and not crown["electric"]["enabled"]
+mist = json.loads((root / "Examples/Mist91.json").read_bytes())
+assert mist["frames"] == 91 and mist["last"] == 90 and mist["shading"]["mist_tail"] == 30
 exe = root / "OreoFX-MCP.exe"
 
 

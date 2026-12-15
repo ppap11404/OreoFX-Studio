@@ -53,6 +53,8 @@ compare_reference 对比图片第一帧和当前渲染的可见边界、平均�
 
 将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。
 
+环形蘑菇云使用 shading.mist_tail 指定额外的渐隐帧数。调用 parameter_set 将它设成 30，会在原时长基础上延长 30 帧，并返回更新后的 frames。重复设为同一值不会叠加，设为 0 可还原。无需额外调用 timeline_set 加长。若原导出区间未覆盖末帧，请手动扩展导出区间。示例见 Examples/Mist91.json。
+
 ## 电流
 
 用 `parameter_list` 查询 `electric.*`。用 `parameter_set` 设置 `electric.enabled` 为 true，再通过 `curve_set` 调整 `electric.radius` 和 `electric.power`。启用后 `render_layers` 增加独立的 electric 层。完整工程见便携包 Examples 下的 IonBloom.json，使用前将工程复制到 MCP 工作区内。

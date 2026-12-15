@@ -83,7 +83,28 @@ fn coverage(a: u8, amount: f32) -> f32 {
         ref30 + (a as f32 / 255. - ref30) * (amount - 30.) / 70.
     }
 }
-fn index(pixels: &[[u8; 4]], w: usize, pal: &Palette, amount: f32) -> Vec<u8> {
+// Apply the edge transfer function before the animated fade. Otherwise
+// the 30% curve discards the entire cloud once its peak alpha falls below 58.
+fn mist_opacity(frames: usize, extra: usize, i: usize) -> f32 {
+    if extra == 0 {
+        return 1.;
+    }
+    let start = (frames - 1 - extra) as f32 * 0.6;
+    let x = ((i as f32 - start) / ((frames - 1) as f32 - start)).clamp(0., 1.);
+    1. - x * x * (3. - 2. * x)
+}
+fn mist_coverage(a: u8, amount: f32, keep: f32) -> f32 {
+    if keep >= 1. || keep <= 0. || amount <= 0. || amount >= 100. {
+        return coverage(a, amount);
+    }
+    let full = (a as f32 / keep).round();
+    if full > 255. {
+        // Brighter independent layers, e.g. a late spark.
+        return a as f32 / 255.;
+    }
+    keep * coverage(full as u8, amount)
+}
+fn index(pixels: &[[u8; 4]], w: usize, pal: &Palette, amount: f32, keep: f32) -> Vec<u8> {
     let mut out = vec![0; pixels.len()];
     let mut cur = vec![[0f32; 4]; w + 2];
     let mut next = cur.clone();
@@ -95,7 +116,7 @@ fn index(pixels: &[[u8; 4]], w: usize, pal: &Palette, amount: f32) -> Vec<u8> {
             let left = if reverse { j + 1 } else { j - 1 };
             let right = if reverse { j - 1 } else { j + 1 };
             let src = row[x];
-            let c = coverage(src[3], amount);
+            let c = mist_coverage(src[3], amount, keep);
             let alpha = if c > 0. && c < 1. { c + cur[j][3] } else { c };
             let mut error = [0.; 4];
             error[3] = alpha;
@@ -261,7 +282,21 @@ pub(super) fn render(
                     }
                 } else {
                     let bytes = encode(
-                        &index(&pixels, w, &pal, amount),
+                        &index(
+                            &pixels,
+                            w,
+                            &pal,
+                            amount,
+                            mist_opacity(
+                                p.frames,
+                                if p.shading.mushroom && p.shading.show_smoke {
+                                    p.shading.mist_tail
+                                } else {
+                                    0
+                                },
+                                i,
+                            ),
+                        ),
                         w,
                         &pal,
                         offset as u32,
@@ -294,4 +329,15 @@ pub(super) fn render(
         let _ = fs::remove_dir(dir);
     }
     result
+}
+
+#[test]
+fn translucent_mist_survives_dither() {
+    assert_eq!(mist_opacity(91, 30, 36), 1.);
+    assert_eq!(mist_opacity(91, 30, 63), 0.5);
+    assert_eq!(mist_opacity(91, 30, 90), 0.);
+    assert_eq!(mist_coverage(45, 30., 1.), 0.);
+    assert!(mist_coverage(45, 30., 0.2) > 0.19);
+    assert_eq!(mist_coverage(0, 30., 0.), 0.);
+    assert_eq!(mist_coverage(255, 30., 0.2), 1.);
 }

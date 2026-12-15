@@ -713,6 +713,28 @@ impl Editor {
             });
         });
         ui.separator();
+        if self.tab == 0 && self.p.shading.mushroom {
+            ui.horizontal(|ui| {
+                ui.label("烟尾延长");
+                let mut extra = self.p.shading.mist_tail;
+                let limit = MAX_FRAMES - self.p.frames + extra;
+                let changed = ui
+                    .add(DragValue::new(&mut extra).range(0..=limit).suffix(" 帧"))
+                    .on_hover_text("自动增减总帧数，仅放慢转烟后的翻卷并渐隐，0 恢复原时长。")
+                    .changed();
+                let add = ui
+                    .add_enabled(extra < limit, Button::new("+1 秒"))
+                    .clicked();
+                if ui.add_enabled(extra > 0, Button::new("还原")).clicked() {
+                    self.p.set_mist_tail(0);
+                    self.playing = false;
+                } else if changed || add {
+                    self.p
+                        .set_mist_tail(extra + if add { self.p.fps as usize } else { 0 });
+                    self.playing = false;
+                }
+            });
+        }
         let defaults = Project::preset(self.p.preset);
         let mut controls = Controls {
             defaults: &defaults,
@@ -1607,7 +1629,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.4.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.4.1").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();

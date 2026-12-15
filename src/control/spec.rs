@@ -63,7 +63,7 @@ pub const PARAMS: [&str; 61] = [
     "electric.white_flash",
     "electric.black_flash",
 ];
-pub const EXTRA: [&str; 11] = [
+pub const EXTRA: [&str; 12] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -75,6 +75,7 @@ pub const EXTRA: [&str; 11] = [
     "shading.show_sparks",
     "electric.enabled",
     "shading.mushroom",
+    "shading.mist_tail",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -159,6 +160,7 @@ pub fn parameters(p: &Project) -> Value {
         "显示粒子",
         "启用电流",
         "环形蘑菇云",
+        "烟尾延长帧数",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
@@ -166,6 +168,7 @@ pub fn parameters(p: &Project) -> Value {
         let current = now.pointer(&path).unwrap();
         let range = match *k {
             "seed" => json!([0, 999999]),
+            "shading.mist_tail" => json!([0, project::MAX_FRAMES - p.frames + p.shading.mist_tail]),
             "fx.delay.0" => json!([3, p.fx.delay[1] - 1]),
             "fx.delay.1" => json!([p.fx.delay[0] + 1, p.frames - 2]),
             _ => json!(bounds.get(i)),
@@ -174,7 +177,10 @@ pub fn parameters(p: &Project) -> Value {
             "boolean"
         } else if current.is_array() {
             "rgb"
-        } else if matches!(*k, "seed" | "fx.duration" | "fx.delay.0" | "fx.delay.1") {
+        } else if matches!(
+            *k,
+            "seed" | "shading.mist_tail" | "fx.duration" | "fx.delay.0" | "fx.delay.1"
+        ) {
             "integer"
         } else {
             "number"

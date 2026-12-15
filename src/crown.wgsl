@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Revolved volumes in world space. Sample noise in a moving meridional
 // coordinate system so the cap rolls outwards while its centre rises.
-fn crownVolume(pos:vec3f,sun:vec3f,frame:f32,seed:f32)->vec4f {
+// x = original phase of the moving volume, y = fade progress. Match the
+// original velocity at the join, then ease towards slow residual rolling.
+fn crownClock(frame:f32)->vec2f {
+    let end=u.accents.z;
+    let base=max(1.,end-u.arcOptions.w);
+    let phase=60.*frame/base;
+    if u.arcOptions.w<=0. || phase<=36. {return vec2f(phase,0.);}
+    let duration=end-0.6*base;
+    let x=saturate((frame-0.6*base)/duration);
+    let speed=60.*duration/(base*18.);
+    return vec2f(36.+18.*speed*x/(1.+(speed-1.)*x),x);
+}
+fn crownVolume(pos:vec3f,sun:vec3f,clock:vec2f,seed:f32)->vec4f {
     if u.flame.w<=0. && u.ash.w<=0. {return vec4f(0.,0.,0.,-0.1);}
-    let t=60.*frame/max(1.,u.accents.z);
+    let t=clock.x;
+    let tail=clock.y;
     if t>=58. {return vec4f(0.,0.,0.,-0.1);}
     let drift=clamp(u.motion.z,-2.,2.)*t*0.006;
     let p=pos-vec3f(drift*smoothstep(-0.36,0.55,pos.y),-0.385,0.);
@@ -56,14 +69,18 @@ fn crownVolume(pos:vec3f,sun:vec3f,frame:f32,seed:f32)->vec4f {
     let lumps=dot(vec4f(a.w,b.w,c.w,f.w)-0.51,vec4f(0.40,0.32,0.18,0.10));
     let folds=(a.x-0.5)*0.46+(b.z-0.5)*0.31+(c.y-0.5)*0.16+(f.z-0.5)*0.07;
     let puff=clamp((lumps*0.20+folds*0.18+(micro.w-0.5)*0.024)*scale,-0.09,0.088);
-    let breakTime=smoothstep(31.,54.,t);
-    let erode=smoothstep(33.,54.,t)*(0.103+0.32*(0.5-a.y)+0.31*(0.5-b.x)+0.29*(0.5-c.z)) + breakTime*(0.062+select(0.115,0.005,floorRing || (!vertical && !cap)));
+    // Keep large wisps while the optical depth falls. The old erosion
+    // alone hollowed out the cloud before a translucent phase was visible.
+    let age=select(t,36.+14.*tail,tail>0.);
+    let breakTime=smoothstep(31.,54.,age);
+    let erode=smoothstep(33.,54.,age)*(0.103+0.32*(0.5-a.y)+0.31*(0.5-b.x)+0.29*(0.5-c.z)) + breakTime*(0.062+select(0.115,0.005,floorRing || (!vertical && !cap)));
     let stretch=grains(rad*(0.57+r*0.24)+y*(p.y-t*0.019)*0.27+seed+(a.xyz-0.5)*0.103);
     let dents=(stretch.y-0.5)*0.135+(b.x-0.5)*0.064;
     let distort=select(select(0.36,1.,vertical && !floorRing),0.12,cap);
-    let thickness=bound-clamp((puff*select(1.05,0.84,cap)+dents*distort)*(0.43+0.57*smoothstep(0.,15.,t)),-0.091,0.091)+erode;
-    let fade=1.-smoothstep(36.,58.,t);
-    let density=(1.-smoothstep(-0.045,0.012,thickness))*fade*edge(pos);
+    let thickness=bound-clamp((puff*select(1.05,0.84,cap)+dents*distort)*(0.43+0.57*smoothstep(0.,15.,t)),-0.091,0.091)+erode*(1.-0.48*tail);
+    let fade=select(1.-smoothstep(36.,58.,t),exp(-3.55*tail*tail),tail>0.);
+    let soften=tail*0.048;
+    let density=(1.-smoothstep(-0.045-soften,0.012+soften,thickness))*fade*edge(pos);
     if density<0.0001 {return vec4f(0.);}
     // Vertical ribbons at the skirt, fine radial streaks over the cap.
     let ribbon=grains(rad*(0.82+0.39*r)+y*(p.y-t*0.020)*0.79+(b.xyz-0.5)*0.145+warp*0.14+seed);

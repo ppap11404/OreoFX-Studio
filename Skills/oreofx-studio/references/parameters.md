@@ -17,6 +17,8 @@
 
 将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。
 
+环形蘑菇云使用 shading.mist_tail 指定额外的渐隐帧数。调用 parameter_set 将它设成 30，会在原时长基础上延长 30 帧，并返回更新后的 frames。重复设为同一值不会叠加，设为 0 可还原。无需额外调用 timeline_set 加长。若原导出区间未覆盖末帧，请手动扩展导出区间。示例见 Examples/Mist91.json。
+
 ## 电流
 
 先查询 parameter_list 确认 electric.enabled 可用。启用后用 electric.ring、electric.radial 和 electric.shell 分别控制地面电环、落地电弧和球面游丝。electric.radius 控制落点，electric.height 和 electric.shell_radius 控制球心高度和球体半径。electric.power、electric.width、electric.glow、electric.color、electric.roughness、electric.branches、electric.speed 和 electric.count 控制强度、粗细、辉光、色彩、曲折、分叉、跳动和组数。速度曲线积分控制时间，0 可冻结。按需将 power 在首末帧打 0% 键。关闭其他可见层可获得纯电流。
