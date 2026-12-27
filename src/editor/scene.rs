@@ -5,6 +5,10 @@ use crate::mesh::{Collider, Mesh, Pose, Role};
 pub(super) type Loading = std::sync::mpsc::Receiver<Result<Collider, String>>;
 impl Editor {
     pub(super) fn import_mesh(&mut self, ctx: &Context, path: PathBuf) {
+        if let Err(e) = self.p.stack.unlocked(0) {
+            self.status = e;
+            return;
+        }
         if self.loading.is_some() {
             return;
         }
@@ -27,6 +31,10 @@ impl Editor {
             self.loading = None;
             match result {
                 Ok(c) => {
+                    if let Err(e) = self.p.stack.unlocked(0) {
+                        self.status = e;
+                        return;
+                    }
                     self.status = format!("已导入 {} · 拖动参数对齐网格与发射点", c.mesh.name);
                     if let Err(e) = self.p.scene.insert(c, true) {
                         self.status = e;
@@ -39,7 +47,7 @@ impl Editor {
             }
         }
     }
-    pub(super) fn directions(&mut self, ui: &mut Ui) {
+    pub(super) fn directions(&mut self, ui: &mut Ui, scene_frame: usize) {
         let scene = &mut self.p.scene;
         ui.horizontal(|ui| {
             ui.label("渲染");
@@ -69,16 +77,16 @@ impl Editor {
                 RichText::new(format!(
                     "每面 {:.2}°   ·   当前 {:.2}°   ·   光源固定",
                     360. / scene.faces as f32,
-                    self.p.evaluated(self.playhead).yaw.rem_euclid(360.)
+                    self.p.evaluated(scene_frame).yaw.rem_euclid(360.)
                 ))
                 .color(MUTED)
                 .size(12.),
             );
         }
     }
-    pub(super) fn scene_controls(&mut self, ui: &mut Ui) {
+    pub(super) fn scene_controls(&mut self, ui: &mut Ui, scene_frame: usize) {
         title(ui, "特效旋转与批量渲染");
-        self.directions(ui);
+        self.directions(ui, scene_frame);
         fn param(
             ui: &mut Ui,
             label: &str,
@@ -139,6 +147,10 @@ impl Editor {
                     .pick_file()
             {
                 self.import_mesh(ui.ctx(), p)
+            }
+            if let Err(e) = self.p.stack.unlocked(0) {
+                self.status = e;
+                return;
             }
             if self.loading.is_some() {
                 ui.spinner();
@@ -216,6 +228,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.add(
                     DragValue::new(&mut c.start)
+                        .clamp_existing_to_range(false)
                         .range(0..=self.p.frames - 1)
                         .prefix("起始 "),
                 );
@@ -336,21 +349,29 @@ impl Editor {
         if !self.p.scene.wire || self.p.scene.collider.is_none() {
             return;
         }
-        let camera = self.p.evaluated(self.playhead);
+        let scene = self.p.source_head(self.playhead);
+        let strip = &self.p.stack.base;
+        if !strip.covers(scene, self.p.frames) {
+            return;
+        }
+        let source = strip.source_time(scene, self.p.frames);
+        let camera = self.p.evaluated(scene);
+        let model = strip.sample(scene, self.p.frames).model();
         let (sa, ca) = camera.yaw.to_radians().sin_cos();
         let (se, ce) = camera.elevation.to_radians().sin_cos();
         let project = |p: glam::Vec3| {
+            let p = model.transform_point3(p);
             r.center()
                 + vec2(
-                    (p.x * ca - p.z * sa) * camera.zoom,
+                    camera.pan + (p.x * ca - p.z * sa) * camera.zoom,
                     camera.offset - (p.y * ce - (p.z * ca + p.x * sa) * se) * camera.zoom,
                 ) * r.width()
                     * 0.5
         };
         let pen = paint.with_clip_rect(r);
         for (index, c) in self.p.scene.all().enumerate() {
-            let transform = c.pose(self.playhead).transform();
-            let mesh = c.geometry(self.playhead, self.p.fps);
+            let transform = c.pose(source).transform();
+            let mesh = c.geometry(source, self.p.fps);
             let stroke = Stroke::new(
                 1.,
                 if c.enabled && index > 0 {

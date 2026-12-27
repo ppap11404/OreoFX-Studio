@@ -16,6 +16,12 @@ pub(super) struct Session {
     ground: bool,
     tab: usize,
     format: usize,
+    #[serde(default)]
+    layer_id: u32,
+    #[serde(default)]
+    show_layers: bool,
+    #[serde(default)]
+    show_tracks: bool,
     curve_open: bool,
     channel: usize,
     wide: bool,
@@ -29,6 +35,56 @@ pub(super) fn location() -> PathBuf {
     dir.join("OreoFX-Studio").join("session.json")
 }
 
+pub(super) fn write_json(path: &Path, data: &impl Serialize, pretty: bool) -> io::Result<()> {
+    use std::io::Write;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
+    let file = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        let mut out = io::BufWriter::with_capacity(256 * 1024, file);
+        if pretty {
+            serde_json::to_writer_pretty(&mut out, data)?;
+        } else {
+            serde_json::to_writer(&mut out, data)?;
+        }
+        out.flush()?;
+        out.get_ref().sync_all()?;
+        drop(out);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+pub(super) fn backups(path: &Path) -> PathBuf {
+    path.with_file_name("Drafts")
+}
+
+/// Launching an explicit file bypasses session restore. Preserve an unseen,
+/// modified draft as an ordinary project before replacing its only local copy.
+fn protect_draft(path: &Path) -> io::Result<Option<PathBuf>> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let raw = fs::File::open(path)?;
+    let prior: Session = serde_json::from_reader(io::BufReader::with_capacity(256 * 1024, raw))?;
+    if prior.project == prior.saved {
+        return Ok(None);
+    }
+    let dir = backups(path);
+    fs::create_dir_all(&dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let file = dir.join(format!("Draft-{stamp}-{}.json", std::process::id()));
+    write_json(&file, &prior.project, false)?;
+    Ok(Some(file))
+}
 impl Session {
     pub fn capture(e: &Editor) -> Self {
         Self {
@@ -41,6 +97,9 @@ impl Session {
             ground: e.ground,
             tab: e.tab,
             format: e.format,
+            layer_id: e.studio.active,
+            show_layers: e.studio.layers,
+            show_tracks: e.studio.tracks,
             curve_open: e.curve.open,
             channel: e.curve.channel,
             wide: e.curve.wide,
@@ -49,13 +108,10 @@ impl Session {
     }
     pub fn write(&self, path: &Path) -> io::Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let bytes = serde_json::to_vec(self)?;
-        fs::write(&tmp, bytes)?;
-        fs::rename(tmp, path)
+        write_json(path, self, false)
     }
     pub fn read(path: &Path) -> io::Result<Self> {
-        let mut state: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let mut state: Self = serde_json::from_reader(io::BufReader::new(fs::File::open(path)?))?;
         state.project = state.project.upgrade();
         state.saved = state.saved.upgrade();
         if !state.project.valid() || !state.saved.valid() {
@@ -78,6 +134,9 @@ impl Session {
         e.repeat = self.repeat;
         e.bg = self.bg.min(BG.len() - 1);
         e.ground = self.ground;
+        e.focus_layer(self.layer_id);
+        e.studio.layers = self.show_layers || e.studio.active != 0;
+        e.studio.tracks = self.show_tracks;
         e.tab = self.tab.min(6);
         e.format = self.format.min(2);
         e.curve.open = self.curve_open;
@@ -111,6 +170,28 @@ impl Editor {
         location: Option<PathBuf>,
     ) -> Self {
         let mut message = None;
+        let mut location = if shot.is_some() { None } else { location };
+        if explicit.is_some()
+            && let Some(path) = location.as_deref()
+        {
+            match protect_draft(path) {
+                Ok(Some(file)) => {
+                    message = Some(format!(
+                        "已保留未保存工程  {}  ·  制作 → 打开草稿备份",
+                        file.display()
+                    ))
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    // Keep the original session untouched; do not discard it
+                    // if the disk is full or the previous file cannot be read.
+                    location = None;
+                    message = Some(format!(
+                        "未能保留原草稿  {e}  ·  本次请用 Ctrl + S 保存工程"
+                    ));
+                }
+            }
+        }
         let session = if let (None, Some(path)) = (&explicit, &location) {
             match Session::read(path) {
                 Ok(state) => Some(state),

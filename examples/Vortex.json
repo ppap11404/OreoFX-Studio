@@ -1,0 +1,1654 @@
+{
+  "version": 8,
+  "stack": {
+    "base": {
+      "id": 0,
+      "name": "镜头与场景",
+      "enabled": false,
+      "solo": false,
+      "locked": false,
+      "start": 0,
+      "end": null,
+      "trim": 0,
+      "source_frames": null,
+      "speed": 1,
+      "rate": [],
+      "reverse": false,
+      "repeat": false,
+      "fade_in": 0,
+      "fade_out": 0,
+      "blend": "Normal",
+      "pose": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": 1,
+        "opacity": 1,
+        "tint": [
+          255,
+          255,
+          255
+        ],
+        "gain": 1,
+        "ease": "Smooth"
+      },
+      "keys": {},
+      "seed": 0
+    },
+    "layers": [
+      {
+        "strip": {
+          "id": 1,
+          "name": "深海 · 柔光雾",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Normal",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 143301
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 1860,
+            "duration": 0,
+            "life": 46,
+            "life_spread": 0.38,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.68,
+            "height": 0.18,
+            "thickness": 0.38,
+            "spread": 6,
+            "branches": 0,
+            "mesh": 0,
+            "speed": -0.009,
+            "speed_spread": 0.3,
+            "lift": 0.0022,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.00032,
+            "frequency": 9,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.125,
+            "attraction": 0,
+            "size": 12.2,
+            "size_spread": 0.72,
+            "trail": 0,
+            "width": 0,
+            "glow": 0.56,
+            "softness": 1,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  47,
+                  24,
+                  133
+                ],
+                "size": 0.24,
+                "opacity": 0
+              },
+              {
+                "t": 0.36,
+                "color": [
+                  103,
+                  26,
+                  175
+                ],
+                "size": 1.25,
+                "opacity": 0.17
+              },
+              {
+                "t": 0.65,
+                "color": [
+                  51,
+                  77,
+                  225
+                ],
+                "size": 1.26,
+                "opacity": 0.24
+              },
+              {
+                "t": 0.87,
+                "color": [
+                  33,
+                  112,
+                  234
+                ],
+                "size": 0.83,
+                "opacity": 0.2
+              },
+              {
+                "t": 1,
+                "color": [
+                  31,
+                  63,
+                  226
+                ],
+                "size": 0.58,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "curves": {
+              "opacity": [
+                {
+                  "frame": 0,
+                  "percent": 82,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 13,
+                  "percent": 105,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 29,
+                  "percent": 73,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 44,
+                  "percent": 100,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 56,
+                  "percent": 91,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 71,
+                  "percent": 82,
+                  "ease": "Smooth"
+                }
+              ]
+            },
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 2,
+          "name": "薄纱 · 光带",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 5932
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 154,
+            "duration": 0,
+            "life": 38,
+            "life_spread": 0.23,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.51,
+            "height": 0.18,
+            "thickness": 0.22,
+            "spread": 6,
+            "branches": 4,
+            "mesh": 0,
+            "speed": -0.0092,
+            "speed_spread": 0.2,
+            "lift": 0.0025,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.0002,
+            "frequency": 6,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.228,
+            "attraction": 0,
+            "size": 4.27,
+            "size_spread": 0.46,
+            "trail": 8.3,
+            "width": 0.83,
+            "glow": 1.45,
+            "softness": 0.92,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  92,
+                  76,
+                  255
+                ],
+                "size": 0.33,
+                "opacity": 0
+              },
+              {
+                "t": 0.28,
+                "color": [
+                  112,
+                  86,
+                  255
+                ],
+                "size": 0.61,
+                "opacity": 0.65
+              },
+              {
+                "t": 0.48,
+                "color": [
+                  75,
+                  111,
+                  255
+                ],
+                "size": 0.8,
+                "opacity": 0.89
+              },
+              {
+                "t": 0.77,
+                "color": [
+                  54,
+                  211,
+                  255
+                ],
+                "size": 1.1,
+                "opacity": 1
+              },
+              {
+                "t": 1,
+                "color": [
+                  137,
+                  251,
+                  255
+                ],
+                "size": 0.12,
+                "opacity": 0
+              }
+            ],
+            "opacity": 0.235,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 3,
+          "name": "星尘 · 外环",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 90271
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 1275,
+            "duration": 0,
+            "life": 44,
+            "life_spread": 0.61,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.77,
+            "height": 0.18,
+            "thickness": 0.21,
+            "spread": 6,
+            "branches": 0,
+            "mesh": 0,
+            "speed": -0.007,
+            "speed_spread": 0.3,
+            "lift": 0.0043,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.00034,
+            "frequency": 10,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.147,
+            "attraction": 0,
+            "size": 1.7,
+            "size_spread": 0.63,
+            "trail": 2.3,
+            "width": 0.39,
+            "glow": 1.12,
+            "softness": 0,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  114,
+                  75,
+                  235
+                ],
+                "size": 0.18,
+                "opacity": 0
+              },
+              {
+                "t": 0.2,
+                "color": [
+                  66,
+                  100,
+                  240
+                ],
+                "size": 0.57,
+                "opacity": 0.45
+              },
+              {
+                "t": 0.64,
+                "color": [
+                  100,
+                  188,
+                  252
+                ],
+                "size": 0.82,
+                "opacity": 0.82
+              },
+              {
+                "t": 0.76,
+                "color": [
+                  224,
+                  250,
+                  255
+                ],
+                "size": 1.14,
+                "opacity": 0.93
+              },
+              {
+                "t": 1,
+                "color": [
+                  121,
+                  68,
+                  255
+                ],
+                "size": 0.3,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 4,
+          "name": "潮汐 · 主旋臂",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 8084
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 435,
+            "duration": 0,
+            "life": 43,
+            "life_spread": 0.25,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.684,
+            "height": 0.18,
+            "thickness": 0.148,
+            "spread": 6,
+            "branches": 4,
+            "mesh": 0,
+            "speed": -0.0146,
+            "speed_spread": 0.22,
+            "lift": 0.0016,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.000245,
+            "frequency": 5.4,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.202,
+            "attraction": 0,
+            "size": 1.7,
+            "size_spread": 0.52,
+            "trail": 11.7,
+            "width": 0.55,
+            "glow": 0.81,
+            "softness": 0.23,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  25,
+                  38,
+                  104
+                ],
+                "size": 0.22,
+                "opacity": 0
+              },
+              {
+                "t": 0.2,
+                "color": [
+                  59,
+                  51,
+                  216
+                ],
+                "size": 0.6,
+                "opacity": 0.57
+              },
+              {
+                "t": 0.43,
+                "color": [
+                  22,
+                  115,
+                  233
+                ],
+                "size": 0.79,
+                "opacity": 0.81
+              },
+              {
+                "t": 0.68,
+                "color": [
+                  7,
+                  221,
+                  246
+                ],
+                "size": 0.93,
+                "opacity": 0.96
+              },
+              {
+                "t": 0.86,
+                "color": [
+                  115,
+                  250,
+                  255
+                ],
+                "size": 1.1,
+                "opacity": 0.97
+              },
+              {
+                "t": 1,
+                "color": [
+                  208,
+                  249,
+                  255
+                ],
+                "size": 0.2,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "curves": {
+              "vortex": [
+                {
+                  "frame": 0,
+                  "percent": 82,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 13,
+                  "percent": 105,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 29,
+                  "percent": 73,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 44,
+                  "percent": 100,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 56,
+                  "percent": 91,
+                  "ease": "Smooth"
+                },
+                {
+                  "frame": 71,
+                  "percent": 82,
+                  "ease": "Smooth"
+                }
+              ]
+            },
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 5,
+          "name": "银丝 · 收束",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 1984
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 182,
+            "duration": 0,
+            "life": 42,
+            "life_spread": 0.23,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.7,
+            "height": 0.18,
+            "thickness": 0.18,
+            "spread": 6,
+            "branches": 3,
+            "mesh": 0,
+            "speed": -0.014,
+            "speed_spread": 0.2,
+            "lift": 0.0052,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.00018,
+            "frequency": 6,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.228,
+            "attraction": 0,
+            "size": 1.3,
+            "size_spread": 0.46,
+            "trail": 15.8,
+            "width": 0.44,
+            "glow": 0.8,
+            "softness": 0.17,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  92,
+                  76,
+                  255
+                ],
+                "size": 0.33,
+                "opacity": 0
+              },
+              {
+                "t": 0.28,
+                "color": [
+                  112,
+                  86,
+                  255
+                ],
+                "size": 0.61,
+                "opacity": 0.65
+              },
+              {
+                "t": 0.48,
+                "color": [
+                  113,
+                  158,
+                  255
+                ],
+                "size": 0.8,
+                "opacity": 0.89
+              },
+              {
+                "t": 0.77,
+                "color": [
+                  188,
+                  248,
+                  255
+                ],
+                "size": 1.1,
+                "opacity": 1
+              },
+              {
+                "t": 1,
+                "color": [
+                  137,
+                  251,
+                  255
+                ],
+                "size": 0.12,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 6,
+          "name": "离子 · 金色微光",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 61028
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 233,
+            "duration": 0,
+            "life": 37,
+            "life_spread": 0.35,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.67,
+            "height": 0.18,
+            "thickness": 0.29,
+            "spread": 6,
+            "branches": 3,
+            "mesh": 0,
+            "speed": -0.013,
+            "speed_spread": 0.3,
+            "lift": 0.0061,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.000385,
+            "frequency": 7,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.195,
+            "attraction": 0,
+            "size": 2.11,
+            "size_spread": 0.5,
+            "trail": 4.95,
+            "width": 0.41,
+            "glow": 1.2,
+            "softness": 0,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  171,
+                  29,
+                  88
+                ],
+                "size": 0.19,
+                "opacity": 0
+              },
+              {
+                "t": 0.22,
+                "color": [
+                  255,
+                  106,
+                  24
+                ],
+                "size": 0.79,
+                "opacity": 0.72
+              },
+              {
+                "t": 0.45,
+                "color": [
+                  255,
+                  173,
+                  25
+                ],
+                "size": 1,
+                "opacity": 0.97
+              },
+              {
+                "t": 0.6,
+                "color": [
+                  255,
+                  233,
+                  149
+                ],
+                "size": 0.91,
+                "opacity": 0.97
+              },
+              {
+                "t": 0.83,
+                "color": [
+                  255,
+                  198,
+                  82
+                ],
+                "size": 0.61,
+                "opacity": 0.71
+              },
+              {
+                "t": 1,
+                "color": [
+                  223,
+                  104,
+                  80
+                ],
+                "size": 0.23,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 7,
+          "name": "虹膜 · 亮缘",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 377218
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 651,
+            "duration": 0,
+            "life": 23,
+            "life_spread": 0.38,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.268,
+            "height": 0.18,
+            "thickness": 0.11,
+            "spread": 6,
+            "branches": 0,
+            "mesh": 0,
+            "speed": -0.0035,
+            "speed_spread": 0.3,
+            "lift": 0.0019,
+            "drag": 0.014,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.00017,
+            "frequency": 14,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.245,
+            "attraction": 0,
+            "size": 1.72,
+            "size_spread": 0.65,
+            "trail": 5.5,
+            "width": 0.56,
+            "glow": 1,
+            "softness": 0.32,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  37,
+                  57,
+                  218
+                ],
+                "size": 0.14,
+                "opacity": 0
+              },
+              {
+                "t": 0.34,
+                "color": [
+                  22,
+                  156,
+                  243
+                ],
+                "size": 0.64,
+                "opacity": 0.53
+              },
+              {
+                "t": 0.61,
+                "color": [
+                  22,
+                  239,
+                  255
+                ],
+                "size": 0.86,
+                "opacity": 0.9
+              },
+              {
+                "t": 0.81,
+                "color": [
+                  228,
+                  255,
+                  255
+                ],
+                "size": 1,
+                "opacity": 0.97
+              },
+              {
+                "t": 1,
+                "color": [
+                  157,
+                  139,
+                  255
+                ],
+                "size": 0.2,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      },
+      {
+        "strip": {
+          "id": 8,
+          "name": "引力井 · 聚点",
+          "enabled": true,
+          "solo": false,
+          "locked": false,
+          "start": 0,
+          "end": null,
+          "trim": 0,
+          "source_frames": null,
+          "speed": 1,
+          "rate": [],
+          "reverse": false,
+          "repeat": false,
+          "fade_in": 0,
+          "fade_out": 0,
+          "blend": "Screen",
+          "pose": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": 1,
+            "opacity": 1,
+            "tint": [
+              255,
+              255,
+              255
+            ],
+            "gain": 1,
+            "ease": "Smooth"
+          },
+          "keys": {},
+          "seed": 88230
+        },
+        "content": {
+          "Particles": {
+            "style": "Swirl",
+            "shape": "Ring",
+            "count": 235,
+            "duration": 0,
+            "life": 38,
+            "life_spread": 0.12,
+            "fade": 0,
+            "periodic": true,
+            "radius": 0.225,
+            "height": 0.18,
+            "thickness": 0.23,
+            "spread": 6,
+            "branches": 3,
+            "mesh": 0,
+            "speed": -0.007,
+            "speed_spread": 0.22,
+            "lift": -0.00075,
+            "drag": 0.005,
+            "gravity": 0,
+            "bounce": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ],
+            "turbulence": 0.00014,
+            "frequency": 12,
+            "flow": 0,
+            "occlusion": 0,
+            "center": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              1,
+              0
+            ],
+            "range": 0.54,
+            "vortex": 0.23,
+            "attraction": 0,
+            "size": 1.68,
+            "size_spread": 0.52,
+            "trail": 5,
+            "width": 0.49,
+            "glow": 0.92,
+            "softness": 0,
+            "keys": [
+              {
+                "t": 0,
+                "color": [
+                  70,
+                  173,
+                  255
+                ],
+                "size": 0.28,
+                "opacity": 0
+              },
+              {
+                "t": 0.33,
+                "color": [
+                  37,
+                  196,
+                  223
+                ],
+                "size": 0.59,
+                "opacity": 0.41
+              },
+              {
+                "t": 0.55,
+                "color": [
+                  62,
+                  49,
+                  255
+                ],
+                "size": 0.87,
+                "opacity": 0.51
+              },
+              {
+                "t": 0.85,
+                "color": [
+                  231,
+                  70,
+                  255
+                ],
+                "size": 0.7,
+                "opacity": 0.62
+              },
+              {
+                "t": 1,
+                "color": [
+                  91,
+                  58,
+                  249
+                ],
+                "size": 0.23,
+                "opacity": 0
+              }
+            ],
+            "opacity": 1,
+            "playback": "Life",
+            "rate": 1,
+            "tint": false,
+            "rotation": 0,
+            "spin": 0,
+            "random_angle": false
+          }
+        }
+      }
+    ],
+    "draft": 0,
+    "loop_blend": 0,
+    "apng_loop": true,
+    "backwards": false,
+    "post": {
+      "exposure": -0.084,
+      "bloom": 0.84,
+      "threshold": 0.53,
+      "radius": 0.037,
+      "aberration": 0,
+      "distortion": 0,
+      "frequency": 1,
+      "shutter": 0,
+      "samples": 3
+    },
+    "graph": {
+      "enabled": false,
+      "nodes": []
+    }
+  },
+  "fluid": {
+    "fuel": 1,
+    "heat": 1,
+    "burn": 1,
+    "cool": 1,
+    "expansion": 1,
+    "eddy": 0,
+    "swirl": 0,
+    "oxygen": 1,
+    "radius": 0.65,
+    "center": [
+      0,
+      -0.15,
+      0
+    ],
+    "wind": [
+      0,
+      0,
+      0
+    ],
+    "axis": [
+      0,
+      1,
+      0
+    ],
+    "micro": 1,
+    "bounce": 1,
+    "penumbra": 1,
+    "jets_only": false
+  },
+  "pan": 0,
+  "grid": 128,
+  "frames": 72,
+  "vortex": 1,
+  "emission": 1,
+  "variation": 1,
+  "scatter": 1.2,
+  "depth": 1,
+  "fx": {
+    "wave": false,
+    "vapor": false,
+    "vapor_lift": 0.8,
+    "intensity": 0.76,
+    "radius": 0.75,
+    "width": 3.2,
+    "duration": 16,
+    "fan": 1,
+    "size": 2,
+    "trail": 2,
+    "gravity": 1,
+    "enabled": [
+      false,
+      false
+    ],
+    "delay": [
+      10,
+      24
+    ],
+    "gain": [
+      0.87,
+      0.8
+    ],
+    "scale": [
+      0.77,
+      0.58
+    ]
+  },
+  "electric": {
+    "enabled": false,
+    "color": [
+      50,
+      158,
+      255
+    ],
+    "power": 1,
+    "ring": 1,
+    "radial": 0.8,
+    "shell": 0.9,
+    "radius": 0.62,
+    "height": 0.32,
+    "shell_radius": 0.24,
+    "width": 1.2,
+    "roughness": 1,
+    "branches": 1,
+    "glow": 1,
+    "speed": 1,
+    "count": 12,
+    "cloud": 0,
+    "occlusion": 1,
+    "scatter": 1,
+    "white_flash": 0,
+    "black_flash": 0
+  },
+  "orb": {
+    "enabled": false,
+    "radius": 0.69,
+    "height": 1.03,
+    "spin": 1,
+    "density": 1,
+    "streak": 1,
+    "core": 1,
+    "breakup": 1,
+    "power": 1,
+    "rim": [
+      37,
+      101,
+      220
+    ],
+    "tint": [
+      133,
+      216,
+      255
+    ],
+    "hot": [
+      253,
+      254,
+      255
+    ]
+  },
+  "curves": [
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    []
+  ],
+  "shading": {
+    "ember": [
+      199,
+      43,
+      9
+    ],
+    "core": [
+      255,
+      244,
+      195
+    ],
+    "warmth": 1,
+    "glow": 1.8,
+    "breakup": 1,
+    "billows": 1,
+    "shadow": 1.5,
+    "sun": 0,
+    "sparks": 0.45,
+    "mushroom": false,
+    "mist_tail": 0,
+    "show_fire": false,
+    "show_smoke": false,
+    "show_sparks": false
+  },
+  "preset": 6,
+  "seed": 492718,
+  "spread": 1,
+  "lift": 1,
+  "curl": 1,
+  "spikes": 0.2,
+  "wind": 0,
+  "fire": 1.15,
+  "smoke": 1,
+  "decay": 2.5,
+  "detail": 1,
+  "flame": [
+    255,
+    100,
+    16
+  ],
+  "ash": [
+    78,
+    75,
+    74
+  ],
+  "light": 1,
+  "yaw": 20,
+  "elevation": 48,
+  "zoom": 1.12,
+  "offset": -0.249,
+  "fps": 30,
+  "size": 512,
+  "first": 0,
+  "last": 71
+}

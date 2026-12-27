@@ -77,7 +77,7 @@ with Image.open(base / "long.png") as anim, Image.open(base / "rewind.png") as r
     assert anim.getbbox() is None
 print("Late burst and rewind match original 320-frame animation")
 variants = set()
-for n in [128,192,256,320]:
+for n in [128,192,256,320,384]:
     with Image.open(base/f"grid-{n}.png") as anim:
         assert anim.n_frames == 48 and anim.size == (384,384)
         anim.seek(9)
@@ -85,5 +85,5 @@ for n in [128,192,256,320]:
         variants.add(anim.tobytes())
         anim.seek(47)
         assert not anim.getbbox()
-assert len(variants)==4
-print("All four grids produce unique output and exact seek results.")
+assert len(variants)==5
+print("All five grids produce unique output and exact seek results.")

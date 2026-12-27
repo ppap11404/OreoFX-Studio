@@ -2,12 +2,12 @@
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "1.6.0"
+$version = "2.0.0"
 $name = "OreoFX-Studio-v$version-win64"
 $root = Join-Path $PSScriptRoot "dist/$name"
 $exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"
 if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Unexpected application version." }
-if (Test-Path -LiteralPath $root) {throw "Choose an empty release folder to avoid bundling user files."}
+if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath "dist/$name.zip")) {throw "Choose an empty release folder to avoid bundling user files."}
 $mcp = Get-Item -LiteralPath "target/release/oreofx-mcp.exe"
 if ($mcp.VersionInfo.ProductVersion -ne $version) {throw "Unexpected MCP version."}
 $examples = Join-Path $root "Examples"
@@ -15,11 +15,13 @@ New-Item -ItemType Directory -Path $examples -Force | Out-Null
 Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $root 'OreoFX-Studio.exe')
 Copy-Item -LiteralPath $mcp.FullName -Destination (Join-Path $root 'OreoFX-MCP.exe')
 New-Item -ItemType Directory -Path (Join-Path $root "AI-Workspace") -Force | Out-Null
-foreach ($folder in "MCP","Skills") {
+foreach ($folder in "MCP","Skills","docs") {
     Copy-Item -LiteralPath $folder -Destination $root -Recurse
 }
 $toolList = & $mcp.FullName --tools
-if ($LASTEXITCODE -ne 0 -or ($toolList | ConvertFrom-Json).Count -ne 36) { throw "MCP schema generation failed." }
+if ($LASTEXITCODE -ne 0) { throw "MCP schema generation failed." }
+$tools = $toolList | ConvertFrom-Json
+if ($tools.Count -ne 58 -or ($tools.name | Sort-Object -Unique).Count -ne 58) { throw "Unexpected MCP tool catalog." }
 [System.IO.File]::WriteAllText((Join-Path $root 'MCP/tools.json'), $toolList, [System.Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
 Copy-Item -LiteralPath LICENSE -Destination (Join-Path $root 'LICENSE')
@@ -36,11 +38,13 @@ foreach ($asset in @('Directional.json','Wall.json','Node-motion.json','Node-mot
     Copy-Item -LiteralPath (Join-Path "test-output" $asset) -Destination $examples
 }
 Copy-Item -LiteralPath "tests/wall.obj" -Destination $examples
-Copy-Item -LiteralPath "examples/IonBloom.json","examples/StormBank.json","examples/Crown61.json","examples/Mist91.json","examples/WhiteSurge.json","examples/GroundSurge.json","examples/ChronoOrb.json" -Destination $examples
+foreach ($example in "IonBloom","StormBank","Crown61","Mist91","WhiteSurge","GroundSurge","ChronoOrb","EmberDrift","CrownStorm","ChronoGate","Vortex") {
+    Copy-Item -LiteralPath "examples/$example.json" -Destination $examples
+}
 $files = Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object { $_.Name -ne "SHA256.txt" }
 $files | Sort-Object FullName | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
     '{0}  {1}' -f $hash, $_.FullName.Substring($root.Length+1)
 } | Set-Content -LiteralPath (Join-Path $root 'SHA256.txt') -Encoding ascii
-Compress-Archive -LiteralPath $root -DestinationPath "dist/$name.zip" -Force
+Compress-Archive -LiteralPath $root -DestinationPath "dist/$name.zip"
 Get-FileHash -LiteralPath "dist/$name.zip", (Join-Path $root 'OreoFX-Studio.exe') | Format-List

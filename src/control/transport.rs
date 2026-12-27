@@ -95,9 +95,13 @@ impl Server {
         root: &Path,
         ro: bool,
         ctx: eframe::egui::Context,
+        pool: crate::gpu::Shared,
     ) -> Res<(Self, mpsc::Receiver<Event>)> {
         let (tx, rx) = mpsc::channel();
-        Ok((Self::listen(Host::new(root, ro, Some((tx, ctx)))?, 0)?, rx))
+        Ok((
+            Self::listen(Host::new(root, ro, Some((tx, ctx, pool)))?, 0)?,
+            rx,
+        ))
     }
     pub fn log(&self) -> Vec<String> {
         self.host

@@ -10,25 +10,52 @@ pub enum Ease {
     Smooth,
     Linear,
     Hold,
+    Bezier,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Key {
-    frame: usize,
-    percent: u16,
-    ease: Ease,
+pub struct Key {
+    pub frame: usize,
+    pub percent: u16,
+    pub ease: Ease,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handles: Option<[f32; 4]>,
 }
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(try_from = "Vec<Key>", into = "Vec<Key>")]
 pub struct Track(Vec<Key>);
+pub const DEFAULT_BEZIER: [f32; 4] = [0.33, 0., 0.67, 1.];
+fn valid_handles([a, b, c, d]: [f32; 4]) -> bool {
+    (0.0..=1.).contains(&a)
+        && (a..=1.).contains(&c)
+        && (-2.0..=3.).contains(&b)
+        && (-2.0..=3.).contains(&d)
+}
+pub fn bezier([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
+    if t <= 0. || t >= 1. {
+        return t.clamp(0., 1.);
+    }
+    let cubic = |u: f32, a: f32, b: f32| 3. * u * (1. - u) * (a * (1. - u) + b * u) + u * u * u;
+    let (mut lo, mut hi) = (0., 1.);
+    for _ in 0..17 {
+        let u = (lo + hi) * 0.5;
+        if cubic(u, x1, x2) < t {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    cubic((lo + hi) * 0.5, y1, y2)
+}
 impl TryFrom<Vec<Key>> for Track {
     type Error = String;
     fn try_from(mut keys: Vec<Key>) -> Result<Self, String> {
         keys.sort_by_key(|k| k.frame);
-        if keys
-            .iter()
-            .any(|k| k.frame >= MAX_FRAMES || k.percent > KEY_MAX)
-            || keys.windows(2).any(|pair| pair[0].frame == pair[1].frame)
+        if keys.iter().any(|k| {
+            k.frame >= MAX_FRAMES
+                || k.percent > KEY_MAX
+                || k.handles.is_some_and(|h| !valid_handles(h))
+        }) || keys.windows(2).any(|pair| pair[0].frame == pair[1].frame)
         {
             return Err("关键帧越界或重复".into());
         }
@@ -55,6 +82,7 @@ impl Track {
             frame: f,
             percent: v.min(KEY_MAX),
             ease,
+            handles: self.lookup(f).ok().and_then(|i| self.0[i].handles),
         };
         match self.lookup(f) {
             Ok(i) => self.0[i] = key,
@@ -72,6 +100,33 @@ impl Track {
     pub fn percent(&self, f: usize) -> u16 {
         self.lookup(f).map_or(0, |i| self.0[i].percent)
     }
+    pub(crate) fn integral(&self, local: usize) -> f32 {
+        if self.0.is_empty() {
+            return local as f32;
+        }
+        // Each renderer or UI thread owns a small, bounded playback cache.
+        thread_local! {
+            static CACHED:std::cell::RefCell<std::collections::VecDeque<(Track,Vec<f32>)>>=const{std::cell::RefCell::new(std::collections::VecDeque::new())};
+        }
+        CACHED.with(|cell| {
+            let mut entries = cell.borrow_mut();
+            let pos = if let Some(idx) = entries.iter().position(|(key, _)| key == self) {
+                idx
+            } else {
+                if entries.len() >= 32 {
+                    entries.pop_front();
+                }
+                entries.push_back((self.clone(), vec![0.]));
+                entries.len() - 1
+            };
+            let sums = &mut entries[pos].1;
+            while sums.len() <= local {
+                let k = sums.len() - 1;
+                sums.push(sums[k] + self.sample(k as f32 + 0.5) * 0.01);
+            }
+            sums[local]
+        })
+    }
     pub fn sample(&self, f: f32) -> f32 {
         let n = self.0.partition_point(|k| k.frame as f32 <= f);
         if n == 0 {
@@ -82,13 +137,108 @@ impl Track {
             return a.percent as f32;
         };
         let u = (f - a.frame as f32) / (b.frame - a.frame) as f32;
-        a.percent as f32
+        (a.percent as f32
             + (b.percent as f32 - a.percent as f32)
                 * match a.ease {
                     Ease::Linear => u,
                     Ease::Hold => 0.,
                     Ease::Smooth => u * u * (3. - 2. * u),
-                }
+                    Ease::Bezier => bezier(a.handles.unwrap_or(DEFAULT_BEZIER), u),
+                })
+        .clamp(0., KEY_MAX as f32)
+    }
+    pub fn handles(&self, f: usize) -> [f32; 4] {
+        self.lookup(f)
+            .ok()
+            .and_then(|i| self.0[i].handles)
+            .unwrap_or(DEFAULT_BEZIER)
+    }
+    pub fn set_handles(&mut self, f: usize, h: [f32; 4]) -> Result<(), String> {
+        let i = self.lookup(f).map_err(|_| "没有关键帧")?;
+        if !valid_handles(h) {
+            return Err("贝塞尔横向控制点需依次位于 0 到 1 之间，纵向范围为 -2 到 3".into());
+        }
+        self.0[i].ease = Ease::Bezier;
+        self.0[i].handles = Some(h);
+        Ok(())
+    }
+    pub fn keys(&self) -> &[Key] {
+        &self.0
+    }
+    pub fn insert_key(&mut self, k: Key) {
+        match self.lookup(k.frame) {
+            Ok(i) => self.0[i] = k,
+            Err(i) => self.0.insert(i, k),
+        }
+    }
+    pub fn retime(
+        &self,
+        selected: &[usize],
+        target: usize,
+        factor: f32,
+        delta: i32,
+        length: usize,
+        copy: bool,
+    ) -> Result<(Self, Vec<usize>), String> {
+        let mut list = self.clone();
+        let mut block = Vec::new();
+        for &at in selected {
+            let i = self.lookup(at).map_err(|_| "关键帧不存在")?;
+            block.push(self.0[i].clone());
+        }
+        if !copy {
+            let chosen = selected
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            list.0.retain(|key| !chosen.contains(&key.frame));
+        }
+        let frames = list.paste(&block, target, factor, delta, length, false)?;
+        Ok((list, frames))
+    }
+    pub fn paste(
+        &mut self,
+        keys: &[Key],
+        target: usize,
+        factor: f32,
+        delta: i32,
+        length: usize,
+        replace: bool,
+    ) -> Result<Vec<usize>, String> {
+        let start = keys.iter().map(|k| k.frame).min().ok_or("请先选中关键帧")?;
+        if !(0.001..=10000.).contains(&factor) {
+            return Err("关键帧倍率超出范围".into());
+        }
+        let mut block = Vec::with_capacity(keys.len());
+        let mut frames = std::collections::BTreeSet::new();
+        for mut k in keys.iter().cloned() {
+            k.frame = target.saturating_add(((k.frame - start) as f32 * factor).round() as usize);
+            if k.frame >= length.min(MAX_FRAMES) {
+                return Err("关键帧超出时间轴".into());
+            }
+            if (!replace && self.has(k.frame)) || !frames.insert(k.frame) {
+                return Err("关键帧重叠，请扩大间距".into());
+            }
+            k.percent = (k.percent as i32)
+                .saturating_add(delta)
+                .clamp(0, KEY_MAX as i32) as u16;
+            block.push(k);
+        }
+        if replace {
+            self.0.retain(|k| !frames.contains(&k.frame));
+        }
+        self.0.extend(block);
+        self.0.sort_unstable_by_key(|k| k.frame);
+        Ok(frames.into_iter().collect())
+    }
+    pub fn stretched(&self, from: usize, to: usize) -> Self {
+        let mut dst = Self::default();
+        for mut k in self.0.iter().cloned() {
+            k.frame = ((k.frame as f32 * to as f32 / from.max(1) as f32).round() as usize)
+                .min(MAX_FRAMES - 1);
+            dst.insert_key(k);
+        }
+        dst
     }
     pub fn shape(points: &[(usize, u16)]) -> Self {
         let mut t = Self::default();
@@ -99,7 +249,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 73] = [
+pub const NAMES: [&str; 92] = [
     "火光",
     "烟量",
     "辉光",
@@ -173,6 +323,25 @@ pub const NAMES: [&str; 73] = [
     "外沿色",
     "光丝色",
     "内核色",
+    "水平构图",
+    "燃料供给",
+    "初始温度",
+    "燃烧速率",
+    "冷却速率",
+    "热膨胀",
+    "局部湍流",
+    "旋流强度",
+    "影响半径",
+    "中心 X",
+    "中心 Y",
+    "中心 Z",
+    "风力 X",
+    "风力 Y",
+    "风力 Z",
+    "细丝密度",
+    "内部散射",
+    "软阴影",
+    "氧气供应",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -180,7 +349,7 @@ pub fn tracks() -> Curves {
     vec![Track::default(); NAMES.len()]
 }
 pub fn simulation(i: usize) -> bool {
-    (SIM..20).contains(&i) || (32..=39).contains(&i)
+    (SIM..20).contains(&i) || (32..=39).contains(&i) || (74..=87).contains(&i) || i == 91
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -327,6 +496,24 @@ impl Project {
         p.orb.rim = tint(p.orb.rim, 70);
         p.orb.tint = tint(p.orb.tint, 71);
         p.orb.hot = tint(p.orb.hot, 72);
+        p.pan += (k(73) - 1.) * 0.5;
+        let v = &mut p.fluid;
+        v.fuel *= k(74);
+        v.heat *= k(75);
+        v.burn *= k(76);
+        v.cool *= k(77);
+        v.expansion *= k(78);
+        v.eddy *= k(79);
+        v.swirl += k(80) - 1.;
+        v.radius *= k(81);
+        for i in 0..3 {
+            v.center[i] += k(82 + i) - 1.;
+            v.wind[i] += k(85 + i) - 1.;
+        }
+        v.micro *= k(88);
+        v.bounce *= k(89);
+        v.penumbra *= k(90);
+        v.oxygen *= k(91);
         p.decay *= k(32);
         p.fx.fan *= k(33);
         for n in 0..2 {

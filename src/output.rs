@@ -21,7 +21,7 @@ pub(crate) fn writer(
     path: &Path,
     size: u32,
     height: u32,
-    animation: Option<(usize, u16)>,
+    animation: Option<(usize, u16, bool)>,
 ) -> Result<png::Writer<BufWriter<File>>, String> {
     let mut enc = png::Encoder::new(
         BufWriter::new(File::create(path).map_err(err)?),
@@ -31,8 +31,9 @@ pub(crate) fn writer(
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
-    if let Some((len, fps)) = animation {
-        enc.set_animated(len as u32, 1).map_err(err)?;
+    if let Some((len, fps, repeat)) = animation {
+        enc.set_animated(len as u32, if repeat { 0 } else { 1 })
+            .map_err(err)?;
         enc.set_frame_delay(1, fps).map_err(err)?;
     }
     enc.write_header().map_err(err)
@@ -82,7 +83,12 @@ pub fn render(
     let result = (|| {
         let mut clip = false;
         let mut anim = if fmt == Format::Animation {
-            Some(writer(&tmp, p.size, p.size, Some((count, p.fps)))?)
+            Some(writer(
+                &tmp,
+                p.size,
+                p.size,
+                Some((count, p.fps, p.stack.apng_loop)),
+            )?)
         } else {
             None
         };
@@ -91,7 +97,9 @@ pub fn render(
             if !progress(i.saturating_sub(first), count) {
                 return Err("已取消导出".into());
             }
-            let bytes = gpu.frame(p, i, if i < first { 0 } else { p.size })?;
+            let bytes = gpu.frame_checked(p, i, if i < first { 0 } else { p.size }, || {
+                progress(i.saturating_sub(first), count)
+            })?;
             if i < first {
                 continue;
             }
@@ -162,9 +170,14 @@ fn batch(
                 dirs.push(path);
             } else if fmt == Format::Animation {
                 created.push(path.clone());
-                animations.push(writer(&path, p.size, p.size, Some((count, p.fps)))?);
+                animations.push(writer(
+                    &path,
+                    p.size,
+                    p.size,
+                    Some((count, p.fps, p.stack.apng_loop)),
+                )?);
             }
-            listing.push(serde_json::json!({"file":name,"index":d,"angle":q.evaluated(first).yaw.rem_euclid(360.),"offset":q.scene.angle()}));
+            listing.push(serde_json::json!({"file":name,"index":d,"angle":q.evaluated(q.source_head(first)).yaw.rem_euclid(360.),"offset":q.scene.angle()}));
             views.push(q);
         }
         gpu.prepare(p, first);
@@ -174,14 +187,15 @@ fn batch(
                 if !progress(0, total) {
                     return Err("已取消导出".into());
                 }
-                gpu.frame(p, i, 0)?;
+                gpu.frame_checked(p, i, 0, || progress(0, total))?;
                 continue;
             }
             for (d, q) in views.iter().enumerate() {
                 if !progress((i - first) * faces + d, total) {
                     return Err("已取消导出".into());
                 }
-                let bytes = gpu.frame(q, i, p.size)?;
+                let bytes =
+                    gpu.frame_checked(q, i, p.size, || progress((i - first) * faces + d, total))?;
                 clipped |= border(&bytes, p.size);
                 if fmt == Format::Animation {
                     animations[d].write_image_data(&bytes).map_err(err)?;
@@ -203,7 +217,7 @@ fn batch(
         created.push(manifest.clone());
         fs::write(manifest,serde_json::to_vec_pretty(&serde_json::json!({
  "directions":listing,"clockwise":!p.scene.reverse,"first":first,"last":last,"fps":p.fps,"size":p.size,
- "step":360.0 / faces as f32,"sun_degrees":p.evaluated(first).shading.sun
+ "step":360.0 / faces as f32,"sun_degrees":p.evaluated(p.stack.base.source_time(p.source_head(first),p.frames)).shading.sun
  })).map_err(err)?).map_err(err)?;
         progress(total, total);
         Ok(clipped)

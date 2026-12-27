@@ -437,20 +437,20 @@ pub fn raster(p: &Project, source: &Project, frame: usize, w: u32) -> Discharge 
     let flash = e.white_flash.max(e.black_flash);
     e.width *= 1. + flash * 0.23;
     let n = w as usize;
-    let (sa, ca) = p.yaw.to_radians().sin_cos();
-    let (se, ce) = p.elevation.to_radians().sin_cos();
+    let (right, up, front) = p.basis();
     let half = w as f32 * 0.5;
-    let up = Vec3::new(-sa * se, ce, -ca * se);
-    let right = Vec3::new(ca, 0., -sa);
     let mut ink = Canvas {
         e,
         n,
         discharge: Discharge::new(n),
         right,
         up,
-        front: right.cross(up),
+        front,
         scale: half * p.zoom,
-        center: Vec2::new(1., 1. + p.offset - crate::mesh::ORIGIN[1] * ce * p.zoom) * half
+        center: Vec2::new(
+            1. + p.pan + crate::mesh::ORIGIN[1] * right.y * p.zoom,
+            1. + p.offset - crate::mesh::ORIGIN[1] * up.y * p.zoom,
+        ) * half
             - Vec2::splat(0.5),
     };
     let count = e.count.round().clamp(1., 36.) as usize;

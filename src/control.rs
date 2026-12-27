@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 mod commands;
 mod graphics;
+mod reference_api;
 mod shp;
 mod spec;
+mod studio_api;
 mod transport;
 use crate::{
     gpu::Gpu,
@@ -72,7 +74,7 @@ struct Core {
     source: Source,
     gate: Mutex<()>,
     log: Mutex<VecDeque<String>>,
-    gpu: Mutex<Option<Gpu>>,
+    gpu: crate::gpu::Shared,
     job: Mutex<Value>,
     cancel: AtomicBool,
     closed: AtomicBool,
@@ -83,13 +85,21 @@ impl Host {
     fn new(
         root: &Path,
         ro: bool,
-        source: Option<(mpsc::Sender<Event>, eframe::egui::Context)>,
+        source: Option<(
+            mpsc::Sender<Event>,
+            eframe::egui::Context,
+            crate::gpu::Shared,
+        )>,
     ) -> Res<Self> {
         if !root.is_dir() {
             return Err("Choose an existing workspace folder".into());
         }
+        let gpu = source
+            .as_ref()
+            .map(|item| item.2.clone())
+            .unwrap_or_default();
         let source = match source {
-            Some((tx, ctx)) => Source::Editor(tx, ctx),
+            Some((tx, ctx, _)) => Source::Editor(tx, ctx),
             None => Source::Headless(Mutex::new(Box::new(Local {
                 view: View {
                     p: Project::preset(0),
@@ -105,7 +115,7 @@ impl Host {
             source,
             gate: Mutex::new(()),
             log: Default::default(),
-            gpu: Default::default(),
+            gpu,
             job: Mutex::new(json!({"job":0,"state":"idle"})),
             cancel: false.into(),
             closed: false.into(),
@@ -179,6 +189,19 @@ impl Host {
             file
         };
         Ok(out)
+    }
+    fn preview_gpu(&self) -> Res<std::sync::MutexGuard<'_, Option<Gpu>>> {
+        if let Ok(g) = self.0.gpu.try_lock() {
+            return Ok(g);
+        }
+        if matches!(self.0.source, Source::Editor(..))
+            && self.0.job.lock().unwrap()["state"] != "running"
+        {
+            // The displayed preview yields at a frame boundary. Both APIs
+            // reuse one GPU so high-resolution scenes never allocate twice.
+            return self.0.gpu.request();
+        }
+        Err("GPU busy, poll render_status or wait for local rendering".into())
     }
     fn view(&self) -> Res<View> {
         match &self.0.source {
@@ -263,7 +286,10 @@ impl Host {
             return Err("Disconnected".into());
         }
         match n {
-            "preset_list" => return reply(json!({"presets":project::PRESETS})),
+            "preset_list" => {
+                return reply(json!({"presets":project::PRESETS,
+                "examples":crate::gallery::ITEMS.map(|e|json!({"id":e.id,"title":e.title,"features":e.note,"focus":e.focus,"layer":e.layer}))}));
+            }
             "workspace_list" => {
                 let mut names = Vec::new();
                 for item in fs::read_dir(&self.0.root).map_err(err)?.flatten() {
@@ -290,6 +316,7 @@ impl Host {
                             | "pal"
                             | "shp"
                             | "apng"
+                            | "vdb"
                     ) {
                         names.push(item.file_name().to_string_lossy().to_string());
                         if names.len() > 500 {
@@ -328,12 +355,30 @@ impl Host {
         let mut v = before.clone();
         let p = &mut v.p;
         let f = int(a, "frame", v.frame);
-        if n != "timeline_set" && f >= p.frames {
+        if !matches!(n, "timeline_set" | "keyframe_set" | "keyframe_delete") && f >= p.frames {
             return Err("Frame outside timeline".into());
         }
         let mut out = json!({"ok":true});
         let mut png = None;
+        if n.starts_with("mesh_") {
+            p.stack.unlocked(0)?;
+        }
         match n {
+            "render_queue" | "render_vdb" | "render_tracks" => return self.render(n, a, p.clone()),
+            _ if studio_api::TOOLS.iter().any(|t| t.0 == n) => {
+                (out, png) = self.studio(n, a, p, f)?;
+                if matches!(n, "layer_list" | "layer_get" | "preview_variants") {
+                    return Ok((out, png));
+                }
+                v.frame = v.frame.clamp(p.first, p.last);
+            }
+            "reference_analyze" | "reference_compare" | "reference_export" => {
+                return self.reference_call(n, a, p, f);
+            }
+            "reference_match" => {
+                (out, png) = self.reference_call(n, a, p, f)?;
+                v.frame = v.frame.clamp(p.first, p.last);
+            }
             "project_get" => {
                 let slots=p.scene.all().enumerate().map(|(i,c)|json!({"slot":i,"name":c.mesh.name,"enabled":c.enabled,"role":c.role,"base":c.base,"keys":c.keys})).collect::<Vec<_>>();
                 p.scene.others.clear();
@@ -355,7 +400,10 @@ impl Host {
                         "speed":c.speed,"start":c.start,"clip":c.clip
                     })
                 });
+                let summary = studio_api::summary(p);
+                p.stack = Default::default();
                 let mut q = json!(p);
+                q["stack"] = summary;
                 q["scene"] = json!(p.scene);
                 q["curves"] = Value::Object(
                     spec::PARAMS
@@ -369,7 +417,12 @@ impl Host {
                     json!({"project":q,"frame":v.frame,"mesh":mesh,"meshes":slots,"preset_name":project::PRESETS[p.preset]}),
                 );
             }
-            "parameter_list" => return reply(spec::parameters(p)),
+            "parameter_list" => {
+                return reply(spec::parameters(studio_api::effect_mut(
+                    p,
+                    field(a, "layer", 0)?,
+                )?));
+            }
             "project_save" => {
                 use std::io::Write;
                 let dest = self.path(a, true, &["json"])?;
@@ -383,44 +436,49 @@ impl Host {
                 return reply(json!({"saved":a["path"],"bytes":data.len()}));
             }
             "project_create" => {
-                let i = int(a, "preset", 0);
-                if i >= project::PRESETS.len() {
-                    return Err("Unknown preset".into());
+                if let Some(id) = a["example"].as_str() {
+                    if a.get("preset").is_some() {
+                        return Err("Choose one preset or example".into());
+                    }
+                    let item = crate::gallery::ITEMS
+                        .iter()
+                        .find(|e| e.id == id)
+                        .ok_or("Unknown example")?;
+                    *p = item.project()?;
+                    v.frame = item.focus;
+                } else {
+                    let i = int(a, "preset", 0);
+                    if i >= project::PRESETS.len() {
+                        return Err("Unknown preset".into());
+                    }
+                    *p = Project::preset(i);
+                    v.frame = p.first;
                 }
-                *p = Project::preset(i);
-                v.frame = p.first;
+                out["frame"] = json!(v.frame);
             }
             "project_open" => {
                 *p = crate::editor::load_project(&self.path(a, false, &["json"])?)?;
                 v.frame = p.first;
             }
             "parameter_set" => {
-                if let Some(value) = a["values"].get("shading.mist_tail") {
-                    let extra: usize = read(value)?;
-                    if extra > project::MAX_FRAMES - p.frames + p.shading.mist_tail {
-                        return Err("Smoke tail exceeds timeline limit".into());
-                    }
-                    p.set_mist_tail(extra);
-                    v.frame = v.frame.clamp(p.first, p.last);
-                    out["frames"] = json!(p.frames);
+                let id = field(a, "layer", 0)?;
+                p.stack.unlocked(id)?;
+                let q = studio_api::effect_mut(p, id)?;
+                studio_api::patch_effect(q, &a["values"])?;
+                let seed = q.seed;
+                out["frames"] = json!(q.frames);
+                if id != 0 {
+                    p.stack.get_mut(id).unwrap().seed = seed;
                 }
-                let scene = std::mem::take(&mut p.scene);
-                let mut q = json!(p);
-                for (k, x) in a["values"].as_object().unwrap() {
-                    if !spec::PARAMS
-                        .iter()
-                        .chain(spec::EXTRA.iter())
-                        .any(|s| *s == k)
-                    {
-                        return Err(format!("Unknown parameter {k}"));
-                    }
-                    *q.pointer_mut(&spec::ptr(k))
-                        .ok_or("Parameter unavailable")? = x.clone();
-                }
-                *p = read(&q)?;
-                p.scene = scene;
+                v.frame = v.frame.clamp(p.first, p.last);
             }
             "keyframe_set" | "keyframe_delete" | "curve_set" => {
+                let id = field(a, "layer", 0)?;
+                p.stack.unlocked(id)?;
+                let p = studio_api::effect_mut(p, id)?;
+                if n != "curve_set" && f >= p.frames {
+                    return Err("Keyframe outside source timeline".into());
+                }
                 let i = spec::PARAMS
                     .iter()
                     .position(|k| *k == a["parameter"])
@@ -437,14 +495,20 @@ impl Host {
                             k,
                             read(&key["percent"])?,
                             field(key, "ease", Default::default())?,
-                        )
+                        );
+                        if !key["handles"].is_null() {
+                            t.set_handles(k, read(&key["handles"])?)?;
+                        }
                     }
                 } else if n == "keyframe_set" {
                     t.set(
                         f,
                         read(&a["percent"])?,
                         field(a, "ease", Default::default())?,
-                    )
+                    );
+                    if !a["handles"].is_null() {
+                        t.set_handles(f, read(&a["handles"])?)?;
+                    }
                 } else {
                     if !t.has(f) {
                         return Err("Key not found".into());
@@ -458,7 +522,17 @@ impl Host {
                 if !(8..=project::MAX_FRAMES).contains(&len) {
                     return Err("Expected 8..20480 frames".into());
                 }
-                p.resize(len);
+                if a["stretch"] == true {
+                    p.stretch(len)?;
+                } else {
+                    p.resize(len);
+                }
+                p.stack.backwards = field(a, "backwards", p.stack.backwards)?;
+                p.stack.apng_loop = field(a, "apng_loop", p.stack.apng_loop)?;
+                p.stack.loop_blend = int(a, "loop_blend", p.stack.loop_blend.min(len / 2));
+                if p.stack.loop_blend > len / 2 {
+                    return Err("Loop overlap exceeds half of timeline".into());
+                }
                 p.first = int(a, "first", p.first);
                 p.last = int(a, "last", p.last);
                 p.fps = field(a, "fps", p.fps)?;
@@ -480,10 +554,15 @@ impl Host {
                 s.reverse = field(a, "reverse", s.reverse)?;
                 s.focus = field(a, "focus", s.focus)?;
                 s.pitch = field(a, "pitch", s.pitch)?;
-                out["angle"] = json!(p.evaluated(f).yaw);
+                out["angle"] = json!(p.evaluated(p.source_head(f)).yaw);
             }
             "simulation_set" => {
                 p.grid = field(a, "grid", p.grid)?;
+                p.stack.draft = field(a, "draft_grid", p.stack.draft)?;
+                if a["seed"].is_number() || a["axis"].is_array() {
+                    p.stack.unlocked(0)?;
+                }
+                p.fluid.axis = field(a, "axis", p.fluid.axis)?;
                 p.seed = field(a, "seed", p.seed)?;
             }
             "simulation_reset" => {

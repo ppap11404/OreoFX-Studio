@@ -1,5 +1,7 @@
 # 动画和输出
 
+多层时序、按层导出、循环、OpenVDB 与队列参见[分层与自动化](studio.md)。
+
 - timeline_set 使用从 0 开始的帧号，first 和 last 均包含。249 帧全程设为 frames 249、first 0、last 248。扩展时间轴后，检查实际烟雾的存续，按需要增加持续发射或二次喷发。
 - preview_sheet 的 frames 数组最多 32 项，按升序去重。width 为单格宽度，64 到 1024，8 的倍数。draft 使用 128³，改变模拟精度也会改变形态。最终扫描不传 draft，默认取工程输出尺寸。alpha 小于 4 视为空。ground_tiles 按半尺寸落地、每格宽 60 像素计算，代表画面横向跨度。
 - mesh_import 读取 OBJ、GLB 和 ABC。第二次起用 append=true 保留之前的网格，最多 8 个。mesh_select 与第 0 槽交换，之后重新读取 project_get。每次编辑当前槽。Solid 阻挡，Emit 发射，Both 同时生效。任一启用的发射源 replace=true 会关闭默认喷发。

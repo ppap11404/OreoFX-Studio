@@ -1,41 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{Clip, Geometry};
+use crate::vdb::blender;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
-fn blender() -> Result<PathBuf, String> {
-    let mut candidates = vec![];
-    if let Some(x) = std::env::var_os("OREOFX_BLENDER") {
-        candidates.push(PathBuf::from(x))
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("blender").join("blender.exe"));
-    }
-    // A workspace checkout may keep Blender next to the project directory.
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe
-            .ancestors()
-            .find(|d| d.file_name().is_some_and(|n| n == "OreoFX-Studio"))
-            .and_then(Path::parent)
-    {
-        candidates.push(parent.join("blender5.3").join("blender.exe"));
-    }
-    if let Ok(versions) = fs::read_dir(r"C:\Program Files\Blender Foundation") {
-        candidates.extend(versions.flatten().map(|e| e.path().join("blender.exe")))
-    }
-    if let Some(paths) = std::env::var_os("PATH") {
-        candidates.extend(std::env::split_paths(&paths).map(|p| p.join("blender.exe")))
-    }
-    candidates
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| "ABC 导入需要 Blender，请设置 OREOFX_BLENDER 指向 blender.exe".into())
-}
 pub(super) fn decode(path: &Path, fps: u16) -> Result<Vec<Clip>, String> {
     let blender = blender()?;
     let path = std::path::absolute(path).map_err(|e| e.to_string())?;

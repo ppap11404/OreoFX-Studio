@@ -75,6 +75,7 @@ pub fn draw(
     uniforms: &[[f32; 4]],
     pixels: &mut [u8],
     mask: &crate::mesh::Mask,
+    field: &crate::field::Field,
 ) {
     if p.shading.sparks == 0. || !p.shading.show_sparks || frame >= p.frames - 1 || frame == 0 {
         return;
@@ -87,8 +88,7 @@ pub fn draw(
         }
         let end = smooth((p.frames - 1 - frame) as f32 / 8.);
         let extension = 1. - (-0.137 * (t + 0.45)).exp();
-        let (sa, ca) = p.yaw.to_radians().sin_cos();
-        let (se, ce) = p.elevation.to_radians().sin_cos();
+        let (right, up, front) = p.basis();
         let mut seed = p
             .seed
             .wrapping_add(71 + 7919 * n as u32)
@@ -150,12 +150,13 @@ pub fn draw(
                 let x = root[0] * emerge + dir[0] * factor + p.wind * a * 0.006 + spin * a * a;
                 let y = (root[1] + 0.36) * emerge + dir[1] * factor - 0.36 - gravity * a * a;
                 let z = root[2] * emerge + dir[2] * factor;
-                let horizontal = x * ca - z * sa;
-                let vertical = y * ce - (z * ca + x * sa) * se;
+                let particle = glam::Vec3::new(x, y, z);
+                let horizontal = particle.dot(right);
+                let vertical = particle.dot(up);
                 [
-                    (1. + horizontal * p.zoom) * w as f32 * 0.5,
+                    (1. + p.pan + horizontal * p.zoom) * w as f32 * 0.5,
                     (1. + p.offset - vertical * p.zoom) * w as f32 * 0.5,
-                    y * se + (z * ca + x * sa) * ce,
+                    particle.dot(front),
                     y,
                     x,
                     z,
@@ -166,7 +167,15 @@ pub fn draw(
                 continue;
             }
             let a = pos((age - streak).max(0.));
-            let front = smooth((b[2] + 0.35) * 1.7);
+            let front = if field.has_profiles() {
+                field.transmission(
+                    b[0] as usize,
+                    b[1] as usize,
+                    p.view.origin + p.view.scale * b[2],
+                )
+            } else {
+                0.27 + 0.73 * smooth((b[2] + 0.35) * 1.7)
+            };
             let border = b[0].min(b[1]).min(w as f32 - b[0]).min(w as f32 - b[1]);
             let strength = if wisp { 0.69 } else { 1. }
                 * end
@@ -174,7 +183,7 @@ pub fn draw(
                 * smooth(age)
                 * smooth((life - age) * 0.22)
                 * brightness
-                * (0.27 + 0.73 * front)
+                * front
                 * smooth((b[3] + 0.55) * 7.)
                 * smooth(border / (scale * 24.));
             if strength < 0.008 {

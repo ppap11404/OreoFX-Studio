@@ -1,6 +1,6 @@
-# Oreo FX Studio 1.6 · AI 接入
+# Oreo FX Studio 2.0 · AI 接入
 
-程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 需要 Blender。可先让 AI 执行一条具体的任务。
+程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 和转换 OpenVDB 文件需要 Blender。可先让 AI 执行一条具体的任务。
 
 > 使用当前工程，在不改随机种子和光照方向的前提下，让火焰更早转烟。先给我看第 3、6、12、18、24、36 帧拼图，再比较八方向第 6 帧。检查裁切，另存工程并导出透明 APNG。
 
@@ -12,6 +12,17 @@
 4. AI 面板显示最近调用和导出进度，可随时取消渲染或点「断开并停用」。关闭面板保留服务，退出软件停止服务。切换工作目录和权限要先断开。
 
 服务只绑定 127.0.0.1，地址含随机访问凭据。只交给信任的本机客户端。可写模式可修改当前工程、读取工作目录内支持的素材并写新文件。只读允许查看工程、素材文件名、参考图对比和渲染预览。连接的 AI 客户端可能把返回的图片与工程参数发送给其模型服务。软件自身不上传素材。
+
+## 分层工程
+
+在同一个客户端会话里调用 `session_info`、`project_get` 和 `parameter_list` 确认当前状态。已有修改时先另存工程。调用 `preset_list` 查看 7 个预设和 4 个带说明的分层示例。使用 `project_create` 的 `example` 参数选取 EmberDrift、CrownStorm、ChronoGate 或 Vortex。示例工程以独立副本加载，无需额外放置文件。
+
+- `layer_list` 返回按合成顺序排列的编号，主效果为 0。`layer_get` 返回时间、变换键和内容设置。修改后重新读取分层信息。可在视图和输出工具中指定单层。
+- `preview_variants` 返回九宫格图与种子。固定帧号和 round，再传 draft=false 比较成片精度。用 `variant_apply` 套用其中一个种子。
+- 动画对照从 `reference_analyze` 开始，使用 `reference_compare` 看左右图或叠加图。需要调构图或曲线时再调用 `reference_match`。可用 `reference_export` 导出测量表。
+- `render_tracks` 按指定 ID 分轨。`render_layers` 将单个效果拆成火、烟、火星、波环等通道。`render_queue` 接受多个工程路径。逐项检查返回的 results，包括失败项。撤销编辑不会撤销已经导出的文件。
+
+可直接运行 [layers.json](examples/layers.json)，也可查看[分层接口与例子](../Skills/oreofx-studio/references/studio.md)。启动独立服务时请指定专用工作目录。新进程会使用新版工具清单，已经连接的客户端需要重新连接。
 
 ## 超时空球
 
@@ -41,6 +52,7 @@
 .\OreoFX-MCP.exe --batch MCP\examples\orange.json
 .\OreoFX-MCP.exe --batch MCP\examples\directions.json
 .\OreoFX-MCP.exe --batch MCP\examples\shp.json
+.\OreoFX-MCP.exe --batch MCP\examples\layers.json
 ```
 
 --preview、--analyze、--render 和 --batch 默认以输入文件所在目录为工作目录。示例的输出会写进 MCP/examples 目录。重复运行前请换输出名或复制脚本到新的空文件夹。--render 使用工程设置的方向数，可加 --directions 1 导出当前视角，--sequence 输出 PNG 序列。
@@ -49,7 +61,7 @@
 
 ## 调参和验收
 
-便携包 MCP/tools.json 由可执行文件生成，列出 36 个工具的输入类型。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
+便携包 MCP/tools.json 由可执行文件生成，列出 58 个工具的输入类型，只读服务开放其中 16 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
 
@@ -59,7 +71,7 @@ compare_reference 对比图片第一帧和当前渲染的可见边界、平均�
 
 ## 环形蘑菇云
 
-将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。
+将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。蘑菇云的轮廓和翻卷由自身的种子与时间控制。切换回普通体积模拟时设为 false。
 
 环形蘑菇云使用 shading.mist_tail 指定额外的渐隐帧数。调用 parameter_set 将它设成 30，会在原时长基础上延长 30 帧，并返回更新后的 frames。重复设为同一值不会叠加，设为 0 可还原。无需额外调用 timeline_set 加长。若原导出区间未覆盖末帧，请手动扩展导出区间。示例见 Examples/Mist91.json。
 

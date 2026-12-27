@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub const BRANCHES: usize = 28;
 pub const STAGE_WORDS: usize = 1 + 3 * BRANCHES;
-pub const UNIFORM_WORDS: usize = 15 + 3 * STAGE_WORDS;
-pub const GRIDS: [u32; 4] = [128, 192, 256, 320];
+pub const UNIFORM_WORDS: usize = 15 + 3 * STAGE_WORDS + 9 + 3 * crate::layers::MAX_JETS;
+pub const GRIDS: [u32; 5] = [128, 192, 256, 320, 384];
 pub const DEFAULT_GRID: u32 = 256;
 fn legacy_grid() -> u32 {
     192
@@ -83,6 +83,14 @@ impl Shading {
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "crate::layers::Stack::simple")]
+    pub stack: crate::layers::Stack,
+    #[serde(default)]
+    pub fluid: crate::fluid::Fluid,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(skip)]
+    pub view: crate::fluid::View,
     #[serde(default, skip_serializing_if = "crate::mesh::Scene::empty")]
     pub scene: crate::mesh::Scene,
     #[serde(default = "legacy_grid")]
@@ -308,6 +316,13 @@ impl Project {
         p
     }
     pub fn visible(&self) -> bool {
+        self.stack.graph.has_generator()
+            || (self.stack.base_active() && self.base_visible())
+            || self.stack.layers.iter().any(|l| {
+                self.stack.active(&l.strip) && !matches!(l.content, crate::layers::Content::Jet(_))
+            })
+    }
+    fn base_visible(&self) -> bool {
         let s = &self.shading;
         (s.show_fire && self.fire > 0.)
             || (s.show_smoke && self.smoke > 0.)
@@ -352,7 +367,7 @@ impl Project {
             }
             self.version = 8;
         }
-        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59 | 61 | 62) {
+        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59 | 61 | 62 | 73) {
             self.curves
                 .resize_with(crate::animation::NAMES.len(), Track::default);
         }
@@ -372,6 +387,7 @@ impl Project {
         }
         self.first = self.first.min(self.last - 1);
         self.frames = n;
+        self.stack.loop_blend = self.stack.loop_blend.min(n / 2);
         self.shading.mist_tail = self.shading.mist_tail.min(n - 8);
         self.fx.delay[1] = self.fx.delay[1].min(n - 2);
         self.fx.delay[0] = self.fx.delay[0].min(self.fx.delay[1] - 1);
@@ -386,6 +402,10 @@ impl Project {
     }
     pub fn same_simulation(&self, b: &Self) -> bool {
         self.grid == b.grid
+            && self.fluid.simulation() == b.fluid.simulation()
+            && self.stack.injectors().eq(b.stack.injectors())
+            && (self.stack.injectors().next().is_none()
+                || (self.frames == b.frames && self.stack.solo() == b.stack.solo()))
             && self.scene.focus == b.scene.focus
             && self.scene.pitch == b.scene.pitch
             && self.scene.enabled().eq(b.scene.enabled())
@@ -415,6 +435,10 @@ impl Project {
     }
     pub fn valid(&self) -> bool {
         self.version == 8
+            && self.stack.valid()
+            && self.stack.loop_blend <= self.frames / 2
+            && self.fluid.valid()
+            && self.pan.abs() <= 2.5
             && self.scene.valid()
             && GRIDS.contains(&self.grid)
             && self.curves.len() == crate::animation::NAMES.len()
@@ -462,6 +486,13 @@ impl Project {
             .all(|(x, a, b)| (*a..=*b).contains(x))
     }
     pub fn visual(mut self) -> Self {
+        self.stack.graph.visual();
+        self.stack.base.locked = false;
+        self.stack.base.name = "主效果".into();
+        for layer in &mut self.stack.layers {
+            layer.strip.locked = false;
+            layer.strip.name.clear();
+        }
         self.first = 0;
         self.last = self.frames - 1;
         self.size = 512;
@@ -542,10 +573,11 @@ impl Project {
         ]);
         for n in 0..3 {
             let (start, mut gain, scale) = self.fx.stage(n);
-            if self
-                .scene
-                .enabled()
-                .any(|m| m.role != crate::mesh::Role::Solid && m.replace)
+            if self.fluid.jets_only
+                || self
+                    .scene
+                    .enabled()
+                    .any(|m| m.role != crate::mesh::Role::Solid && m.replace)
             {
                 gain = 0.;
             }
@@ -573,6 +605,7 @@ impl Project {
             self.fx.stage(1).1,
             self.fx.stage(2).1,
         ]);
+        self.render_words(&mut data, frame);
         data
     }
     // Each source occupies three vec4s: tip/radius, velocity/strength, root/heat.

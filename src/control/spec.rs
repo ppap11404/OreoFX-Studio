@@ -74,8 +74,27 @@ pub const PARAMS: [&str; crate::animation::NAMES.len()] = [
     "orb.rim",
     "orb.tint",
     "orb.hot",
+    "pan",
+    "fluid.fuel",
+    "fluid.heat",
+    "fluid.burn",
+    "fluid.cool",
+    "fluid.expansion",
+    "fluid.eddy",
+    "fluid.swirl",
+    "fluid.radius",
+    "fluid.center.0",
+    "fluid.center.1",
+    "fluid.center.2",
+    "fluid.wind.0",
+    "fluid.wind.1",
+    "fluid.wind.2",
+    "fluid.micro",
+    "fluid.bounce",
+    "fluid.penumbra",
+    "fluid.oxygen",
 ];
-pub const EXTRA: [&str; 14] = [
+pub const EXTRA: [&str; 15] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -90,6 +109,7 @@ pub const EXTRA: [&str; 14] = [
     "shading.mist_tail",
     "fx.vapor",
     "orb.enabled",
+    "fluid.jets_only",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -97,6 +117,7 @@ pub fn ptr(k: &str) -> String {
 pub fn parameters(p: &Project) -> Value {
     let mut plain = p.clone();
     plain.scene = Default::default();
+    plain.stack = Default::default();
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
     let bounds: [(f64, f64); PARAMS.len()] = [
@@ -173,6 +194,25 @@ pub fn parameters(p: &Project) -> Value {
         (0., 255.),
         (0., 255.),
         (0., 255.),
+        (-2.5, 2.5),
+        (0., 6.),
+        (0., 6.),
+        (0., 6.),
+        (0., 6.),
+        (0., 6.),
+        (0., 8.),
+        (-8., 8.),
+        (0.01, 3.),
+        (-2., 2.),
+        (-2., 2.),
+        (-2., 2.),
+        (-8., 8.),
+        (-8., 8.),
+        (-8., 8.),
+        (0., 5.),
+        (0., 5.),
+        (0., 4.),
+        (0., 5.),
     ];
     let more: [&str; EXTRA.len()] = [
         "随机种子",
@@ -189,6 +229,7 @@ pub fn parameters(p: &Project) -> Value {
         "烟尾延长帧数",
         "白烟冲击波",
         "启用穹顶",
+        "只用共享发射源",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
@@ -217,7 +258,7 @@ pub fn parameters(p: &Project) -> Value {
             .get(i)
             .copied()
             .unwrap_or_else(|| more[i - PARAMS.len()]);
-        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1")}});
+        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1"|"fluid.jets_only")}});
     }
     map
 }
@@ -228,17 +269,25 @@ fn schema(t: &str) -> Value {
         "s" => json!({"type":"string","minLength":1}),
         "b" => json!({"type":"boolean"}),
         "obj" => json!({"type":"object"}),
+        "handles" => json!({"type":"array","items":schema("n"),"minItems":4,"maxItems":4}),
         "xyz" => json!({"type":"array","items":schema("n"),"minItems":3,"maxItems":3}),
         "frames" => json!({"type":"array","items":schema("i"),"minItems":1,"maxItems":32}),
         "keys" => {
-            json!({"type":"array","maxItems":20480,"items":input("frame:i! percent:p! ease:ease")})
+            json!({"type":"array","maxItems":20480,"items":input("frame:i! percent:p! ease:ease handles:handles")})
         }
         "p" => json!({"type":"integer","minimum":0,"maximum":1000}),
-        "ease" => json!({"type":"string","enum":["Smooth","Linear","Hold"]}),
+        "ease" => json!({"type":"string","enum":["Smooth","Linear","Hold","Bezier"]}),
         "role" => json!({"type":"string","enum":["Solid","Emit","Both"]}),
         "dir" => json!({"type":"integer","enum":[8,16,32]}),
         "faces" => json!({"type":"integer","enum":[1,8,16,32]}),
         "grid" => json!({"type":"integer","enum":project::GRIDS}),
+        "example" => json!({"type":"string","enum":crate::gallery::ITEMS.map(|e|e.id)}),
+        "kind" => json!({"type":"string","enum":crate::layers::KINDS.map(|(k,_)|k)}),
+        "template" => {
+            json!({"type":"string","enum":["Stack","Energy","Flash","Dissolve","Stencil"]})
+        }
+        "indices" => json!({"type":"array","minItems":1,"maxItems":20480,"items":schema("i")}),
+        "projects" => json!({"type":"array","minItems":1,"maxItems":64,"items":schema("s")}),
         "size" => json!({"type":"integer","enum":project::SIZES}),
         "curve" => json!({"type":"string","enum":&PARAMS[..]}),
         "fmt" => json!({"type":"string","enum":["apng","sequence"]}),
@@ -267,14 +316,14 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "preset_list",
         true,
-        "List preset names and zero-based indexes.",
+        "List preset names with zero-based indexes and layered project examples with their ids, hero frames and focus layers.",
         "",
     ),
     (
         "project_create",
         false,
-        "Start from preset index (default 0). Undoable.",
-        "preset:i",
+        "Start from a preset index (default 0) or use example from preset_list for a complete multi-layer setup. Undoable.",
+        "preset:i example:example",
     ),
     (
         "project_open",
@@ -293,38 +342,38 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "parameter_list",
         true,
-        "Get parameter IDs, Chinese names, ranges, preset defaults and current values.",
-        "",
+        "Get parameter IDs, Chinese names, ranges, preset defaults and current values, optionally from an effect layer.",
+        "layer:i",
     ),
     (
         "parameter_set",
         false,
         "Apply a flat object of parameter IDs to values atomically. Use parameter_list first.",
-        "values:obj!",
+        "values:obj! layer:i",
     ),
     (
         "curve_set",
         false,
         "Replace a track. Empty keys clear it. 100 percent is neutral.",
-        "parameter:curve! keys:keys!",
+        "parameter:curve! keys:keys! layer:i",
     ),
     (
         "keyframe_set",
         false,
         "Add or change a key. Frame indexes start at zero. Default interpolation Smooth.",
-        "parameter:curve! frame:i! percent:p! ease:ease",
+        "parameter:curve! frame:i! percent:p! ease:ease handles:handles layer:i",
     ),
     (
         "keyframe_delete",
         false,
         "Remove one key.",
-        "parameter:curve! frame:i!",
+        "parameter:curve! frame:i! layer:i",
     ),
     (
         "timeline_set",
         false,
-        "Set frame count 8..20480, inclusive playback interval, fps 1..300, size or playhead.",
-        "frames:i first:i last:i frame:i fps:i size:size",
+        "Set frame count 8..20480, inclusive playback interval, fps 1..300, size or playhead. Set apng_loop for infinite playback, loop_blend for seam overlap in frames.",
+        "frames:i first:i last:i frame:i fps:i size:size stretch:b backwards:b loop_blend:i apng_loop:b",
     ),
     (
         "rotation_set",
@@ -335,8 +384,8 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "simulation_set",
         false,
-        "Set cubic grid resolution and/or seed.",
-        "grid:grid seed:i",
+        "Set final grid, draft_grid (0 follows final), wind-vortex axis or seed.",
+        "grid:grid seed:i draft_grid:i axis:xyz",
     ),
     (
         "simulation_reset",
@@ -379,25 +428,25 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
         "preview_frame",
         true,
         "Return one transparent PNG and bounds. Width 64..1024 in multiples of 8. draft uses grid 128.",
-        "frame:i width:i draft:b",
+        "frame:i width:i draft:b layer:i",
     ),
     (
         "preview_sheet",
         true,
         "Return PNG contact sheet and metrics in frame order. Up to 32 frames.",
-        "frames:frames columns:i width:i draft:b",
+        "frames:frames columns:i width:i draft:b layer:i",
     ),
     (
         "preview_directions",
         true,
         "Inspect all directions side by side at one frame, keeping world light fixed.",
-        "directions:dir frame:i columns:i width:i draft:b",
+        "directions:dir frame:i columns:i width:i draft:b layer:i",
     ),
     (
         "analyze_animation",
         true,
         "Scan inclusive interval. Report bounds, alpha, peak, clipping, empty frames and RA2 ground width.",
-        "first:i last:i width:i draft:b",
+        "first:i last:i width:i draft:b layer:i",
     ),
     (
         "compare_reference",
@@ -415,19 +464,19 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
         "render_animation",
         false,
         "Start current view APNG file (.png) or PNG sequence (new directory). Poll render_status.",
-        "path:s! format:fmt first:i last:i size:size",
+        "path:s! format:fmt first:i last:i size:size layer:i",
     ),
     (
         "render_directions",
         false,
         "Render 8/16/32 directions to a new directory.",
-        "path:s! directions:dir! format:fmt first:i last:i size:size",
+        "path:s! directions:dir! format:fmt first:i last:i size:size layer:i",
     ),
     (
         "render_layers",
         false,
         "Export isolated fire, smoke, sparks and wave passes to a new directory. Disabled passes are transparent. Adds electric and orb passes when enabled.",
-        "path:s! format:fmt first:i last:i size:size",
+        "path:s! format:fmt first:i last:i size:size layer:i",
     ),
     (
         "render_shp",
@@ -461,10 +510,15 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     ),
 ];
 pub fn tools(ro: bool) -> Vec<Value> {
-    TOOLS.iter().filter(|(_,r,_,_)|!ro||*r).map(|(n,r,d,args)|json!({"name":n,"description":d,"inputSchema":input(args),"annotations":{"readOnlyHint":r,"destructiveHint":!*r,"openWorldHint":false}})).collect()
+    TOOLS.iter().chain(super::reference_api::TOOLS.iter()).chain(super::studio_api::TOOLS.iter()).filter(|(_,r,_,_)|!ro||*r).map(|(n,r,d,args)|json!({"name":n,"description":d,"inputSchema":input(args),"annotations":{"readOnlyHint":r,"destructiveHint":!*r,"openWorldHint":false}})).collect()
 }
 pub fn validate(n: &str, v: &Value, ro: bool) -> Res<()> {
-    let (_, r, _, args) = TOOLS.iter().find(|x| x.0 == n).ok_or("Unknown tool")?;
+    let (_, r, _, args) = TOOLS
+        .iter()
+        .chain(super::reference_api::TOOLS.iter())
+        .chain(super::studio_api::TOOLS.iter())
+        .find(|x| x.0 == n)
+        .ok_or("Unknown tool")?;
     if ro && !r {
         return Err("Read-only session".into());
     }

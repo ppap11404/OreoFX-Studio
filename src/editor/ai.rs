@@ -78,6 +78,7 @@ impl Editor {
                         };
                         if let Some(p) = change {
                             self.p = p;
+                            self.curve.reset_selection();
                             self.playing = false;
                             self.seek(after.frame);
                             self.ai.reset = action == "simulation_reset";
@@ -174,8 +175,14 @@ impl Editor {
                     if ui.button("开启本机 MCP").clicked() {
                         match std::fs::create_dir_all(&panel.root)
                             .map_err(|e| e.to_string())
-                            .and_then(|_| Server::live(&panel.root, panel.read_only, ctx.clone()))
-                        {
+                            .and_then(|_| {
+                                Server::live(
+                                    &panel.root,
+                                    panel.read_only,
+                                    ctx.clone(),
+                                    self.worker.pool.clone(),
+                                )
+                            }) {
                             Ok(s) => {
                                 panel.live = Some(s);
                                 panel.error.clear();
@@ -219,7 +226,13 @@ mod tests {
         let mut p = Project::preset(0);
         p.grid = 128;
         let mut app = Editor::new(&ctx, None, p.clone(), None);
-        let live = Server::live(std::path::Path::new("test-output"), false, ctx.clone()).unwrap();
+        let live = Server::live(
+            std::path::Path::new("test-output"),
+            false,
+            ctx.clone(),
+            app.worker.pool.clone(),
+        )
+        .unwrap();
         let url = live.0.url.clone();
         app.ai.live = Some(live);
         app.ai.open = true;

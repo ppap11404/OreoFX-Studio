@@ -10,20 +10,31 @@
 mod control;
 pub use control::cli;
 mod animation;
+mod batch;
 mod editor;
 mod electric;
+mod field;
+mod fluid;
+mod gallery;
 mod gpu;
+mod graph;
 mod ground;
 mod icon;
+mod layers;
 mod mesh;
 mod orb;
 mod output;
+mod particles;
+mod post;
 mod project;
+mod reference;
 mod render_test;
 #[cfg(test)]
 mod scene_test;
 mod sequence;
 mod sparks;
+mod timing;
+mod vdb;
 mod worker;
 use std::path::PathBuf;
 pub fn start() {
@@ -91,7 +102,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  1.6.0",
+        "Oreo FX Studio  ·  2.0.0",
         opts,
         Box::new(move |cc| {
             Ok(Box::new(editor::Editor::launch(

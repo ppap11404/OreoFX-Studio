@@ -18,7 +18,7 @@ pub struct Sequence {
     pub start: u32,
     files: Vec<PathBuf>,
 }
-fn numbered(path: &Path) -> Result<(String, u32), String> {
+pub(crate) fn numbered(path: &Path) -> Result<(String, u32), String> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let prefix = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let number = name[prefix.len()..]
@@ -102,7 +102,7 @@ impl Sequence {
                 &tmp,
                 self.size[0] as u32,
                 self.size[1] as u32,
-                Some((self.frames.len(), fps)),
+                Some((self.frames.len(), fps, false)),
             )?;
             for data in &self.frames {
                 out.write_image_data(data).map_err(err)?;

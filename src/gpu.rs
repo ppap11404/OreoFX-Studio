@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::project::GRIDS;
+mod compose;
+mod exchange;
+#[cfg(test)]
+mod tests;
+use crate::{
+    field::{Field, VELOCITY_BYTES},
+    project::GRIDS,
+};
+use std::collections::{HashMap, VecDeque};
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Solver,
+    Analytic,
+    Volume,
+}
+
 use crate::project::Project;
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
@@ -8,6 +23,7 @@ use wgpu::*;
 // Even size preserves the solver's ping-pong parity on wrap.
 pub fn cache_slots(grid: u32) -> usize {
     match grid {
+        384 => 6,
         320 => 12,
         256 => 32,
         192 => 48,
@@ -16,7 +32,34 @@ pub fn cache_slots(grid: u32) -> usize {
 }
 pub fn memory_gib(grid: u32) -> f32 {
     // Eight RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
-    ((76 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.075) as f32
+    ((84 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.13) as f32
+}
+fn child_slots(grid: u32) -> usize {
+    cache_slots(grid).min(match grid {
+        384 => 2,
+        320 => 4,
+        _ => 12,
+    })
+}
+pub fn estimate(p: &Project, grid: u32) -> f32 {
+    let active = |s: &&crate::layers::Layer| {
+        s.solver() && p.stack.active(&s.strip) && s.strip.start < p.frames
+    };
+    let spans = p
+        .stack
+        .layers
+        .iter()
+        .filter(active)
+        .map(|s| (s.strip.start, s.strip.last(p.frames)))
+        .collect::<Vec<_>>();
+    let peak = spans
+        .iter()
+        .map(|(t, _)| spans.iter().filter(|(a, b)| a <= t && t <= b).count())
+        .max()
+        .unwrap_or(0);
+    let child =
+        ((76 + child_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.13) as f32;
+    memory_gib(grid) + child * peak as f32
 }
 const MAX: u64 = 1024 * 1024 * 4;
 
@@ -32,6 +75,43 @@ impl Kernel {
         pass.dispatch_workgroups(x, x, z);
     }
 }
+#[derive(Default)]
+pub struct Pool {
+    inner: std::sync::Mutex<Option<Gpu>>,
+    waiting: std::sync::atomic::AtomicUsize,
+}
+pub type Shared = std::sync::Arc<Pool>;
+impl std::ops::Deref for Pool {
+    type Target = std::sync::Mutex<Option<Gpu>>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+impl Pool {
+    pub fn acquire(&self) -> std::sync::MutexGuard<'_, Option<Gpu>> {
+        match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => {
+                // A plugin or renderer may have unwound while borrowing the
+                // shared device. Discard it before allowing the next job.
+                let mut guard = poisoned.into_inner();
+                drop(guard.take());
+                self.inner.clear_poison();
+                guard
+            }
+        }
+    }
+    pub fn wanted(&self) -> bool {
+        self.waiting.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+    pub fn request(&self) -> Result<std::sync::MutexGuard<'_, Option<Gpu>>, String> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.waiting.fetch_add(1, Relaxed);
+        let result = Ok(self.acquire());
+        self.waiting.fetch_sub(1, Relaxed);
+        result
+    }
+}
 pub struct Gpu {
     pub name: String,
     pub grid: u32,
@@ -45,6 +125,14 @@ pub struct Gpu {
     strands: Buffer,
     discharge: Texture,
     staging: Buffer,
+    snapshots: Vec<[Texture; 2]>,
+    uploaded: RefCell<Option<(crate::vdb::Clip, usize)>>,
+    profiles: Buffer,
+    coarse: Buffer,
+    coarse_pass: Kernel,
+    field: RefCell<Field>,
+    children: RefCell<HashMap<u32, Box<Gpu>>>,
+    recent: RefCell<Recent>,
     predict: [Kernel; 2],
     adv: [Kernel; 2],
     div: Kernel,
@@ -57,7 +145,28 @@ pub struct Gpu {
     cached: RefCell<Option<Project>>,
     ready: Cell<usize>,
 }
+#[derive(Default)]
+struct Recent {
+    project: Option<Project>,
+    width: u32,
+    images: VecDeque<(usize, Vec<u8>)>,
+}
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        // Before releasing the root pool, drain queued work that may still own
+        // textures (e.g. after cancelling a seek before the first readback).
+        if self.snapshots.len() > self.capture.len() && !std::thread::panicking() {
+            let _ = self.device.poll(PollType::wait_indefinitely());
+        }
+    }
+}
+fn smaller_cache(n: usize) -> Option<usize> {
+    (n > 2).then(|| ((n / 2) & !1).max(2))
+}
 impl Gpu {
+    pub fn resident_capacity(&self) -> usize {
+        self.capture.len()
+    }
     pub fn new(grid: u32) -> Result<Self, String> {
         if !GRIDS.contains(&grid) {
             return Err("模拟精度不受支持".into());
@@ -73,9 +182,72 @@ impl Gpu {
         .map_err(|e| e.to_string())?;
         let info = adapter.get_info();
         let name = format!("{} · {:?}", info.name, info.backend);
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .map_err(|e| e.to_string())?;
+        let (device, queue) = {
+            let needed = u64::from(grid).pow(3) * 4;
+            let mut limits = Limits::default();
+            if needed > adapter.limits().max_storage_buffer_binding_size {
+                return Err(format!("显卡不支持 {grid}³ 的存储缓冲，请降低模拟精度"));
+            }
+            limits.max_storage_buffer_binding_size =
+                limits.max_storage_buffer_binding_size.max(needed);
+            pollster::block_on(adapter.request_device(&DeviceDescriptor {
+                required_limits: limits,
+                ..Default::default()
+            }))
+        }
+        .map_err(|e| e.to_string())?;
+        Self::create(grid, name, device, queue, cache_slots(grid), true)
+    }
+    fn create(
+        grid: u32,
+        name: String,
+        device: Device,
+        queue: Queue,
+        mut slots: usize,
+        reserve_vdb: bool,
+    ) -> Result<Self, String> {
+        let initial = slots;
+        loop {
+            // An invalid texture created after an allocation failure can also
+            // produce validation errors on dependent bindings. Keep validation
+            // errors visible whenever memory was not the underlying cause.
+            let errors = device.push_error_scope(ErrorFilter::Validation);
+            let memory = device.push_error_scope(ErrorFilter::OutOfMemory);
+            let result = Self::allocate(
+                grid,
+                name.clone(),
+                device.clone(),
+                queue.clone(),
+                slots,
+                reserve_vdb,
+            );
+            let shortage = pollster::block_on(memory.pop());
+            let validation = pollster::block_on(errors.pop());
+            if shortage.is_none() {
+                if let Some(error) = validation {
+                    return Err(error.to_string());
+                }
+                let mut gpu = result?;
+                if slots < initial {
+                    gpu.name.push_str(&format!(" · 已缩减缓存至 {slots} 帧"));
+                }
+                return Ok(gpu);
+            }
+            drop(result);
+            let _ = device.poll(PollType::wait_indefinitely());
+            slots = smaller_cache(slots).ok_or_else(|| {
+                format!("{grid}³ 显存不足，请降低预览或输出精度，或减少同时运行的独立流体层")
+            })?;
+        }
+    }
+    fn allocate(
+        grid: u32,
+        name: String,
+        device: Device,
+        queue: Queue,
+        slots: usize,
+        reserve_vdb: bool,
+    ) -> Result<Self, String> {
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Volume"),
             source: ShaderSource::Wgsl(
@@ -104,7 +276,15 @@ impl Gpu {
             BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
         let output = buf(2 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
-        let staging = buf(2 * MAX, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
+        let profiles = buf(4 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let coarse = buf(
+            VELOCITY_BYTES,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        );
+        let staging = buf(
+            6 * MAX + VELOCITY_BYTES,
+            BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        );
         let strands = buf(4 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_DST);
         let dim = crate::electric::LIGHT_SIZE;
         let discharge = device.create_texture(&TextureDescriptor {
@@ -140,24 +320,26 @@ impl Gpu {
             address_mode_w: AddressMode::Repeat,
             ..Default::default()
         });
-        let tex = |dim: u32, format: TextureFormat| {
-            device
-                .create_texture(&TextureDescriptor {
-                    label: None,
-                    size: Extent3d {
-                        width: dim,
-                        height: dim,
-                        depth_or_array_layers: dim,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D3,
-                    format,
-                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
+        let texture = |dim: u32, format: TextureFormat| {
+            device.create_texture(&TextureDescriptor {
+                label: None,
+                size: Extent3d {
+                    width: dim,
+                    height: dim,
+                    depth_or_array_layers: dim,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format,
+                usage: TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::STORAGE_BINDING
+                    | TextureUsages::COPY_SRC
+                    | TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
         };
+        let tex = |dim, format| texture(dim, format).create_view(&Default::default());
         let flow = || tex(grid, TextureFormat::Rgba16Float);
         let vel = flow();
         let tmp = flow();
@@ -256,20 +438,36 @@ impl Gpu {
             ],
         );
         // Capture density, heat and advected tracers once. Render-only edits reuse these fields.
+        let coarse_pass = kernel(
+            "sampleFlow",
+            &[
+                (1, S(&sampler)),
+                (2, T(&vel)),
+                (24, coarse.as_entire_binding()),
+            ],
+        );
+        let mut snapshots = Vec::new();
         let mut capture = Vec::new();
         let mut render = Vec::new();
-        for i in 0..cache_slots(grid) {
-            let sample = tex(grid, TextureFormat::Rgba8Unorm);
-            let motion = tex(grid, TextureFormat::Rgba8Unorm);
-            capture.push(kernel(
-                "snapshot",
-                &[
-                    (3, T(&inks[1 - i % 2])),
-                    (9, T(&sample)),
-                    (17, T(&history[1 - i % 2])),
-                    (19, T(&motion)),
-                ],
-            ));
+        for i in 0..slots + usize::from(reserve_vdb) {
+            let pair = [
+                texture(grid, TextureFormat::Rgba8Unorm),
+                texture(grid, TextureFormat::Rgba8Unorm),
+            ];
+            let [sample, motion] = pair.each_ref().map(|t| t.create_view(&Default::default()));
+            snapshots.push(pair);
+            // Reserve the last pair for externally baked volumes. Never overwrite solver history.
+            if i < slots {
+                capture.push(kernel(
+                    "snapshot",
+                    &[
+                        (3, T(&inks[1 - i % 2])),
+                        (9, T(&sample)),
+                        (17, T(&history[1 - i % 2])),
+                        (19, T(&motion)),
+                    ],
+                ));
+            }
             render.push(kernel(
                 "render",
                 &[
@@ -283,6 +481,7 @@ impl Gpu {
                     (8, output.as_entire_binding()),
                     (21, strands.as_entire_binding()),
                     (22, T(&glow_volume)),
+                    (23, profiles.as_entire_binding()),
                 ],
             ));
         }
@@ -316,6 +515,14 @@ impl Gpu {
             strands,
             discharge,
             staging,
+            snapshots,
+            profiles,
+            coarse,
+            coarse_pass,
+            uploaded: RefCell::default(),
+            field: RefCell::default(),
+            children: RefCell::default(),
+            recent: RefCell::default(),
             predict,
             adv,
             div,
@@ -344,20 +551,70 @@ impl Gpu {
     pub fn clear_cache(&self) {
         self.cached.replace(None);
         self.ready.set(0);
+        self.recent.replace(Recent::default());
+        self.uploaded.replace(None);
+        self.field.borrow_mut().clear();
+        self.children.borrow_mut().clear();
     }
     // Before sequential traversal, rewind only if the requested start was evicted.
     pub fn prepare(&self, p: &Project, first: usize) {
-        if self.cached_frames(p) > first + self.capture.len() {
+        if p.stack.simple() && self.cached_frames(p) > first + self.capture.len() {
             self.clear_cache();
         }
     }
     pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
+        self.frame_checked(p, i, width, || true)
+    }
+    /// A single composited output frame can require thousands of skipped
+    /// simulation steps. Check for cancellation inside those steps as well.
+    pub fn frame_checked(
+        &self,
+        p: &Project,
+        i: usize,
+        width: u32,
+        mut active: impl FnMut() -> bool,
+    ) -> Result<Vec<u8>, String> {
         if p.grid != self.grid {
             return Err("请切换至工程指定的模拟精度".into());
         }
+        if width > 1024 || width % 8 != 0 {
+            return Err("画面边长必须是 8 的倍数且不超过 1024".into());
+        }
+        if !p.stack.simple() {
+            return self.composed(p, i, width, &mut active);
+        }
+        self.children.borrow_mut().clear();
+        self.uploaded.replace(None);
+        self.recent.replace(Recent::default());
+        let mut field = self.field.borrow_mut();
+        field.clear();
+        let mut sample = p.evaluated(i);
+        sample.view.record =
+            width > 0 && p.shading.show_sparks && (p.shading.show_smoke || p.shading.show_fire);
+        let mode = if p.solver() {
+            Mode::Solver
+        } else {
+            Mode::Analytic
+        };
+        self.raw(p, i, width, &sample, mode, &mut field, 1., false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn raw(
+        &self,
+        p: &Project,
+        i: usize,
+        width: u32,
+        sample: &Project,
+        mode: Mode,
+        field: &mut Field,
+        opacity: f32,
+        flow: bool,
+    ) -> Result<Vec<u8>, String> {
         // A standalone dome is a function of time only. Seeking it does not
         // read or invalidate the cached fluid field of a different project.
-        if p.orb.enabled
+        if mode == Mode::Analytic
+            && p.orb.enabled
             && !p.shading.show_fire
             && !p.shading.show_smoke
             && !p.shading.show_sparks
@@ -368,19 +625,20 @@ impl Gpu {
                 return Ok(Vec::new());
             }
             let mut pixels = vec![0; (width * width * 4) as usize];
-            crate::orb::draw(&p.evaluated(i), p, i, width, &mut pixels);
+            crate::orb::draw_layer(sample, p, i, width, &mut pixels, field);
             return Ok(pixels);
         }
         let ready = self.cached_frames(p);
         let slots = self.capture.len();
-        if width > 0 && i + slots < ready {
+        let advance = mode == Mode::Solver && i == ready;
+        if mode == Mode::Solver && width > 0 && i + slots < ready {
             return Err("请从头重新计算已移出缓存的帧".into());
         }
-        if i < ready && width == 0 {
-            return Ok(vec![]);
-        }
-        if i > ready {
+        if mode == Mode::Solver && i > ready {
             return Err(format!("缺少模拟帧 {ready}"));
+        }
+        if !advance && width == 0 {
+            return Ok(vec![]);
         }
         let mut e = self.device.create_command_encoder(&Default::default());
         let meshes = p.scene.enabled().cloned().collect::<Vec<_>>();
@@ -402,11 +660,10 @@ impl Gpu {
             self.mask.replace(mask);
             self.mask_key.replace(key);
         }
-        let sample = p.evaluated(i);
         let uniforms = sample.uniforms(i, width);
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
-        if i == ready {
+        if advance {
             let g = self.grid / 4;
             if i > 0 {
                 self.predict[i % 2].dispatch(&mut e, g, g);
@@ -417,11 +674,15 @@ impl Gpu {
                 128 => 12,
                 192 => 16,
                 256 => 20,
-                _ => 24,
+                320 => 24,
+                _ => 28,
             } {
                 self.jac[j % 2].dispatch(&mut e, g, g);
             }
             self.project.dispatch(&mut e, g, g);
+            if flow {
+                self.coarse_pass.dispatch(&mut e, 6, 6);
+            }
             self.capture[i % slots].dispatch(&mut e, g, g);
             if ready == 0 {
                 self.cached.replace(Some(p.clone()));
@@ -431,9 +692,23 @@ impl Gpu {
         let bytes = u64::from(width).pow(2) * 4;
         let electric = sample.electric.active();
         let transfer = if electric { 2 * bytes } else { bytes };
+        let optical = if sample.view.record { 4 * bytes } else { 0 };
+        let velocity = if flow && advance { VELOCITY_BYTES } else { 0 };
         if width > 0 {
             if electric {
-                let map = crate::electric::raster(&sample, p, i, width);
+                let mut map = crate::electric::raster(sample, p, i, width);
+                if field.has_profiles() && sample.electric.occlusion > 0. {
+                    for (index, pair) in map.strands.iter_mut().enumerate() {
+                        for k in [0, 2] {
+                            if pair[k] > 0. {
+                                let z = sample.view.origin + sample.view.scale * pair[k + 1];
+                                pair[k] *= field
+                                    .transmission(index % width as usize, index / width as usize, z)
+                                    .powf(sample.electric.occlusion);
+                            }
+                        }
+                    }
+                }
                 self.queue
                     .write_buffer(&self.strands, 0, bytemuck::cast_slice(&map.strands));
                 if sample.electric.scatter > 0. {
@@ -450,13 +725,24 @@ impl Gpu {
                     );
                 }
             }
-            self.render[i % slots].dispatch(&mut e, width / 8, 1);
+            let index = if mode == Mode::Volume {
+                slots
+            } else {
+                i % slots
+            };
+            self.render[index].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
             self.composite.dispatch(&mut e, width / 8, 1);
             e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, transfer);
         }
+        if optical > 0 {
+            e.copy_buffer_to_buffer(&self.profiles, 0, &self.staging, transfer, optical);
+        }
+        if velocity > 0 {
+            e.copy_buffer_to_buffer(&self.coarse, 0, &self.staging, transfer + optical, velocity);
+        }
         self.queue.submit([e.finish()]);
-        if width == 0 {
+        if width == 0 && velocity == 0 {
             if i % 12 == 11 {
                 self.device
                     .poll(PollType::wait_indefinitely())
@@ -464,36 +750,41 @@ impl Gpu {
             }
             return Ok(vec![]);
         }
-        let slice = self.staging.slice(0..transfer);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device
-            .poll(PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
-        rx.recv()
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let mut bytes = slice
-            .get_mapped_range()
-            .map_err(|e| e.to_string())?
-            .to_vec();
-        self.staging.unmap();
-        crate::orb::draw(
-            &sample,
+        let mut bytes = self.read_map(&self.staging, transfer + optical + velocity)?;
+        if velocity > 0 {
+            let v = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes[(transfer + optical) as usize..])
+                .to_vec();
+            field.record(i, v, sample.view.model);
+            bytes.truncate((transfer + optical) as usize);
+        }
+        if width == 0 {
+            return Ok(Vec::new());
+        }
+        if optical > 0 {
+            field.profile(
+                width,
+                sample.view.origin,
+                sample.view.scale,
+                opacity,
+                bytes.split_off(transfer as usize),
+            );
+        }
+        crate::orb::draw_layer(
+            sample,
             p,
             i,
             width,
             &mut bytes[..(width * width * 4) as usize],
+            field,
         );
         crate::sparks::draw(
-            &sample,
+            sample,
             i,
             width,
             &uniforms,
             &mut bytes,
             &self.mask.borrow(),
+            field,
         );
         if electric {
             let len = bytes.len() / 2;
@@ -505,6 +796,25 @@ impl Gpu {
             crate::electric::composite(sample.electric, width, &core, rgba);
             bytes.truncate(len);
         }
+        Ok(bytes)
+    }
+    fn read_map(&self, buffer: &Buffer, transfer: u64) -> Result<Vec<u8>, String> {
+        let slice = buffer.slice(0..transfer);
+        let (tx, rx) = mpsc::channel();
+        slice.map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        rx.recv()
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let bytes = slice
+            .get_mapped_range()
+            .map_err(|e| e.to_string())?
+            .to_vec();
+        buffer.unmap();
         Ok(bytes)
     }
 }

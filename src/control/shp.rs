@@ -266,7 +266,9 @@ pub(super) fn render(
                 if !tick(pass * count + i.saturating_sub(p.first), passes * count) {
                     return Err("Cancelled".into());
                 }
-                let raw = g.frame(p, i, if i < p.first { 0 } else { p.size })?;
+                let raw = g.frame_checked(p, i, if i < p.first { 0 } else { p.size }, || {
+                    tick(pass * count + i.saturating_sub(p.first), passes * count)
+                })?;
                 if i < p.first {
                     continue;
                 }

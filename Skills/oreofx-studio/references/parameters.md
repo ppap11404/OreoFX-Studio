@@ -13,13 +13,20 @@
 - 只有 curve 为 true 的参数支持轨道。curve_set 整轨替换，空数组清空。keyframe_set 和 keyframe_delete 适合单点修改。百分比为 0 至 1000 的整数，100 为基准。Smooth、Linear、Hold 区分平滑、线性与保持。
 - yaw 和 shading.sun 在 100 时没有额外角度，每增加 1 增加 1.8°。elevation 每 1 增加 0.9°。wind 每 1 增加 0.01，offset 每 1 增加 0.005。颜色轨道按亮度乘算。
 
+## 流体和时间
+
+- v2.0 每个效果有 92 条连续轨道。燃烧参数为 fluid.fuel、fluid.heat、fluid.burn、fluid.cool、fluid.expansion、fluid.oxygen。用 fluid.eddy、fluid.swirl、fluid.radius 控制局部扰动，中心为 fluid.center.0 到 .2，风力为 fluid.wind.0 到 .2。simulation_set 传 axis 调涡轴向量。
+- 调外观优先用 fluid.micro、fluid.bounce、fluid.penumbra。fluid.jets_only 关闭内置喷发，请先确保主流体有可见的自定义发射源。
+- curve_set 和 keyframe_set 支持 Bezier。handles 为 [x1,y1,x2,y2]，两个 X 从 0 到 1 依次递增，Y 可在 −2 到 3 之间。主镜头用场景帧，普通内容曲线用源帧。每层的变换用 layer_pose 写入。
+- 见[图层、参考与渲染](studio.md)了解各类时间映射和输出。
+
 ## 白烟冲击波
 
 在 parameter_set 中将 fx.wave 和 fx.vapor 都设为 true。fx.vapor_lift 范围为 0 到 2，0 为贴地，0.76 为常用腾空高度。用 fx.radius、fx.width、fx.intensity 和 fx.duration 调整范围、厚度、亮度和持续帧数。白烟属于 wave 图层，独立于火焰、烟雾及电流。Examples/WhiteSurge.json 和 GroundSurge.json 是单独输出示例。用 preview_sheet 查看前沿、峰值和散开的末段。
 
 ## 环形蘑菇云
 
-将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。程序化体积轮廓仅受网格流场局部扰动。切换回普通体积模拟时设为 false。
+将 Examples/Crown61.json 复制到工作区后用 project_open 打开，或调用 parameter_set 将 shading.mushroom 设为 true。用 spread、lift 和 curl 调节火环大小、云冠高度和卷动，从 1 附近开始。用 fire、smoke、shading.breakup、shading.billows 及颜色曲线控制燃烧和冷却。示例可用 preview_sheet 查看第 0、9、16、22、27、38、44、60 帧。蘑菇云的轮廓和翻卷由自身的种子与时间控制。切换回普通体积模拟时设为 false。
 
 环形蘑菇云使用 shading.mist_tail 指定额外的渐隐帧数。调用 parameter_set 将它设成 30，会在原时长基础上延长 30 帧，并返回更新后的 frames。重复设为同一值不会叠加，设为 0 可还原。无需额外调用 timeline_set 加长。若原导出区间未覆盖末帧，请手动扩展导出区间。示例见 Examples/Mist91.json。
 

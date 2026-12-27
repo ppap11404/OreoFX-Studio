@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Artist controls for the hot reactions and a compact wind/vortex field.
+use crate::{layers::Pose, project::Project};
+use glam::{Mat4, Vec3};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fluid {
+    pub fuel: f32,
+    pub heat: f32,
+    pub burn: f32,
+    pub cool: f32,
+    pub expansion: f32,
+    pub eddy: f32,
+    pub swirl: f32,
+    pub oxygen: f32,
+    pub radius: f32,
+    pub center: [f32; 3],
+    pub wind: [f32; 3],
+    pub axis: [f32; 3],
+    pub micro: f32,
+    pub bounce: f32,
+    pub penumbra: f32,
+    pub jets_only: bool,
+}
+impl Default for Fluid {
+    fn default() -> Self {
+        Self {
+            fuel: 1.,
+            heat: 1.,
+            burn: 1.,
+            cool: 1.,
+            expansion: 1.,
+            eddy: 0.,
+            swirl: 0.,
+            oxygen: 1.,
+            radius: 0.65,
+            center: [0., -0.15, 0.],
+            wind: [0.; 3],
+            axis: [0., 1., 0.],
+            micro: 1.,
+            bounce: 1.,
+            penumbra: 1.,
+            jets_only: false,
+        }
+    }
+}
+impl Fluid {
+    pub fn valid(self) -> bool {
+        [self.fuel, self.heat, self.burn, self.cool, self.expansion]
+            .iter()
+            .all(|v| (0.0..=6.).contains(v))
+            && (0.0..=8.).contains(&self.eddy)
+            && self.swirl.abs() <= 8.
+            && (0.01..=3.).contains(&self.radius)
+            && self.center.iter().all(|v| v.abs() <= 2.)
+            && self.wind.iter().all(|v| v.abs() <= 8.)
+            && self.axis.iter().all(|v| v.abs() <= 1.)
+            && [self.micro, self.bounce, self.oxygen]
+                .iter()
+                .all(|v| (0.0..=5.).contains(v))
+            && (0.0..=4.).contains(&self.penumbra)
+    }
+    pub fn simulation(mut self) -> Self {
+        self.micro = 1.;
+        self.bounce = 1.;
+        self.penumbra = 1.;
+        self
+    }
+}
+// All renderers use the same camera expressed in the layer's local space.
+// The model transform is evaluated per frame and never persisted as state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub model: Mat4,
+    pub origin: f32,
+    pub scale: f32,
+    pub record: bool,
+    pub imported: bool,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            model: Mat4::IDENTITY,
+            origin: 0.,
+            scale: 1.,
+            record: false,
+            imported: false,
+        }
+    }
+}
+impl Project {
+    pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let (az, ca) = self.yaw.to_radians().sin_cos();
+        let (el, ce) = self.elevation.to_radians().sin_cos();
+        let right = Vec3::new(ca, 0., -az);
+        let eye = Vec3::new(az * ce, el, ca * ce);
+        let up = eye.cross(right);
+        let inv = self.view.model.transpose();
+        let unit = |v| inv.transform_vector3(v).normalize_or_zero();
+        (unit(right), unit(up), unit(eye))
+    }
+    pub fn place(&mut self, camera: &Project, pose: Pose, record: bool, imported: bool) {
+        let (r, u, e) = camera.basis();
+        let model = pose.model();
+        let at = model.transform_point3(Vec3::ZERO);
+        self.view = View {
+            model,
+            origin: e.dot(at),
+            scale: pose.scale,
+            record,
+            imported,
+        };
+        self.pan = camera.pan + r.dot(at) * camera.zoom;
+        self.offset = camera.offset - u.dot(at) * camera.zoom;
+        self.zoom = camera.zoom * pose.scale;
+        self.yaw = camera.yaw;
+        self.elevation = camera.elevation;
+    }
+    pub fn render_words(&self, words: &mut Vec<[f32; 4]>, frame: usize) {
+        let v = self.fluid;
+        let (right, up, eye) = self.basis();
+        let (a, b) = (self.shading.sun + self.yaw).to_radians().sin_cos();
+        let sun = self
+            .view
+            .model
+            .transpose()
+            .transform_vector3(Vec3::new(a * 0.72, 0.694, b * 0.72))
+            .normalize_or_zero();
+        let axis = Vec3::from(v.axis).try_normalize().unwrap_or(Vec3::Y);
+        let data = [
+            [v.fuel, v.heat, v.burn, v.cool],
+            [v.expansion, v.eddy, v.swirl, v.oxygen],
+            [v.center[0], v.center[1], v.center[2], v.radius.max(0.001)],
+            [v.wind[0], v.wind[1], v.wind[2], v.micro],
+            [axis.x, axis.y, axis.z, v.bounce],
+            [right.x, right.y, right.z, self.pan],
+            [up.x, up.y, up.z, v.penumbra],
+            [eye.x, eye.y, eye.z, self.view.record as u8 as f32],
+            [sun.x, sun.y, sun.z, self.view.imported as u8 as f32],
+        ];
+        words.extend(data);
+        words.extend(self.inject_words(frame));
+    }
+}

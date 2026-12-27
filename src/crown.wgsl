@@ -51,14 +51,17 @@ fn crownVolume(pos:vec3f,sun:vec3f,clock:vec2f,seed:f32)->vec4f {
     let rollAngle=t*(0.033+0.026*min(2.5,u.motion.y));
     let rot=vec2f(cos(rollAngle),sin(rollAngle));
     let m=vec2f(dot(tube,rot),dot(tube,vec2f(-rot.y,rot.x)));
-    let flow=textureSampleLevel(history,filt,pos*0.5+0.5,0.);
-    let advect=(flow.xyz-ZERO_PATH)*0.073;
     let y=vec3f(0.,1.,0.);
     var q=rad*(r-0.006*t)+y*(p.y-0.005*t);
     if vertical {q=rad*(r-apron*0.72)+y*(p.y-0.024*t)*0.48;}
     if floorRing {q=rad*(r-ring+0.74)+y*(p.y-t*0.007);}
     if cap {q=rad*(major+m.x*0.66)+y*m.y;}
-    q=q+seed-advect+warp*0.108;
+    // This analytic volume has no solver snapshots. Warp each material
+    // coordinate with a continuous, seeded eddy field in the rolling frame.
+    // Reading a bound solver texture here would sample the previous scene.
+    let swirl=grains(q*0.96+warp*0.13+seed-vec3f(0.,0.009*t,0.)).xyz-0.5;
+    let carried=(swirl.yzx*0.038+edgeNoise.zxy*0.016)*(0.45+0.55*min(2.,u.motion.y));
+    q=q+seed-carried+warp*0.108;
     let detail=shoulder(u.time.w,1.4,1.0);
     let scale=detail*shoulder(u.pyro.y,1.35,1.1);
     let a=grains(q*0.77);

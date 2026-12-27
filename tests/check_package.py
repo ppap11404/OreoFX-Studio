@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v1.6.0-win64"
+name = "OreoFX-Studio-v2.0.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -20,7 +20,7 @@ for line in (root / "SHA256.txt").read_text("ascii").splitlines():
     digest, rel = line.split("  ", 1)
     assert hashlib.sha256((root / rel).read_bytes()).hexdigest().lower() == digest.lower(), rel
 ion = json.loads((root / "Examples/IonBloom.json").read_bytes())
-assert ion['electric']['enabled'] and len(ion['curves']) == 73 and ion['frames'] == 79
+assert ion['electric']['enabled'] and len(ion['curves']) == 92 and ion['frames'] == 79
 orb = json.loads((root / "Examples/ChronoOrb.json").read_bytes())
 assert orb["orb"]["enabled"] and orb["frames"] == 85 and orb["size"] == 1000
 storm = json.loads((root / "Examples/StormBank.json").read_bytes())
@@ -33,6 +33,14 @@ for name, frames in (("WhiteSurge", 54), ("GroundSurge", 36)):
     wave = json.loads((root / "Examples" / (name + ".json")).read_bytes())
     assert wave["frames"] == frames and wave["fx"]["wave"] and wave["fx"]["vapor"]
     assert (wave["fx"]["vapor_lift"] == 0) == (name == "GroundSurge")
+for stem, frames, added in (("EmberDrift", 76, 6), ("CrownStorm", 91, 4), ("ChronoGate", 85, 3), ("Vortex", 72, 8)):
+    p = json.loads((root / "Examples" / (stem + ".json")).read_bytes())
+    assert p["version"] == 8 and p["frames"] == frames and len(p["stack"]["layers"]) == added
+    if stem == "ChronoGate":
+        assert p["stack"]["graph"]["enabled"]
+    assert (root / "Examples" / (stem + ".json")).read_bytes() == (Path("examples") / (stem + ".json")).read_bytes()
+for doc in ("STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB"):
+    assert (root / "docs" / (doc + ".md")).stat().st_size > 700
 exe = root / "OreoFX-MCP.exe"
 
 
@@ -44,12 +52,14 @@ def cli(*args):
 config = cli("--config")["mcpServers"]["oreofx"]
 assert Path(config["command"]).samefile(exe)
 assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
-for demo in ("orange", "directions", "shp"):
+assert len(cli("--tools")) == 58
+for demo in ("orange", "directions", "shp", "layers"):
     steps = cli("--batch", f"MCP/examples/{demo}.json")
     assert steps[-1]["state"] == "completed" and not steps[-1]["clipped"], steps[-1]
     print(demo, steps[-1], flush=True)
 folder = root / "MCP/examples"
 assert Image.open(folder / "orange.png").n_frames == 48
+assert Image.open(folder / "layers.png").n_frames == 32
 assert len(list((folder / "directions").glob("D*.png"))) == 8
 assert (folder / "smoke-sprite/FX.pal").stat().st_size == 768
 assert (folder / "smoke-sprite/FX.shp").stat().st_size > 8 + 49 * 24

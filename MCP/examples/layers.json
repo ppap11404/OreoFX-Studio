@@ -1,0 +1,16 @@
+[
+  {"name":"project_create","arguments":{"example":"EmberDrift"}},
+  {"name":"project_get"},
+  {"name":"parameter_list"},
+  {"name":"layer_list"},
+  {"name":"timeline_set","arguments":{"first":0,"last":31,"size":384}},
+  {"name":"simulation_set","arguments":{"grid":128,"draft_grid":128}},
+  {"name":"parameter_set","arguments":{"values":{"zoom":0.79,"fluid.burn":1.38,"fluid.wind.0":0.28}}},
+  {"name":"layer_pose","arguments":{"id":1,"frame":8,"position":[-0.27,0.18,-0.09],"scale":1.15}},
+  {"name":"layer_update","arguments":{"id":5,"values":{"count":850,"occlusion":0.74,"trail":1.85}}},
+  {"name":"curve_set","arguments":{"parameter":"fluid.eddy","keys":[{"frame":0,"percent":55,"ease":"Bezier","handles":[0.2,0,0.69,1]},{"frame":14,"percent":141},{"frame":31,"percent":80}]}},
+  {"name":"post_set","arguments":{"values":{"bloom":0.18,"shutter":0.48,"samples":3}}},
+  {"name":"preview_sheet","arguments":{"frames":[3,9,14,18,22,30],"columns":3,"width":192},"out":"layers-sheet.png"},
+  {"name":"project_save","arguments":{"path":"layers-project.json"}},
+  {"name":"render_animation","arguments":{"path":"layers.png"}}
+]

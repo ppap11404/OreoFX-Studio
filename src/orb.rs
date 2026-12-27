@@ -151,7 +151,14 @@ fn paint(dst: &mut [u8], n: i32, stroke: Stroke) {
     }
 }
 
-pub fn draw(sample: &Project, project: &Project, frame: usize, side: u32, dst: &mut [u8]) {
+pub fn draw_layer(
+    sample: &Project,
+    project: &Project,
+    frame: usize,
+    side: u32,
+    dst: &mut [u8],
+    field: &crate::field::Field,
+) {
     let o = sample.orb;
     if !o.visible() {
         return;
@@ -161,15 +168,13 @@ pub fn draw(sample: &Project, project: &Project, frame: usize, side: u32, dst: &
     if t <= 2. || t >= 81. {
         return;
     }
-    let (az, ca) = sample.yaw.to_radians().sin_cos();
-    let (el, ce) = sample.elevation.to_radians().sin_cos();
-    let right = Vec3::new(ca, 0., -az);
-    let eye = Vec3::new(az * ce, el, ca * ce);
-    let down = right.cross(eye);
+    let (right, up, eye) = sample.basis();
+    let down = -up;
     let stretch = Vec3::new(1., o.height, 1.);
     let project_dir = |v: Vec3| Vec2::new(right.dot(v * stretch), down.dot(v * stretch));
-    let offset = sample.offset + 0.385 * ce * sample.zoom;
-    let mid = Vec2::new(1., 1. + offset) * (0.5 * side as f32);
+    let offset = sample.offset + 0.385 * up.y * sample.zoom;
+    let mid = Vec2::new(1. + sample.pan - 0.385 * right.y * sample.zoom, 1. + offset)
+        * (0.5 * side as f32);
     // Integrate speed rather than multiplying elapsed time by the current key.
     let angle = if project.curves[64].frames().next().is_none() {
         o.spin * t
@@ -447,7 +452,17 @@ pub fn draw(sample: &Project, project: &Project, frame: usize, side: u32, dst: &
             });
         }
     }
-    for stroke in bins.into_iter().flatten() {
-        paint(dst, side as i32, stroke);
+    for (band, strokes) in bins.into_iter().enumerate() {
+        let plane = (band as f32 + 0.5 - 64.) / 55.;
+        let depth = sample.view.origin
+            + sample.view.scale
+                * (plane * radius * 2. / (side as f32 * sample.zoom) - 0.385 * eye.y);
+        for mut stroke in strokes {
+            if field.has_profiles() {
+                stroke.opacity *=
+                    field.transmission(stroke.center.x as usize, stroke.center.y as usize, depth);
+            }
+            paint(dst, side as i32, stroke);
+        }
     }
 }

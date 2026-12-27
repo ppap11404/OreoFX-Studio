@@ -45,14 +45,14 @@ fn measure(img: &RgbaImage, frame: usize) -> Bounds {
         clipped: sum > 0 && (x0 == 0 || y0 == 0 || x1 == img.width() || y1 == img.height()),
     }
 }
-fn png(img: RgbaImage) -> Res<Option<Vec<u8>>> {
+pub(super) fn png(img: RgbaImage) -> Res<Option<Vec<u8>>> {
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png)
         .map_err(err)?;
     Ok(Some(buf.into_inner()))
 }
-fn frame(g: &Gpu, p: &Project, f: usize, w: u32) -> Res<RgbaImage> {
-    RgbaImage::from_raw(w, w, g.frame(p, f, w)?).ok_or("Invalid framebuffer".into())
+fn frame(g: &Gpu, p: &Project, f: usize, w: u32, active: impl FnMut() -> bool) -> Res<RgbaImage> {
+    RgbaImage::from_raw(w, w, g.frame_checked(p, f, w, active)?).ok_or("Invalid framebuffer".into())
 }
 fn span(a: &Value, p: &Project) -> Res<(usize, usize)> {
     let i = int(a, "first", p.first);
@@ -63,7 +63,7 @@ fn span(a: &Value, p: &Project) -> Res<(usize, usize)> {
         Ok((i, j))
     }
 }
-fn gpu(slot: &mut Option<Gpu>, grid: u32) -> Res<&Gpu> {
+pub(super) fn gpu(slot: &mut Option<Gpu>, grid: u32) -> Res<&Gpu> {
     if slot.as_ref().is_none_or(|g| g.grid != grid) {
         *slot = None;
         *slot = Some(Gpu::new(grid)?);
@@ -78,7 +78,11 @@ impl Host {
         project: &mut Project,
         f: usize,
     ) -> Res<Response> {
-        let mut p = project.clone();
+        let mut p = if let Some(v) = a.get("layer") {
+            project.solo_export(read(v)?)?
+        } else {
+            project.clone()
+        };
         if a["draft"] == true {
             p.grid = 128;
         }
@@ -126,11 +130,7 @@ impl Host {
         {
             return Err("Invalid columns or image exceeds 8 megapixels. Reduce width.".into());
         }
-        let mut lock = self
-            .0
-            .gpu
-            .try_lock()
-            .map_err(|_| "GPU busy, poll render_status")?;
+        let mut lock = self.preview_gpu()?;
         let g = gpu(&mut lock, p.grid)?;
         let start = if analysis { first } else { frames[0] };
         g.prepare(&p, start);
@@ -151,7 +151,7 @@ impl Host {
                 return Err("Session ended".into());
             }
             if i < start || !analysis && !frames.contains(&i) {
-                g.frame(&p, i, 0)?;
+                g.frame_checked(&p, i, 0, || !self.0.closed.load(Relaxed))?;
                 continue;
             }
             for d in 0..faces {
@@ -159,7 +159,7 @@ impl Host {
                     p.scene.faces = faces;
                     p.scene.view = d;
                 }
-                let img = frame(g, &p, i, w)?;
+                let img = frame(g, &p, i, w, || !self.0.closed.load(Relaxed))?;
                 let b = measure(&img, i);
                 if analysis {
                     if b.clipped {
@@ -234,7 +234,7 @@ impl Host {
                                     target / current.width.max(current.height) as f32
                                 })
                             .clamp(0.1, 10.);
-                            let test = frame(g, &p, i, w)?;
+                            let test = frame(g, &p, i, w, || !self.0.closed.load(Relaxed))?;
                             current = measure(&test, i);
                             steps.push(json!({"zoom":p.zoom,"width":current.width,"height":current.height,"clipped":current.clipped}));
                             if error(&current) < error(&bounds) {
@@ -266,7 +266,7 @@ impl Host {
                     (index / cols) as i64 * w as i64,
                 );
                 let mut data = json!(b);
-                data["angle"] = json!(p.evaluated(i).yaw.rem_euclid(360.));
+                data["angle"] = json!(p.evaluated(p.source_head(i)).yaw.rem_euclid(360.));
                 stats.push(data);
             }
         }
@@ -285,8 +285,55 @@ impl Host {
         if job["state"] == "running" {
             return Err("Export already running".into());
         }
+        let vdb = n == "render_vdb";
+        let source = field::<u32>(a, "layer", 0)?;
+        if vdb && p.stack.get(source).is_none() {
+            return Err("Unknown volume layer".into());
+        }
+        if !vdb && a.get("layer").is_some() {
+            p = p.solo_export(source)?;
+        }
+        let queued = if n == "render_queue" {
+            Some(
+                a["projects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| self.path(&json!({"path":s}), false, &["json"]))
+                    .collect::<Res<Vec<_>>>()?,
+            )
+        } else {
+            None
+        };
+        let tracks = if n == "render_tracks" {
+            let ids: Vec<u32> = if let Some(v) = a.get("ids") {
+                read(v)?
+            } else {
+                p.stack
+                    .iter()
+                    .filter(|s| {
+                        p.stack.active(s)
+                            && p.stack.layer(s.id).is_none_or(|l| {
+                                !matches!(l.content, crate::layers::Content::Jet(_))
+                            })
+                    })
+                    .map(|s| s.id)
+                    .collect()
+            };
+            let mut unique = std::collections::BTreeSet::new();
+            if ids.is_empty()
+                || ids
+                    .iter()
+                    .any(|&id| p.stack.get(id).is_none() || !unique.insert(id))
+            {
+                return Err("Supply unique valid layer ids".into());
+            }
+            ids
+        } else {
+            Vec::new()
+        };
         (p.first, p.last) = span(a, &p)?;
-        if p.first >= p.last {
+        if p.first >= p.last && !vdb {
             return Err("Use at least two frames".into());
         }
         p.size = field(a, "size", p.size)?;
@@ -308,15 +355,22 @@ impl Host {
         };
         let mut layers = Vec::new();
         if n == "render_layers" {
+            // Keep the containing scene intact: use its clock, strip transforms,
+            // animated camera and post processing for every component pass.
+            if source == 0 && !p.stack.layers.is_empty() {
+                p = p.solo_export(0)?;
+            }
+            let effect = studio_api::effect_mut(&mut p, source)
+                .map_err(|_| "render_layers expects an effect source, use render_tracks")?;
             layers.extend(["fire", "smoke", "sparks", "wave"]);
-            if p.electric.enabled {
+            if effect.electric.enabled {
                 layers.push("electric");
             }
-            if p.orb.enabled {
+            if effect.orb.enabled {
                 layers.push("orb");
             }
         }
-        let passes = layers.len().max(1);
+        let passes = layers.len().max(tracks.len()).max(1);
         let fmt = if a["format"] == "sequence" {
             Format::Sequence
         } else {
@@ -333,7 +387,14 @@ impl Host {
         let dest = self.path(
             a,
             true,
-            if p.scene.faces == 1 && layers.is_empty() && !shp && fmt == Format::Animation {
+            if p.scene.faces == 1
+                && layers.is_empty()
+                && !shp
+                && !vdb
+                && tracks.is_empty()
+                && queued.is_none()
+                && fmt == Format::Animation
+            {
                 &["png", "apng"]
             } else {
                 &[]
@@ -341,12 +402,53 @@ impl Host {
         )?;
         let id = int(&job, "job", 0) + 1;
         *job = json!({"job":id,"state":"running","progress":0.0,"path":a["path"],"frames":(p.last-p.first+1)*p.scene.faces*passes});
+        if let Some(files) = &queued {
+            job["items"] = json!(files.len());
+            job["results"] = json!([]);
+            job["frames"] = Value::Null;
+        }
         self.0.cancel.store(false, Relaxed);
         let host = self.clone();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Res<bool> {
-                let mut lock = host.0.gpu.lock().map_err(err)?;
+                let mut lock = host.0.gpu.request()?;
+                let active=||!host.0.cancel.load(Relaxed)&&!host.0.closed.load(Relaxed);
+                if let Some(files)=queued{
+                    fs::create_dir(&dest).map_err(err)?;
+                    let total=files.len();
+                    let mut clipped=false;
+                    let mut failed=0;
+                    for (k,file) in files.iter().enumerate(){
+                        if !active(){return Err("Render cancelled".into());}
+                        let label=file.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                        let item=(||->Res<(PathBuf,bool)>{
+                            let q=crate::editor::load_project(file)?;
+                            let g=gpu(&mut lock,q.grid)?;
+                            crate::batch::render(g,&q,&dest,&label,fmt,|i,n|{
+                                host.0.job.lock().unwrap()["progress"]=json!((k as f64+i as f64/n.max(1) as f64)/total as f64);
+                                active()
+                            })
+                        })();
+                        let record=match item{
+                            Ok((path,clip))=>{
+                                clipped|=clip;
+                                json!({"index":k,"name":label,"path":path.strip_prefix(&dest).map_err(err)?,"clipped":clip})
+                            }
+                            Err(e)=>{failed+=1;json!({"index":k,"name":label,"error":e})}
+                        };
+                        host.0.job.lock().unwrap()["results"].as_array_mut().unwrap().push(record);
+                    }
+                    if failed>0{return Err(format!("{failed} queue item(s) failed. See results."));}
+                    return Ok(clipped)
+                }
                 let g = gpu(&mut lock, p.grid)?;
+                if vdb {
+                    g.export_vdb(&p,source,p.first,p.last,&dest,|i,total|{
+                        host.0.job.lock().unwrap()["progress"]=json!(i as f64/total as f64);
+                        active()
+                    })?;
+                    return Ok(false)
+                }
                 if shp {
                     return super::shp::render(
                         g,
@@ -368,6 +470,15 @@ impl Host {
                         !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed)
                     })
                 };
+                if !tracks.is_empty(){
+                    fs::create_dir(&dest).map_err(err)?;
+                    let mut clip=false;
+                    for(i,id) in tracks.into_iter().enumerate(){
+                        let file=dest.join(if fmt==Format::Sequence{format!("layer_{id}")}else{format!("layer_{id}.png")});
+                        clip|=render(&p.solo_export(id)?,&file,i)?;
+                    }
+                    return Ok(clip)
+                }
                 if layers.is_empty() {
                     return render(&p, &dest, 0);
                 }
@@ -375,12 +486,13 @@ impl Host {
                 let mut clip = false;
                 for (i, label) in layers.into_iter().enumerate() {
                     let mut q = p.clone();
-                    q.shading.show_fire &= label == "fire";
-                    q.shading.show_smoke &= label == "smoke";
-                    q.shading.show_sparks &= label == "sparks";
-                    q.fx.wave &= label == "wave";
-                    q.electric.enabled &= label == "electric";
-                    q.orb.enabled &= label == "orb";
+                    let effect=studio_api::effect_mut(&mut q,source)?;
+                    effect.shading.show_fire &= label == "fire";
+                    effect.shading.show_smoke &= label == "smoke";
+                    effect.shading.show_sparks &= label == "sparks";
+                    effect.fx.wave &= label == "wave";
+                    effect.electric.enabled &= label == "electric";
+                    effect.orb.enabled &= label == "orb";
                     let file = dest.join(if fmt == Format::Sequence {
                         label.to_string()
                     } else {

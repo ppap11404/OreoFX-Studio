@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod batch;
 mod curves;
+mod graph_ui;
 mod scene;
 mod session;
+mod studio;
 use crate::{
     output::{self, Format},
     project::*,
@@ -256,8 +259,13 @@ fn frame() -> Frame {
 }
 use crate::sequence::Pack;
 mod ai;
+mod reference_ui;
 pub struct Editor {
     ai: ai::Panel,
+    reference: reference_ui::Panel,
+    batch: batch::Panel,
+    nodes: graph_ui::Panel,
+    studio: studio::Tools,
     loading: Option<scene::Loading>,
     pack: Option<Pack>,
     session_path: Option<PathBuf>,
@@ -266,6 +274,7 @@ pub struct Editor {
     history: Vec<Project>,
     redo: Vec<Project>,
     pending: Option<Project>,
+    cancelling_drag: bool,
     worker: Worker,
     revision: u64,
     frames: Vec<Option<TextureHandle>>,
@@ -355,13 +364,18 @@ impl Editor {
             history: vec![],
             redo: vec![],
             pending: None,
+            cancelling_drag: false,
             worker: Worker::new(ctx.clone()),
             revision: 0,
             pack: None,
             session_path: None,
             ai: Default::default(),
+            reference: Default::default(),
+            batch: Default::default(),
+            nodes: Default::default(),
+            studio: studio::Tools::for_project(&p),
             frames: vec![None; p.frames],
-            cards: vec![None; PRESETS.len()],
+            cards: vec![None; PRESETS.len() + crate::gallery::ITEMS.len()],
             last: None,
             playhead: if shot.is_some() && std::env::args().any(|v| v == "--curves") {
                 12
@@ -383,11 +397,10 @@ impl Editor {
             } else {
                 Self::effect_tab(&p)
             },
-            curve: curves::CurveEditor {
-                open: std::env::args().any(|v| v == "--curves"),
-                channel: if p.orb.enabled { 62 } else { 0 },
-                ..Default::default()
-            },
+            curve: curves::CurveEditor::new(
+                std::env::args().any(|v| v == "--curves"),
+                if p.orb.enabled { 62 } else { 0 },
+            ),
             reused: 0,
             adapter: "正在连接显卡".into(),
             clip: false,
@@ -405,6 +418,53 @@ impl Editor {
         if let Some(session) = session {
             session.apply(&mut me);
         }
+        if me.shot.is_some() {
+            // Screenshot mode is an isolated, read-only UI smoke test. No
+            // session restore, no project writes, no interaction required.
+            let args = std::env::args().collect::<Vec<_>>();
+            let has = |key: &str| args.iter().any(|v| v == key);
+            let value = |key: &str| {
+                args.windows(2)
+                    .find(|s| s[0] == key)
+                    .and_then(|s| s[1].parse::<usize>().ok())
+            };
+            if let Some(frame) = value("--frame") {
+                me.seek(frame);
+            }
+            if let Some(id) = value("--layer") {
+                me.studio.layers = true;
+                me.focus_layer(id as u32);
+            }
+            if has("--examples") {
+                me.studio.layers = false;
+                me.studio.examples = true;
+            }
+            if has("--post") {
+                me.studio.post = true;
+            }
+            if has("--nodes") {
+                me.nodes.open = true;
+            }
+            if has("--queue") {
+                me.batch.show_queue = true;
+            }
+            if has("--variants") {
+                me.batch.show_variants = true;
+            }
+            if has("--reference") {
+                me.reference.open = true;
+            }
+            if has("--tracks") {
+                me.studio.tracks = true;
+                me.curve.open = false;
+            }
+            if has("--pose") {
+                me.studio.view = 1;
+            }
+            if has("--retime") {
+                me.studio.view = 2;
+            }
+        }
         me.refresh();
         me
     }
@@ -413,13 +473,23 @@ impl Editor {
         self.frames = vec![None; self.p.frames];
         self.clip = false;
         self.changed = Instant::now();
+        self.worker.focus.store(usize::MAX, Relaxed);
         self.worker.revision.store(self.revision, Relaxed);
-        let _ = self.worker.tx.send(Job::Preview(
-            self.revision,
-            self.p.clone(),
-            self.playhead,
-            self.ai.reset,
-        ));
+        self.dead = false;
+        if self
+            .worker
+            .tx
+            .send(Job::Preview(
+                self.revision,
+                self.p.clone(),
+                self.playhead,
+                self.ai.reset,
+            ))
+            .is_err()
+        {
+            self.dead = true;
+            self.status = "后台渲染线程已停止，请保存工程后重启".into();
+        }
         self.ai.reset = false;
     }
     fn poll(&mut self, ctx: &Context) {
@@ -435,6 +505,7 @@ impl Editor {
                         Some(ctx.load_texture(format!("card-{n}"), img, TextureOptions::LINEAR))
                 }
                 Reply::Frame(r, i, img, clip) if r == self.revision => {
+                    self.reference.capture(self.revision, i, &img);
                     self.frames[i] =
                         Some(ctx.load_texture(format!("frame-{i}"), img, TextureOptions::LINEAR));
                     self.clip |= clip;
@@ -461,9 +532,15 @@ impl Editor {
                         }
                     };
                 }
-                Reply::GridError(e) => {
+                Reply::GridError(rev, e) if rev == self.revision => {
                     self.status = e;
                     self.adapter = "请切换模拟精度".into();
+                    self.dead = true;
+                    self.playing = false;
+                }
+                Reply::PreviewError(rev, e) if rev == self.revision => {
+                    self.status = e;
+                    self.adapter = "预览已暂停".into();
                     self.dead = true;
                     self.playing = false;
                 }
@@ -478,6 +555,9 @@ impl Editor {
     }
     fn seek(&mut self, i: usize) {
         self.playhead = i.clamp(self.p.first, self.p.last);
+        if self.frames.get(self.playhead).is_some_and(Option::is_none) {
+            self.worker.focus.store(self.playhead, Relaxed);
+        }
         self.tick = Instant::now();
     }
     fn toggle(&mut self) {
@@ -500,8 +580,11 @@ impl Editor {
             }
         }
         if let Some(path) = dialog.save_file() {
-            let data = serde_json::to_string_pretty(&self.p).unwrap();
-            self.status = match std::fs::write(&path, data) {
+            if !self.p.valid() {
+                self.status = "工程参数不完整，请检查图层、节点和帧段".into();
+                return;
+            }
+            self.status = match session::write_json(&path, &self.p, true) {
                 Ok(_) => {
                     self.saved = self.p.clone();
                     self.file = Some(path.clone());
@@ -526,6 +609,7 @@ impl Editor {
     }
     fn open_path(&mut self, path: PathBuf) {
         if self.loading.is_some()
+            || self.studio.importing()
             || self.progress.is_some()
             || self.pack.as_ref().is_some_and(Pack::saving)
         {
@@ -539,6 +623,17 @@ impl Editor {
                 return;
             }
         };
+        self.replace_project(p, Some(path), 0, 0);
+    }
+    fn replace_project(&mut self, p: Project, path: Option<PathBuf>, focus: usize, layer: u32) {
+        if self.loading.is_some()
+            || self.studio.importing()
+            || self.progress.is_some()
+            || self.pack.as_ref().is_some_and(Pack::saving)
+        {
+            self.status = "请等转换或导出结束后再打开工程".into();
+            return;
+        }
         self.playing = false;
         if self.p != self.saved {
             use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
@@ -555,7 +650,7 @@ impl Editor {
                     if self.p != self.saved {
                         return;
                     }
-                    if self.file.as_ref() == Some(&path) {
+                    if path.is_some() && self.file == path {
                         return;
                     }
                 }
@@ -563,6 +658,7 @@ impl Editor {
                 _ => return,
             }
         }
+        self.studio = studio::Tools::for_project(&p);
         self.p = p.clone();
         self.saved = p;
         self.pack = None;
@@ -570,6 +666,7 @@ impl Editor {
         self.history.clear();
         self.redo.clear();
         self.pending = None;
+        self.cancelling_drag = false;
         self.output = None;
         self.config.clear();
         self.last = None;
@@ -582,8 +679,16 @@ impl Editor {
         } else {
             self.seek(10);
         }
-        self.status = format!("已打开工程  {}", path.display());
-        self.file = Some(path);
+        self.nodes = Default::default();
+        if let Some(file) = &path {
+            self.status = format!("已打开工程  {}", file.display());
+        } else {
+            self.studio.examples = true;
+            self.focus_layer(layer);
+            self.seek(focus);
+            self.status = "已打开分层示例副本  ·  Ctrl + S 另存工程，T 展开或收起轨道".into();
+        }
+        self.file = path;
         self.refresh();
     }
     fn export(&mut self) {
@@ -591,7 +696,18 @@ impl Editor {
             self.status = "请等待网格转换完成".into();
             return;
         }
-        if !self.p.visible() {
+        let export = if self.studio.only {
+            match self.p.solo_export(self.studio.active) {
+                Ok(q) => q,
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            }
+        } else {
+            self.p.clone()
+        };
+        if !export.visible() {
             self.status = "请至少开启一个有强度的图层".into();
             return;
         }
@@ -636,20 +752,77 @@ impl Editor {
             self.progress = Some((0, 1));
             self.status = "正在输出透明帧".into();
             self.worker.cancel.store(false, Relaxed);
-            let _ = self.worker.tx.send(Job::Export(self.p.clone(), fmt, path));
+            let _ = self.worker.tx.send(Job::Export(export, fmt, path));
         }
     }
     fn reset_view(&mut self) {
         self.p.scene.view = 0;
         self.p.yaw = 0.;
         self.p.elevation = 30.;
+        self.p.pan = 0.;
         let defaults = Project::preset(self.p.preset);
         self.p.zoom = defaults.zoom;
+        self.p.pan = defaults.pan;
         self.p.offset = defaults.offset;
     }
     fn presets(&mut self, ui: &mut Ui) {
-        title(ui, "效果预设");
         ui.add_space(5.);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding = vec2(7., 3.);
+            ui.selectable_value(&mut self.studio.examples, false, "主效果");
+            ui.selectable_value(&mut self.studio.examples, true, "分层示例");
+        });
+        if self.studio.examples {
+            for (index, e) in crate::gallery::ITEMS.iter().enumerate() {
+                let (r, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 77.), Sense::click());
+                let pen = ui.painter_at(r);
+                pen.rect_filled(r, 7, if resp.hovered() { CARD } else { BASE });
+                if let Some(tex) = &self.cards[PRESETS.len() + index] {
+                    pen.image(
+                        tex.id(),
+                        Rect::from_center_size(r.left_center() + vec2(34., 0.), Vec2::splat(77.)),
+                        uv(),
+                        Color32::WHITE,
+                    );
+                }
+                pen.text(
+                    r.left_center() + vec2(69., -11.),
+                    Align2::LEFT_CENTER,
+                    e.title,
+                    FontId::proportional(14.),
+                    if resp.hovered() { HOT } else { TEXT },
+                );
+                pen.text(
+                    r.left_center() + vec2(69., 11.),
+                    Align2::LEFT_CENTER,
+                    e.note,
+                    FontId::proportional(11.),
+                    MUTED,
+                );
+                if resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("打开完整工程副本，可逐层调整并另存。")
+                    .clicked()
+                {
+                    match e.project() {
+                        Ok(p) => self.replace_project(p, None, e.focus, e.layer),
+                        Err(err) => self.status = err,
+                    }
+                    return;
+                }
+            }
+            ui.label(
+                RichText::new("单击打开示例副本，修改后可另存为自己的工程。")
+                    .color(MUTED)
+                    .size(12.),
+            );
+            return;
+        }
+        if self.p.stack.base.locked {
+            ui.label("主效果已锁定");
+            return;
+        }
         for (j, s) in PRESETS.iter().enumerate() {
             let (r, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 65.), Sense::click());
@@ -697,13 +870,17 @@ impl Editor {
                 let (size, fps, total) = (self.p.size, self.p.fps, self.p.frames);
                 let grid = self.p.grid;
                 let scene = self.p.scene.clone();
+                let stack = std::mem::take(&mut self.p.stack);
                 self.p = Project::preset(j);
+                self.p.stack = stack;
                 self.p.scene = scene;
+                self.curve.reset_selection();
                 self.p.grid = grid;
                 self.p.size = size;
                 self.p.fps = fps;
                 self.playing = false;
                 if self.p.orb.enabled {
+                    self.p.stack.loop_blend = self.p.stack.loop_blend.min(self.p.frames / 2);
                     self.tab = 6;
                     self.curve.channel = 62;
                     self.curve.focus = None;
@@ -738,7 +915,7 @@ impl Editor {
                 .size(12.),
         );
     }
-    fn properties(&mut self, ui: &mut Ui) {
+    fn effect_controls(&mut self, ui: &mut Ui, sub: bool, scene_frame: usize) {
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 5.;
             ui.spacing_mut().item_spacing.x = 3.;
@@ -746,7 +923,13 @@ impl Editor {
                 .iter()
                 .enumerate()
             {
-                ui.selectable_value(&mut self.tab, i, *label);
+                if !sub || i != 4 {
+                    ui.selectable_value(
+                        &mut self.tab,
+                        i,
+                        if sub && i == 2 { "运动" } else { *label },
+                    );
+                }
             }
         });
         ui.add_space(6.);
@@ -757,7 +940,7 @@ impl Editor {
             ui.checkbox(&mut self.p.fx.wave, "冲击波");
         });
         ui.horizontal(|ui| {
-            ui.label("总帧数");
+            ui.label(if sub{"源帧数"}else{"总帧数"});
             let mut n = self.p.frames;
             if ui
                 .add(DragValue::new(&mut n).range(8..=MAX_FRAMES))
@@ -772,12 +955,13 @@ impl Editor {
                 self.p.frames as f32 / self.p.fps as f32
             ));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if sub{return;}
                 ComboBox::from_id_salt("grid")
                     .width(116.)
                     .selected_text(format!("模拟 {}³", self.p.grid))
                     .show_ui(ui, |ui| {
                         for (grid, name) in
-                            GRIDS.into_iter().zip(["草稿", "标准", "精细", "超精细"])
+                            GRIDS.into_iter().zip(["草稿", "标准", "精细", "超精细", "高精度"])
                         {
                             if ui
                                 .selectable_value(
@@ -786,8 +970,8 @@ impl Editor {
                                     format!("{grid}³  {name}"),
                                 )
                                 .on_hover_text(format!(
-                                    "模拟资源约 {:.1} GiB，另需预览和系统显存",
-                                    crate::gpu::memory_gib(grid)
+                                    "峰值模拟约 {:.1} GiB，含同时可见的独立体积层，另需预览和系统显存",
+                                    crate::gpu::estimate(&self.p,grid)
                                 ))
                                 .changed()
                             {
@@ -836,7 +1020,7 @@ impl Editor {
                 ui.label(RichText::new("火焰与余烬").strong().color(HOT).size(15.));
                 ui.add_space(12.);
                 ui.checkbox(&mut self.p.shading.mushroom, "环形蘑菇云")
-                    .on_hover_text("按总帧数生成火环、烟柱和翻卷云冠。独立控制火光、烟量与颜色，网格流场仅影响局部细节。");
+                    .on_hover_text("按总帧数生成火环、烟柱和翻卷云冠。独立控制火光、烟量与颜色。局部翻卷由本层的种子和时间决定。");
             });
             ui.add_space(1.);
             controls.slider(ui, 0, "火光", &mut self.p.fire, defaults.fire, 0., 8.);
@@ -924,6 +1108,9 @@ impl Editor {
                 0.1,
                 8.,
             );
+            if !self.p.shading.mushroom {
+                studio::fluid_knobs(ui, &mut controls, &mut self.p.fluid, sub);
+            }
         } else if self.tab == 1 {
             title(ui, "火焰色带");
             let colors = [self.p.shading.ember, self.p.flame, self.p.shading.core];
@@ -1037,37 +1224,40 @@ impl Editor {
             controls.slider(ui, 18, "放射", &mut self.p.spikes, defaults.spikes, 0., 5.);
             controls.slider(ui, 19, "侧风", &mut self.p.wind, defaults.wind, -5., 5.);
             ui.separator();
-            title(ui, "正交镜头");
-            controls.slider(
-                ui,
-                13,
-                "特效旋转",
-                &mut self.p.yaw,
-                defaults.yaw,
-                -900.,
-                900.,
-            );
-            controls.slider(
-                ui,
-                23,
-                "俯角",
-                &mut self.p.elevation,
-                defaults.elevation,
-                0.,
-                450.,
-            );
-            controls.slider(ui, 12, "缩放", &mut self.p.zoom, defaults.zoom, 0.1, 10.);
-            controls.slider(
-                ui,
-                24,
-                "垂直偏移",
-                &mut self.p.offset,
-                defaults.offset,
-                -2.5,
-                2.5,
-            );
-            if ui.button("恢复游戏视角").clicked() {
-                self.reset_view();
+            if !sub {
+                title(ui, "正交镜头");
+                controls.slider(
+                    ui,
+                    13,
+                    "特效旋转",
+                    &mut self.p.yaw,
+                    defaults.yaw,
+                    -900.,
+                    900.,
+                );
+                controls.slider(
+                    ui,
+                    23,
+                    "俯角",
+                    &mut self.p.elevation,
+                    defaults.elevation,
+                    0.,
+                    450.,
+                );
+                controls.slider(ui, 12, "缩放", &mut self.p.zoom, defaults.zoom, 0.1, 10.);
+                controls.slider(
+                    ui,
+                    24,
+                    "垂直偏移",
+                    &mut self.p.offset,
+                    defaults.offset,
+                    -2.5,
+                    2.5,
+                );
+                controls.slider(ui, 73, "水平构图", &mut self.p.pan, defaults.pan, -2.5, 2.5);
+                if ui.button("恢复游戏视角").clicked() {
+                    self.reset_view();
+                }
             }
         } else if self.tab == 6 {
             let orb = &mut self.p.orb;
@@ -1211,8 +1401,8 @@ impl Editor {
                     .size(12.)
                     .color(MUTED),
             );
-        } else if self.tab == 4 {
-            self.scene_controls(ui);
+        } else if self.tab == 4 && !sub {
+            self.scene_controls(ui, scene_frame);
         } else {
             let fx = &mut self.p.fx;
             ui.add_space(5.);
@@ -1322,10 +1512,12 @@ impl Editor {
                 controls.wave(ui, fx, &defaults.fx);
             }
         }
+    }
+    fn export_controls(&mut self, ui: &mut Ui) {
         ui.separator();
         title(ui, "导出设置");
         if self.tab != 4 {
-            self.directions(ui);
+            self.directions(ui, self.p.source_head(self.playhead));
         }
         ui.horizontal(|ui| {
             ui.label("格式");
@@ -1403,7 +1595,7 @@ impl Editor {
                 if ui.button("复位").clicked() {
                     self.reset_view();
                 }
-                let camera = self.p.evaluated(self.playhead);
+                let camera = self.p.evaluated(self.p.source_head(self.playhead));
                 let label = if ui.available_width() < 150. {
                     format!("{:.0}%", 100. * camera.zoom)
                 } else {
@@ -1417,9 +1609,11 @@ impl Editor {
                 ui.label(RichText::new(label).color(MUTED));
             });
         });
-        let dim = ui.available_size().min_elem().max(40.);
         let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        let r = Rect::from_center_size(area.center(), Vec2::splat(dim));
+        let r = self
+            .reference
+            .region(ui, area, self.playhead, &self.p, self.bg);
+        let dim = r.width();
         let response = ui
             .interact(r, ui.id().with("camera"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::Grab);
@@ -1461,9 +1655,13 @@ impl Editor {
         if let Some(tex) = self.frames.get(self.playhead).and_then(Option::as_ref) {
             self.last = Some(tex.clone());
         }
-        if let Some(tex) = &self.last {
+        if let Some(tex) = &self.last
+            && (!self.reference.comparing()
+                || self.frames.get(self.playhead).is_some_and(Option::is_some))
+        {
             paint.image(tex.id(), r, uv(), Color32::WHITE);
         }
+        self.reference.overlay(&paint, r, self.playhead, &self.p);
         self.wireframe(&paint, r);
         if self.ground && dim > 190. {
             let side = crate::ground::game_side(self.p.size);
@@ -1481,7 +1679,7 @@ impl Editor {
         paint.rect_stroke(r, 4, Stroke::new(1., edge), StrokeKind::Inside);
         let count = self.frames.iter().filter(|f| f.is_some()).count();
         let status = if self.dead {
-            "显卡不可用".into()
+            "预览暂停".into()
         } else if !self.p.visible() {
             "空图层".into()
         } else if count < self.p.frames {
@@ -1532,9 +1730,9 @@ impl Editor {
                 self.playing = false;
                 self.seek(self.playhead + 1);
             }
-            ui.checkbox(&mut self.repeat, "循环");
-            ui.toggle_value(&mut self.curve.open, "参数曲线")
-                .on_hover_text("C  展开或收起曲线");
+            ui.checkbox(&mut self.repeat, "循环")
+                .on_hover_text("仅控制预览。导出的 APNG 可在「制作 → 后期与循环」设为循环播放。");
+            self.timeline_modes(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
@@ -1548,8 +1746,12 @@ impl Editor {
                 );
             });
         });
+        if self.studio.tracks && !self.curve.open {
+            self.track_panel(ui);
+            return;
+        }
         if self.curve.open && ui.available_width() > 800. {
-            self.curve_panel(ui);
+            self.with_local_time(ui, true);
             return;
         }
         let (r, resp) =
@@ -1611,8 +1813,9 @@ impl Editor {
     }
 }
 pub fn load_project(path: &std::path::Path) -> Result<Project, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let p: Project = serde_json::from_slice(&data).map_err(|e| format!("无法读取工程  {e}"))?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let p: Project = serde_json::from_reader(std::io::BufReader::with_capacity(256 * 1024, file))
+        .map_err(|e| format!("无法读取工程  {e}"))?;
     let p = p.upgrade();
     if p.valid() {
         Ok(p)
@@ -1621,12 +1824,19 @@ pub fn load_project(path: &std::path::Path) -> Result<Project, String> {
     }
 }
 impl Editor {
+    fn interactive_close(&self, requested: bool) -> bool {
+        requested && self.shot.is_none()
+    }
     fn layout(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         self.poll(&ctx);
         self.ai_update(&ctx);
-        if ctx.input(|i| i.viewport().close_requested()) {
-            if self.progress.is_some() || self.pack.as_ref().is_some_and(Pack::saving) {
+        if self.interactive_close(ctx.input(|i| i.viewport().close_requested())) {
+            if self.progress.is_some()
+                || self.studio.importing()
+                || self.batch.busy()
+                || self.pack.as_ref().is_some_and(Pack::saving)
+            {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.status = "导出中，请等待完成或点击取消导出再退出".into();
             } else if self.p != self.saved {
@@ -1671,7 +1881,12 @@ impl Editor {
                 })
             }) {
                 self.import_mesh(&ctx, path.clone());
-            } else {
+            } else if files
+                .iter()
+                .all(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("vdb")))
+            {
+                self.import_vdb(&ctx, files);
+            } else if !self.reference.drop_files(&ctx, &files) {
                 self.pack = Some(Pack::open(files, self.p.fps));
             }
         }
@@ -1690,6 +1905,14 @@ impl Editor {
             self.open();
         }
         if !ctx.egui_wants_keyboard_input() {
+            if ctrl && key(Key::D) {
+                self.copy_active();
+            }
+            if key(Key::T) && !ctrl {
+                self.studio.tracks = !self.studio.tracks;
+                self.curve.open = false;
+                self.studio.layers = true;
+            }
             if key(Key::G) && !ctrl {
                 self.ground = !self.ground;
             }
@@ -1735,9 +1958,13 @@ impl Editor {
         }
         Panel::top("top").frame(frame()).show(root, |ui| {
             ui.horizontal(|ui| {
+                if ui.available_width() < 1180. {
+                    ui.spacing_mut().button_padding.x = 6.;
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.6.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   2.0.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1789,6 +2016,22 @@ impl Editor {
                 {
                     self.ai.open = !self.ai.open;
                 }
+                self.reference.button(ui);
+                self.studio_menu(ui);
+                if ui.available_width() > 410. {
+                    if ui
+                        .selectable_label(self.batch.show_variants, "九宫格")
+                        .clicked()
+                    {
+                        self.batch.show_variants = !self.batch.show_variants;
+                    }
+                    if ui.selectable_label(self.batch.show_queue, "队列").clicked() {
+                        self.batch.show_queue = !self.batch.show_queue;
+                    }
+                    if ui.selectable_label(self.nodes.open, "节点").clicked() {
+                        self.nodes.open = !self.nodes.open;
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some((done, n)) = self.progress {
                         if ui.button("取消导出").clicked() {
@@ -1802,7 +2045,9 @@ impl Editor {
                     } else if ui
                         .add_enabled(
                             !self.dead,
-                            action(if self.p.scene.faces > 1 {
+                            action(if self.studio.only {
+                                "导出此层"
+                            } else if self.p.scene.faces > 1 {
                                 match self.p.scene.faces {
                                     8 => "导出 8 面",
                                     16 => "导出 16 面",
@@ -1819,20 +2064,36 @@ impl Editor {
                 });
             });
         });
-        if undo && !self.history.is_empty() {
+        if undo && let Some(prior) = self.pending.take() {
+            // An in-progress drag has not entered history yet. Cancelling it
+            // must not consume the previous edit or re-apply the old pointer.
+            self.p = prior;
+            self.cancelling_drag = true;
+            self.studio.cancel_drag();
+            self.nodes.cancel_drag();
+            self.curve.reset_selection();
+            ctx.stop_dragging();
+        } else if undo && !self.history.is_empty() {
             self.redo.push(self.p.clone());
             self.p = self.history.pop().unwrap();
+            self.curve.reset_selection();
             self.pending = None;
-        } else if redo && !self.redo.is_empty() {
+        } else if redo && self.pending.is_none() && !self.redo.is_empty() {
             self.history.push(self.p.clone());
             self.p = self.redo.pop().unwrap();
+            self.curve.reset_selection();
             self.pending = None;
         }
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
+        let restored = self.cancelling_drag.then(|| self.p.clone());
         Panel::bottom("status")
             .frame(Frame::new().fill(BASE).inner_margin(9))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
+                    if self.dead && self.progress.is_none() && ui.small_button("重试预览").clicked()
+                    {
+                        self.refresh();
+                    }
                     ui.label(RichText::new(&self.adapter).color(MUTED).size(12.));
                     ui.separator();
                     ui.add(
@@ -1846,7 +2107,8 @@ impl Editor {
                     .on_hover_text(&self.status);
                 });
             });
-        let expanded = self.curve.open;
+        self.check_layers();
+        let expanded = self.curve.open || self.studio.tracks;
         if expanded {
             Panel::bottom("curves")
                 .frame(Frame::new().fill(PANEL).inner_margin(10))
@@ -1856,19 +2118,24 @@ impl Editor {
             .exact_size(192.)
             .resizable(false)
             .frame(frame())
-            .show(root, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("presets-scroll")
-                    .show(ui, |ui| self.presets(ui));
-            });
+            .show(root, |ui| self.left_side(ui));
         Panel::right("properties")
             .exact_size(316.)
             .resizable(false)
             .frame(frame())
             .show(root, |ui| {
                 ScrollArea::vertical()
-                    .id_salt(("props-scroll", self.tab == 6))
-                    .show(ui, |ui| self.properties(ui));
+                    .id_salt((
+                        "props-scroll",
+                        self.tab == 6,
+                        self.studio.active,
+                        self.studio.view,
+                    ))
+                    .show(ui, |ui| {
+                        ui.push_id(("properties", self.studio.active), |ui| {
+                            self.studio_properties(ui)
+                        });
+                    });
             });
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
         if !expanded {
@@ -1879,6 +2146,16 @@ impl Editor {
         CentralPanel::default()
             .frame(frame().fill(BASE))
             .show(root, |ui| self.canvas(ui));
+        self.reference_window(&ctx);
+        self.batch_windows(&ctx);
+        self.graph_window(&ctx);
+        self.studio_windows(&ctx);
+        if let Some(restored) = restored {
+            if self.revision == revision_before {
+                self.p = restored;
+            }
+            self.cancelling_drag = ctx.input(|i| i.pointer.any_down());
+        }
         if self.revision == revision_before && self.p != before && !undo && !redo {
             self.pending.get_or_insert(before.clone());
         }
@@ -1935,7 +2212,9 @@ impl Editor {
         }
         if self.shot.is_some() {
             if !self.requested
-                && self.frames.iter().all(Option::is_some)
+                && self.frames.get(self.playhead).is_some_and(Option::is_some)
+                && (self.frames.iter().all(Option::is_some)
+                    || self.changed.elapsed() > Duration::from_secs(4))
                 && self.changed.elapsed() > Duration::from_millis(900)
             {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
@@ -1950,9 +2229,10 @@ impl Editor {
                     }
                 })
             }) {
-                let path = self.shot.take().unwrap();
+                // Retain screenshot mode until the close event on the next UI tick.
+                let path = self.shot.as_ref().unwrap();
                 output::still(
-                    &path,
+                    path,
                     img.width() as u32,
                     img.height() as u32,
                     bytemuck::cast_slice(&img.pixels),
@@ -1960,7 +2240,7 @@ impl Editor {
                 .unwrap();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            if self.changed.elapsed().as_secs() > 20 {
+            if self.changed.elapsed().as_secs() > 60 {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -2140,7 +2420,7 @@ mod tests {
         assert!(app.history.is_empty());
         key(&mut app, Key::G, false);
         assert_eq!(app.ground, initial);
-        click(&mut app, pos2(65., 204.));
+        click(&mut app, pos2(65., 241.));
         assert_eq!(app.p.preset, 1);
         assert_eq!(app.p.grid, 128);
         key(&mut app, Key::Z, true);
@@ -2388,7 +2668,19 @@ mod tests {
         assert!(resumed.ground && resumed.curve.open && !resumed.playing);
         assert_eq!((resumed.curve.channel, resumed.curve.focus), (19, Some(71)));
         let other = Project::preset(3);
-        assert_eq!(open(Some((file.clone(), other.clone()))).p, other);
+        let mut explicit = open(Some((file.clone(), other.clone())));
+        assert_eq!(explicit.p, other);
+        let preserved = std::fs::read_dir(session::backups(&path))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(load_project(&preserved).unwrap(), prior);
+        eframe::App::on_exit(&mut explicit);
+        drop(explicit);
+        assert_eq!(load_project(&preserved).unwrap(), prior);
+        assert_eq!(std::fs::read(&file).unwrap(), data);
         std::fs::write(&file, serde_json::to_vec(&prior).unwrap()).unwrap();
         resumed.saved = prior.clone();
         eframe::App::on_exit(&mut resumed);
@@ -2401,5 +2693,220 @@ mod tests {
         assert_eq!(open(None).p, other);
         std::fs::write(&path, b"corrupt").unwrap();
         assert_eq!(open(None).p, Project::default());
+    }
+}
+#[cfg(test)]
+mod gallery_test {
+    use super::*;
+    fn changed(a: &serde_json::Value, b: &serde_json::Value, at: &str, edits: &mut Vec<String>) {
+        if a == b {
+            return;
+        }
+        match (a, b) {
+            (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
+                for (k, v) in x {
+                    changed(v, &b[k], &format!("{at}/{k}"), edits);
+                }
+                for (k, v) in y {
+                    if !x.contains_key(k) {
+                        edits.push(format!("added {at}/{k}={v}"));
+                    }
+                }
+            }
+            (serde_json::Value::Array(x), serde_json::Value::Array(y)) if x.len() == y.len() => {
+                for (i, (l, r)) in x.iter().zip(y).enumerate() {
+                    changed(l, r, &format!("{at}/{i}"), edits);
+                }
+            }
+            _ => edits.push(format!("{at}: {a} -> {b}")),
+        }
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn screenshot_stays_noninteractive_through_exit() {
+        let ctx = Context::default();
+        let path =
+            PathBuf::from("test-output").join(format!("offscreen-{}.png", std::process::id()));
+        let mut editor = Editor::launch(&ctx, Some(path.clone()), None);
+        assert!(editor.session_path.is_none());
+        editor.p.seed = editor.p.seed.wrapping_add(1);
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+            ..Default::default()
+        };
+        input.events.push(Event::Screenshot {
+            viewport_id: ViewportId::ROOT,
+            user_data: Default::default(),
+            image: std::sync::Arc::new(ColorImage::filled([4, 4], HOT)),
+        });
+        let _ = ctx.run_ui(input, |ui| editor.layout(ui));
+        assert_eq!(::image::image_dimensions(&path).unwrap(), (4, 4));
+        assert!(!editor.interactive_close(true));
+        assert!(editor.session_path.is_none());
+        eframe::App::on_exit(&mut editor);
+        editor.shot = None;
+        assert!(editor.interactive_close(true));
+        assert!(!editor.interactive_close(false));
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn undo_in_flight_cancels_only_current_layer_drag() {
+        let ctx = Context::default();
+        let mut p = Project::preset(6);
+        p.grid = 128;
+        let id = p.add_layer("particles", 0).unwrap();
+        let layer = p.stack.get_mut(id).unwrap();
+        layer.start = 4;
+        layer.end = Some(32);
+        layer.name = "拖动测试".into();
+        let first = p.clone();
+        p.zoom *= 0.9;
+        let mut editor = Editor::new(&ctx, None, p.clone(), None);
+        editor.history.push(first.clone());
+        let tick = |app: &mut Editor, events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.layout(ui))
+        };
+        for _ in 0..3 {
+            let _ = tick(&mut editor, vec![]);
+        }
+        let pass = tick(&mut editor, vec![]);
+        let y = pass
+            .shapes
+            .iter()
+            .find_map(|item| {
+                if let epaint::Shape::Text(t) = &item.shape
+                    && t.galley.text() == "拖动测试"
+                    && t.pos.y > 400.
+                {
+                    Some(t.pos.y + t.galley.size().y * 0.5)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let button = |x, pressed| Event::PointerButton {
+            pos: pos2(x, y),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let undo = |pressed| {
+            vec![
+                Event::ModifiersChanged(Modifiers::CTRL | Modifiers::COMMAND),
+                Event::Key {
+                    key: Key::Z,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+                },
+            ]
+        };
+        let _ = tick(
+            &mut editor,
+            vec![Event::PointerMoved(pos2(304., y)), button(304., true)],
+        );
+        let _ = tick(&mut editor, vec![Event::PointerMoved(pos2(355., y))]);
+        let _ = tick(&mut editor, vec![Event::PointerMoved(pos2(389., y))]);
+        assert!(editor.p.stack.get(id).unwrap().start > 4 && editor.pending.is_some());
+        let _ = tick(&mut editor, undo(true));
+        assert_eq!(editor.p, p);
+        let _ = tick(&mut editor, undo(false));
+        let _ = tick(
+            &mut editor,
+            vec![Event::PointerMoved(pos2(408., y)), button(408., false)],
+        );
+        assert!(editor.pending.is_none() && editor.history.len() == 1 && editor.redo.is_empty());
+        assert_eq!(editor.p, p);
+        let _ = tick(&mut editor, undo(true));
+        assert_eq!(editor.p, first);
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn compact_lists_reveal_selected_layer() {
+        let ctx = Context::default();
+        let item = &crate::gallery::ITEMS[3];
+        let mut editor = Editor::new(&ctx, None, item.project().unwrap(), None);
+        for id in [item.layer, 0, 8, 2, 6] {
+            editor.focus_layer(id);
+            let label = editor.p.stack.get(id).unwrap().name.clone();
+            let mut visible = Vec::new();
+            for _ in 0..3 {
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+                    ..Default::default()
+                };
+                let pass = ctx.run_ui(raw, |ui| editor.layout(ui));
+                visible.clear();
+                for item in pass.shapes {
+                    if let epaint::Shape::Text(t) = item.shape
+                        && t.galley.text() == label
+                    {
+                        let r = Rect::from_min_size(t.pos, t.galley.size());
+                        if item.clip_rect.contains(r.center()) {
+                            visible.push(r);
+                        }
+                    }
+                }
+            }
+            assert!(
+                visible.iter().any(|r| r.center().x < 210.)
+                    && visible.iter().any(|r| r.center().y > 385.),
+                "layer {id} {label} missing from a compact list {visible:?}"
+            );
+        }
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn viewing_controls_does_not_edit_the_project() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(&ctx, None, Project::preset(6), None);
+        let mut errors = Vec::new();
+        for item in &crate::gallery::ITEMS {
+            let project = item.project().unwrap();
+            let before = serde_json::to_value(&project).unwrap();
+            editor.replace_project(project.clone(), None, item.focus, item.layer);
+            let ids = project.stack.iter().map(|s| s.id).collect::<Vec<_>>();
+            for id in ids {
+                editor.focus_layer(id);
+                for view in 0..=3 {
+                    editor.studio.view = view.min(2);
+                    editor.studio.post = view == 3;
+                    for _ in 0..2 {
+                        let raw = RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
+                            ..Default::default()
+                        };
+                        let _ = ctx.run_ui(raw, |ui| editor.layout(ui));
+                    }
+                    if editor.p != project {
+                        let after = serde_json::to_value(&editor.p).unwrap();
+                        changed(
+                            &before,
+                            &after,
+                            &format!("{} layer {id} view {view}", item.id),
+                            &mut errors,
+                        );
+                        editor.p = project.clone();
+                    }
+                }
+            }
+            editor.studio.post = false;
+        }
+        assert!(
+            errors.is_empty(),
+            "{}",
+            errors
+                .iter()
+                .take(22)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }

@@ -15,9 +15,13 @@ use std::{
     },
 };
 
+const STOPPING: u64 = u64::MAX - 1;
 pub enum Job {
+    Stop,
     Preview(u64, Project, usize, bool),
     Export(Project, Format, PathBuf),
+    Batch(crate::batch::Task),
+    Bake(Project, u32, PathBuf),
 }
 pub enum Reply {
     Draft(ColorImage),
@@ -28,16 +32,36 @@ pub enum Reply {
     Progress(usize, usize),
     Done(Result<bool, String>),
     Error(String),
-    GridError(String),
+    GridError(u64, String),
+    PreviewError(u64, String),
 }
 pub struct Worker {
+    thread: Option<std::thread::JoinHandle<()>>,
     pub tx: Sender<Job>,
     pub rx: Receiver<Reply>,
     pub cancel: Arc<AtomicBool>,
     pub revision: Arc<AtomicU64>,
+    pub pool: crate::gpu::Shared,
+    pub focus: Arc<std::sync::atomic::AtomicUsize>,
 }
 fn image(w: u32, data: &[u8]) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([w as usize; 2], data)
+}
+fn guarded<T>(job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+        .unwrap_or_else(|_| Err("显卡任务中断，可重试或降低模拟精度".into()))
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Wait for this session's allocations to be released before another
+        // editor opens. Wake an idle receiver and abort in-flight prerolls.
+        self.revision.store(STOPPING, Relaxed);
+        self.cancel.store(true, Relaxed);
+        let _ = self.tx.send(Job::Stop);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 impl Worker {
     pub fn new(ctx: egui::Context) -> Self {
@@ -45,30 +69,88 @@ impl Worker {
         let (responses, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let revision = Arc::new(AtomicU64::new(0));
-        let worker = Self {
+        let pool = crate::gpu::Shared::default();
+        let focus = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let mut worker = Self {
+            thread: None,
+            pool: pool.clone(),
+            focus: focus.clone(),
             tx,
             rx,
             cancel: cancel.clone(),
             revision: revision.clone(),
         };
-        std::thread::spawn(move || {
+        worker.thread = Some(std::thread::spawn(move || {
             let send = |event| {
                 let _ = responses.send(event);
                 ctx.request_repaint();
             };
             let work = || -> Result<(), String> {
-                let mut engine: Option<Gpu> = None;
-                let mut make_cards = true;
-                'jobs: for job in requests {
+                let cards: [&[u8]; PRESETS.len()] = [
+                    include_bytes!("cards/0.png"),
+                    include_bytes!("cards/1.png"),
+                    include_bytes!("cards/2.png"),
+                    include_bytes!("cards/3.png"),
+                    include_bytes!("cards/4.png"),
+                    include_bytes!("cards/5.png"),
+                    include_bytes!("cards/6.png"),
+                ];
+                for (i, data) in cards
+                    .iter()
+                    .copied()
+                    .chain(crate::gallery::ITEMS.iter().map(|e| e.card))
+                    .enumerate()
+                {
+                    if let Ok(png) = ::image::load_from_memory(data) {
+                        send(Reply::Card(i, image(128, &png.to_rgba8())));
+                    }
+                }
+                let mut resume: Option<(u64, Project, usize, usize)> = None;
+                let mut queued_job = None;
+                'jobs: loop {
+                    let mut resumed = None;
+                    let mut job = if let Some(job) = queued_job.take() {
+                        job
+                    } else if let Ok(job) = requests.try_recv() {
+                        job
+                    } else if let Some((rev, p, key, i)) = resume.take() {
+                        resumed = Some(i);
+                        Job::Preview(rev, p, key, false)
+                    } else if let Ok(job) = requests.recv() {
+                        job
+                    } else {
+                        break;
+                    };
+                    if revision.load(Relaxed) == STOPPING {
+                        break;
+                    }
+                    if let Job::Preview(_, p, ..) = &mut job {
+                        p.grid = p.preview_grid();
+                    }
+                    // Queue and contact-sheet work share the preview device. Load one
+                    // file here, on the worker, to keep the UI and memory use steady.
+                    let mut queued = None;
                     let grid = match &job {
+                        Job::Stop => break,
                         Job::Preview(rev, p, _, _) => {
                             if *rev != revision.load(Relaxed) {
                                 continue;
                             }
                             p.grid
                         }
-                        Job::Export(p, ..) => p.grid,
+                        Job::Export(p, ..) | Job::Bake(p, ..) => p.grid,
+                        Job::Batch(task) => match task.load() {
+                            Ok((p, grid)) => {
+                                queued = Some(p);
+                                grid
+                            }
+                            Err(e) => {
+                                task.fail(e);
+                                continue;
+                            }
+                        },
                     };
+                    let mut engine = pool.acquire();
                     if engine.as_ref().is_none_or(|g| g.grid != grid) {
                         // Release the previous grid before allocating the next one.
                         drop(engine.take());
@@ -77,7 +159,7 @@ impl Worker {
                         match created {
                             Ok(Ok(g)) => {
                                 send(Reply::Adapter(format!("{} · {grid}³", g.name)));
-                                engine = Some(g);
+                                *engine = Some(g);
                             }
                             other => {
                                 let detail = match other {
@@ -86,10 +168,13 @@ impl Worker {
                                 };
                                 let message =
                                     format!("{grid}³ 初始化失败，请尝试较低精度。{detail}");
-                                if matches!(job, Job::Export(..)) {
-                                    send(Reply::Done(Err(message)));
-                                } else {
-                                    send(Reply::GridError(message));
+                                match job {
+                                    Job::Batch(task) => task.fail(message),
+                                    Job::Export(..) | Job::Bake(..) => {
+                                        send(Reply::Done(Err(message)))
+                                    }
+                                    Job::Preview(rev, ..) => send(Reply::GridError(rev, message)),
+                                    Job::Stop => break,
                                 }
                                 continue;
                             }
@@ -97,6 +182,22 @@ impl Worker {
                     }
                     let gpu = engine.as_ref().unwrap();
                     match job {
+                        Job::Stop => break,
+                        Job::Batch(task) => {
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    task.run(gpu, queued.as_ref().unwrap())
+                                }));
+                            match result {
+                                Ok(Ok(())) => {}
+                                Ok(Err(e)) => task.fail(e),
+                                Err(_) => {
+                                    drop(engine.take());
+                                    task.fail("批量显卡任务中断，请尝试降低精度".into());
+                                }
+                            }
+                            ctx.request_repaint();
+                        }
                         Job::Preview(rev, p, key, reset) => {
                             if reset {
                                 gpu.clear_cache();
@@ -105,62 +206,130 @@ impl Worker {
                                 continue;
                             }
                             let side = p.preview_size();
-                            // Resolve the exact playhead first, even for keys beyond the ring.
-                            gpu.prepare(&p, key);
-                            let ready = gpu.cached_frames(&p);
-                            send(Reply::Cache(rev, ready.min(crate::gpu::cache_slots(grid))));
-                            for i in ready..key {
-                                if rev != revision.load(Relaxed) {
-                                    continue 'jobs;
-                                }
-                                gpu.frame(&p, i, 0)?;
-                            }
-                            let bytes = gpu.frame(&p, key, side)?;
-                            if rev != revision.load(Relaxed) {
-                                send(Reply::Draft(image(side, &bytes)));
-                                continue;
-                            }
-                            send(Reply::Frame(
-                                rev,
-                                key,
-                                image(side, &bytes),
-                                output::border(&bytes, side),
-                            ));
-                            if make_cards && revision.load(Relaxed) == rev {
-                                for n in 0..PRESETS.len() {
-                                    let mut preset = Project::preset(n);
-                                    preset.grid = grid;
-                                    for i in 0..=10 {
-                                        let data =
-                                            gpu.frame(&preset, i, if i == 10 { 128 } else { 0 })?;
-                                        if i == 10 {
-                                            send(Reply::Card(n, image(128, &data)));
+                            let present =
+                                |engine: &mut Option<Gpu>, i: usize, send_draft: bool| -> bool {
+                                    let result = guarded(|| {
+                                        let g = engine.as_ref().ok_or("渲染器不可用")?;
+                                        if i >= p.frames {
+                                            return Err("预览帧不在工程范围内".into());
+                                        }
+                                        g.prepare(&p, i);
+                                        if p.solver() && p.stack.simple() {
+                                            for t in g.cached_frames(&p)..i {
+                                                if revision.load(Relaxed) != rev {
+                                                    return Ok(());
+                                                }
+                                                g.frame(&p, t, 0)?;
+                                            }
+                                        }
+                                        let result = g.frame_checked(&p, i, side, || {
+                                            revision.load(Relaxed) == rev
+                                        });
+                                        if result.is_err() && revision.load(Relaxed) != rev {
+                                            return Ok(());
+                                        }
+                                        let data = result?;
+                                        if revision.load(Relaxed) == rev {
+                                            send(Reply::Frame(
+                                                rev,
+                                                i,
+                                                image(side, &data),
+                                                output::border(&data, side),
+                                            ));
+                                        } else if send_draft {
+                                            send(Reply::Draft(image(side, &data)));
+                                        }
+                                        Ok(())
+                                    });
+                                    match result {
+                                        Ok(()) => true,
+                                        Err(detail) => {
+                                            drop(engine.take());
+                                            send(Reply::PreviewError(
+                                                rev,
+                                                format!("F{i} 预览失败  {detail}"),
+                                            ));
+                                            false
                                         }
                                     }
+                                };
+                            if resumed.is_none() {
+                                gpu.prepare(&p, key);
+                                let ready = gpu.cached_frames(&p);
+                                send(Reply::Cache(rev, ready.min(gpu.resident_capacity())));
+                                if !present(&mut engine, key, true) {
+                                    continue;
                                 }
-                                make_cards = false;
                             }
-                            gpu.prepare(&p, 0);
-                            for i in 0..p.frames {
+                            // Give foreground exports and live MCP calls a chance
+                            // between frames. Resume at the same index afterwards.
+                            let mut shown = key;
+                            for i in resumed.unwrap_or(0)..p.frames {
                                 if revision.load(Relaxed) != rev {
-                                    break;
+                                    continue 'jobs;
                                 }
-                                let data = gpu.frame(&p, i, if i == key { 0 } else { side })?;
-                                if i != key {
-                                    send(Reply::Frame(
-                                        rev,
-                                        i,
-                                        image(side, &data),
-                                        output::border(&data, side),
-                                    ));
+                                if pool.wanted() {
+                                    drop(engine);
+                                    while pool.wanted() {
+                                        if revision.load(Relaxed) == STOPPING {
+                                            break 'jobs;
+                                        }
+                                        std::thread::yield_now();
+                                    }
+                                    engine = pool.acquire();
+                                    if engine.as_ref().is_none_or(|g| g.grid != grid) {
+                                        resume = Some((rev, p, key, i));
+                                        continue 'jobs;
+                                    }
+                                }
+                                if let Ok(next) = requests.try_recv() {
+                                    if !matches!(next, Job::Preview(..)) {
+                                        resume = Some((rev, p, key, i));
+                                    }
+                                    queued_job = Some(next);
+                                    continue 'jobs;
+                                }
+                                let target = focus.swap(usize::MAX, Relaxed);
+                                if target < p.frames
+                                    && target > i + 2
+                                    && target != key
+                                    && target != shown
+                                {
+                                    if !present(&mut engine, target, true) {
+                                        continue 'jobs;
+                                    }
+                                    shown = target;
+                                }
+                                if i == key || i == shown {
+                                    continue;
+                                }
+                                if !present(&mut engine, i, false) {
+                                    continue 'jobs;
                                 }
                             }
                         }
-                        Job::Export(p, fmt, path) => {
-                            let result = output::render(gpu, &p, &path, fmt, |i, n| {
-                                send(Reply::Progress(i, n));
-                                !cancel.load(Relaxed)
+                        Job::Bake(p, id, path) => {
+                            let result = guarded(|| {
+                                gpu.export_vdb(&p, id, p.first, p.last, &path, |done, total| {
+                                    send(Reply::Progress(done, total));
+                                    !cancel.load(Relaxed)
+                                })
                             });
+                            if result.is_err() {
+                                drop(engine.take());
+                            }
+                            send(Reply::Done(result.map(|()| false)));
+                        }
+                        Job::Export(p, fmt, path) => {
+                            let result = guarded(|| {
+                                output::render(gpu, &p, &path, fmt, |i, n| {
+                                    send(Reply::Progress(i, n));
+                                    !cancel.load(Relaxed)
+                                })
+                            });
+                            if result.is_err() && !cancel.load(Relaxed) {
+                                drop(engine.take());
+                            }
                             send(Reply::Done(result));
                         }
                     }
@@ -174,7 +343,48 @@ impl Worker {
                     "显卡任务中断，请查看运行日志并更新显卡驱动".into(),
                 )),
             }
-        });
+        }));
         worker
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "GPU"]
+    fn failed_preview_can_retry_on_same_worker() {
+        let worker = Worker::new(egui::Context::default());
+        let mut p = Project::preset(6);
+        p.grid = 128;
+        p.resize(8);
+        for (rev, frame) in [(1, 99), (2, 2)] {
+            worker.revision.store(rev, Relaxed);
+            worker
+                .tx
+                .send(Job::Preview(rev, p.clone(), frame, false))
+                .unwrap();
+            loop {
+                match worker
+                    .rx
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap()
+                {
+                    Reply::PreviewError(r, e) => {
+                        assert_eq!((rev, r), (1, 1), "{e}");
+                        break;
+                    }
+                    Reply::Frame(r, i, ..) => {
+                        assert_eq!((rev, r, i), (2, 2, 2));
+                        break;
+                    }
+                    Reply::GridError(_, e) | Reply::Error(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+        }
+        let pool = worker.pool.clone();
+        drop(worker);
+        assert_eq!(Arc::strong_count(&pool), 1);
     }
 }
