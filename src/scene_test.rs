@@ -339,3 +339,49 @@ fn white_wave_layers_and_timing() -> Result<(), String> {
     assert!(mass(&g.frame(&p, 24, 256)?) > 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a GPU"]
+fn dome_seek_curves_and_mixed_layers() -> Result<(), String> {
+    let mut p = Project::preset(6);
+    let g = Gpu::new(128)?;
+    let mass = |im: &[u8]| im.chunks_exact(4).map(|px| px[3] as u64).sum::<u64>();
+    assert!(p.visible());
+    let full = g.frame(&p, 28, 256)?;
+    let peak = mass(&full);
+    assert!((3_000_000..5_400_000).contains(&peak));
+    assert!(!output::border(&full, 256));
+    for i in [0, 2, 81, 84] {
+        assert_eq!(mass(&g.frame(&p, i, 256)?), 0);
+    }
+    for i in [7, 71] {
+        let partial = mass(&g.frame(&p, i, 256)?);
+        assert!(partial > 0 && partial < peak * 3 / 4);
+    }
+    assert_eq!(g.frame(&p, 28, 256)?, full);
+    p.resize(169);
+    assert_eq!(g.frame(&p, 56, 256)?, full);
+    p.resize(85);
+    p.yaw = 90.;
+    assert_ne!(g.frame(&p, 28, 256)?, full);
+    p.yaw = 0.;
+    p.curves[64] = crate::animation::Track::shape(&[(0, 0), (27, 0), (28, 100)]);
+    assert_ne!(g.frame(&p, 28, 256)?, full);
+    p.curves[62] = crate::animation::Track::shape(&[(28, 50)]);
+    assert!(mass(&g.frame(&p, 28, 256)?) < peak / 2);
+    p.curves[69] = crate::animation::Track::shape(&[(28, 0)]);
+    assert_eq!(mass(&g.frame(&p, 28, 256)?), 0);
+    p.curves.fill(Default::default());
+    p.fx.wave = true;
+    for i in 0..9 {
+        g.frame(&p, i, 0)?;
+    }
+    let combined = g.frame(&p, 9, 256)?;
+    p.orb.enabled = false;
+    let wave = g.frame(&p, 9, 256)?;
+    assert!(mass(&combined) > mass(&wave) && mass(&wave) > 0);
+    p.fx.wave = false;
+    assert!(!p.visible());
+    assert_eq!(mass(&g.frame(&p, 9, 256)?), 0);
+    Ok(())
+}

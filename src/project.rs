@@ -18,15 +18,16 @@ fn legacy_frames() -> usize {
 fn one() -> f32 {
     1.
 }
-pub const PRESETS: [&str; 6] = [
+pub const PRESETS: [&str; 7] = [
     "橙焰爆发",
     "放射烟火",
     "翻滚浓烟",
     "地表扬尘",
     "蓝焰星云",
     "紫色焰团",
+    "超时空球",
 ];
-pub const SIZES: [u32; 5] = [256, 384, 512, 768, 1024];
+pub const SIZES: [u32; 6] = [256, 384, 512, 768, 1000, 1024];
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -103,6 +104,8 @@ pub struct Project {
     #[serde(default)]
     pub electric: crate::electric::Electric,
     #[serde(default)]
+    pub orb: crate::orb::Orb,
+    #[serde(default)]
     pub curves: Curves,
     #[serde(default)]
     pub shading: Shading,
@@ -144,6 +147,20 @@ impl Project {
             })
             .clone();
         p.preset = n;
+        if n == 6 {
+            p.resize(85);
+            p.size = 1000;
+            p.grid = 128;
+            p.seed = 49271;
+            p.offset = -0.365;
+            p.curves = crate::animation::tracks();
+            p.shading.show_fire = false;
+            p.shading.show_smoke = false;
+            p.shading.show_sparks = false;
+            p.fx.wave = false;
+            p.orb.enabled = true;
+            return p;
+        }
         if n == 0 {
             return p;
         }
@@ -296,6 +313,7 @@ impl Project {
             || (s.show_smoke && self.smoke > 0.)
             || (s.show_sparks && s.sparks > 0.)
             || self.electric.active()
+            || self.orb.visible()
             || (self.fx.wave && self.fx.intensity > 0. && self.fx.radius > 0.)
     }
     pub fn upgrade(mut self) -> Self {
@@ -334,7 +352,7 @@ impl Project {
             }
             self.version = 8;
         }
-        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59 | 61) {
+        if self.version == 8 && matches!(self.curves.len(), 42 | 56 | 59 | 61 | 62) {
             self.curves
                 .resize_with(crate::animation::NAMES.len(), Track::default);
         }
@@ -407,6 +425,7 @@ impl Project {
             && (0.0..=10.).contains(&self.emission)
             && self.fx.valid()
             && self.electric.valid()
+            && self.orb.valid()
             && self.preset < PRESETS.len()
             && self.seed <= 999999
             && self.first < self.last
@@ -755,7 +774,8 @@ mod tests {
         assert_eq!(saved.fx.enabled, [false, false]);
         assert_eq!(saved.fx.stage(1), (10, 0., 0.77));
         assert_eq!(saved.curves[0].percent(12), 118);
-        for n in 1..PRESETS.len() {
+        for n in 1..6 {
+            // The original six combustion presets share the orange base.
             let p = Project::preset(n);
             assert_eq!(
                 (

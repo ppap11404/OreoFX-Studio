@@ -16,6 +16,7 @@ mod gpu;
 mod ground;
 mod icon;
 mod mesh;
+mod orb;
 mod output;
 mod project;
 mod render_test;
@@ -90,7 +91,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  1.5.0",
+        "Oreo FX Studio  ·  1.6.0",
         opts,
         Box::new(move |cc| {
             Ok(Box::new(editor::Editor::launch(

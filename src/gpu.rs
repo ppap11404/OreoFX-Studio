@@ -355,6 +355,22 @@ impl Gpu {
         if p.grid != self.grid {
             return Err("请切换至工程指定的模拟精度".into());
         }
+        // A standalone dome is a function of time only. Seeking it does not
+        // read or invalidate the cached fluid field of a different project.
+        if p.orb.enabled
+            && !p.shading.show_fire
+            && !p.shading.show_smoke
+            && !p.shading.show_sparks
+            && !p.fx.wave
+            && !p.electric.enabled
+        {
+            if width == 0 {
+                return Ok(Vec::new());
+            }
+            let mut pixels = vec![0; (width * width * 4) as usize];
+            crate::orb::draw(&p.evaluated(i), p, i, width, &mut pixels);
+            return Ok(pixels);
+        }
         let ready = self.cached_frames(p);
         let slots = self.capture.len();
         if width > 0 && i + slots < ready {
@@ -464,6 +480,13 @@ impl Gpu {
             .map_err(|e| e.to_string())?
             .to_vec();
         self.staging.unmap();
+        crate::orb::draw(
+            &sample,
+            p,
+            i,
+            width,
+            &mut bytes[..(width * width * 4) as usize],
+        );
         crate::sparks::draw(
             &sample,
             i,

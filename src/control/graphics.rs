@@ -306,14 +306,17 @@ impl Host {
         } else {
             None
         };
-        let layers = n == "render_layers";
-        let passes = if !layers {
-            1
-        } else if p.electric.enabled {
-            5
-        } else {
-            4
-        };
+        let mut layers = Vec::new();
+        if n == "render_layers" {
+            layers.extend(["fire", "smoke", "sparks", "wave"]);
+            if p.electric.enabled {
+                layers.push("electric");
+            }
+            if p.orb.enabled {
+                layers.push("orb");
+            }
+        }
+        let passes = layers.len().max(1);
         let fmt = if a["format"] == "sequence" {
             Format::Sequence
         } else {
@@ -330,7 +333,7 @@ impl Host {
         let dest = self.path(
             a,
             true,
-            if p.scene.faces == 1 && !layers && !shp && fmt == Format::Animation {
+            if p.scene.faces == 1 && layers.is_empty() && !shp && fmt == Format::Animation {
                 &["png", "apng"]
             } else {
                 &[]
@@ -365,22 +368,19 @@ impl Host {
                         !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed)
                     })
                 };
-                if !layers {
+                if layers.is_empty() {
                     return render(&p, &dest, 0);
                 }
                 fs::create_dir(&dest).map_err(err)?;
                 let mut clip = false;
-                for (i, label) in ["fire", "smoke", "sparks", "wave", "electric"]
-                    .iter()
-                    .take(passes)
-                    .enumerate()
-                {
+                for (i, label) in layers.into_iter().enumerate() {
                     let mut q = p.clone();
-                    q.shading.show_fire = i == 0;
-                    q.shading.show_smoke = i == 1;
-                    q.shading.show_sparks = i == 2;
-                    q.fx.wave = i == 3 && p.fx.wave;
-                    q.electric.enabled = i == 4 && p.electric.enabled;
+                    q.shading.show_fire &= label == "fire";
+                    q.shading.show_smoke &= label == "smoke";
+                    q.shading.show_sparks &= label == "sparks";
+                    q.fx.wave &= label == "wave";
+                    q.electric.enabled &= label == "electric";
+                    q.orb.enabled &= label == "orb";
                     let file = dest.join(if fmt == Format::Sequence {
                         label.to_string()
                     } else {

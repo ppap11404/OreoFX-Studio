@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-pub const PARAMS: [&str; 62] = [
+pub const PARAMS: [&str; crate::animation::NAMES.len()] = [
     "fire",
     "smoke",
     "shading.glow",
@@ -63,8 +63,19 @@ pub const PARAMS: [&str; 62] = [
     "electric.white_flash",
     "electric.black_flash",
     "fx.vapor_lift",
+    "orb.radius",
+    "orb.height",
+    "orb.spin",
+    "orb.density",
+    "orb.streak",
+    "orb.core",
+    "orb.breakup",
+    "orb.power",
+    "orb.rim",
+    "orb.tint",
+    "orb.hot",
 ];
-pub const EXTRA: [&str; 13] = [
+pub const EXTRA: [&str; 14] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -78,6 +89,7 @@ pub const EXTRA: [&str; 13] = [
     "shading.mushroom",
     "shading.mist_tail",
     "fx.vapor",
+    "orb.enabled",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -87,7 +99,7 @@ pub fn parameters(p: &Project) -> Value {
     plain.scene = Default::default();
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
-    let bounds: [(f64, f64); 62] = [
+    let bounds: [(f64, f64); PARAMS.len()] = [
         (0., 8.),
         (0., 10.),
         (0., 10.),
@@ -150,8 +162,19 @@ pub fn parameters(p: &Project) -> Value {
         (0., 1.),
         (0., 1.),
         (0., 2.),
+        (0., 2.),
+        (0., 2.),
+        (-5., 5.),
+        (0., 4.),
+        (0., 4.),
+        (0., 2.),
+        (0., 3.),
+        (0., 4.),
+        (0., 255.),
+        (0., 255.),
+        (0., 255.),
     ];
-    let more = [
+    let more: [&str; EXTRA.len()] = [
         "随机种子",
         "冲击波",
         "二次爆发",
@@ -165,6 +188,7 @@ pub fn parameters(p: &Project) -> Value {
         "环形蘑菇云",
         "烟尾延长帧数",
         "白烟冲击波",
+        "启用穹顶",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
@@ -402,7 +426,7 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "render_layers",
         false,
-        "Export isolated fire, smoke, sparks and wave passes to a new directory.",
+        "Export isolated fire, smoke, sparks and wave passes to a new directory. Disabled passes are transparent. Adds electric and orb passes when enabled.",
         "path:s! format:fmt first:i last:i size:size",
     ),
     (

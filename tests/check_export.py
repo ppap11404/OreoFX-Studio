@@ -45,7 +45,7 @@ for k in range(6):
             assert mixed[0] > 200 and mixed[1] > mixed[0], (k, cooling)
             assert smoke[0] < bright[0] * 0.05 and smoke[1] > 1000, (k, cooling)
         print(f"preset {k}: {len(active)} visible frames, 96 frames checked")
-for n in (256,384,512,768,1024):
+for n in (256,384,512,768,1000,1024):
     im = Image.open(base/f"angle-{n}.png")
     assert im.size == (n,n) and im.getbbox()
 assert not list(base.glob("*.tmp"))

@@ -34,3 +34,7 @@
 1.2 新增云内放电。先确认 parameter_list 包含 electric.cloud、electric.occlusion 和 electric.scatter。只需要云缝短闪时将 ring、radial 和 shell 调到 0，cloud 设为 1.3，通过 height 和 shell_radius 把短弧分布在烟内。occlusion 控制电弧前方的烟火遮挡，scatter 控制放电点照亮附近烟雾的程度。两者分别调节，检查时保持烟雾开启。看联合渲染，分层输出无法单独重现相互遮挡和透光。
 
 要让同一条闪电从白色瞬间切到黑色，先选有电弧的帧，用 parameter_set 将 `electric.white_flash` 和 `electric.black_flash` 均设为 1（范围 0 到 1）。用 curve_set 为两条曲线写入 Hold 键。例如从第 29 帧开始，白闪键为 0→0%、29→100%、31→0%、32→0%，黑闪键为 0→0%、29→0%、31→100%、32→0%。帧号从 0 起算。白闪起始的 Hold 键让这三帧共用电弧路径。先读取并保留其他时段的键，预览第 28 到 32 帧检查前后过渡。
+
+## 粒子穹顶
+
+用 project_create 的 preset 6 新建「超时空球」，默认 85 帧、1000×1000、30 fps。保留现有工程时只改 orb.enabled。先检查 parameter_list。orb.radius 和 orb.height 调整范围与高度比，orb.spin 控制环流速度，负数为反向，orb.density 和 orb.streak 调整光丝密度和长度，orb.core 只改变内核大小，orb.breakup 调整聚束程度，orb.power 调整亮度，orb.rim、orb.tint、orb.hot 分别设置外沿、光丝和内核的 RGB。除开关外均支持曲线。默认时长下以 preview_sheet 检查第 3、10、22、35、52、65、71、77、84 帧。改变总帧数会拉伸内置运动节奏，自定义关键帧保留原帧号。导出前检查 analyze_animation 的空帧和触边结果。

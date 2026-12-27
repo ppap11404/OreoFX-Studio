@@ -1,0 +1,406 @@
+{
+  "version": 8,
+  "grid": 128,
+  "frames": 85,
+  "vortex": 1.0,
+  "emission": 1.0,
+  "variation": 1.0,
+  "scatter": 1.2,
+  "depth": 1.0,
+  "fx": {
+    "wave": false,
+    "vapor": false,
+    "vapor_lift": 0.8,
+    "intensity": 0.76,
+    "radius": 0.75,
+    "width": 3.2,
+    "duration": 16,
+    "fan": 1.0,
+    "size": 2.0,
+    "trail": 2.0,
+    "gravity": 1.0,
+    "enabled": [
+      false,
+      false
+    ],
+    "delay": [
+      10,
+      24
+    ],
+    "gain": [
+      0.87,
+      0.8
+    ],
+    "scale": [
+      0.77,
+      0.58
+    ]
+  },
+  "electric": {
+    "enabled": false,
+    "color": [
+      50,
+      158,
+      255
+    ],
+    "power": 1.0,
+    "ring": 1.0,
+    "radial": 0.8,
+    "shell": 0.9,
+    "radius": 0.62,
+    "height": 0.32,
+    "shell_radius": 0.24,
+    "width": 1.2,
+    "roughness": 1.0,
+    "branches": 1.0,
+    "glow": 1.0,
+    "speed": 1.0,
+    "count": 12.0,
+    "cloud": 0.0,
+    "occlusion": 1.0,
+    "scatter": 1.0,
+    "white_flash": 0.0,
+    "black_flash": 0.0
+  },
+  "orb": {
+    "enabled": true,
+    "radius": 0.697,
+    "height": 1.078,
+    "spin": 1.06,
+    "density": 1.0,
+    "streak": 0.875,
+    "core": 1.0,
+    "breakup": 1.35,
+    "power": 1.0,
+    "rim": [
+      25,
+      75,
+      192
+    ],
+    "tint": [
+      118,
+      216,
+      252
+    ],
+    "hot": [
+      250,
+      253,
+      255
+    ]
+  },
+  "curves": [
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [
+      {
+        "frame": 0,
+        "percent": 76,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 25,
+        "percent": 97,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 58,
+        "percent": 101,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 75,
+        "percent": 118,
+        "ease": "Smooth"
+      }
+    ],
+    [
+      {
+        "frame": 0,
+        "percent": 153,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 14,
+        "percent": 150,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 22,
+        "percent": 138,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 35,
+        "percent": 137,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 54,
+        "percent": 88,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 64,
+        "percent": 84,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 72,
+        "percent": 117,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 77,
+        "percent": 95,
+        "ease": "Smooth"
+      }
+    ],
+    [
+      {
+        "frame": 0,
+        "percent": 61,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 9,
+        "percent": 75,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 22,
+        "percent": 103,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 45,
+        "percent": 105,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 64,
+        "percent": 106,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 78,
+        "percent": 108,
+        "ease": "Smooth"
+      }
+    ],
+    [
+      {
+        "frame": 0,
+        "percent": 96,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 17,
+        "percent": 99,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 32,
+        "percent": 98,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 52,
+        "percent": 105,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 65,
+        "percent": 93,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 70,
+        "percent": 102,
+        "ease": "Smooth"
+      }
+    ],
+    [
+      {
+        "frame": 0,
+        "percent": 137,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 10,
+        "percent": 112,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 22,
+        "percent": 100,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 40,
+        "percent": 98,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 66,
+        "percent": 103,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 80,
+        "percent": 125,
+        "ease": "Smooth"
+      }
+    ],
+    [],
+    [],
+    [
+      {
+        "frame": 0,
+        "percent": 93,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 15,
+        "percent": 96,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 22,
+        "percent": 101,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 41,
+        "percent": 100,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 65,
+        "percent": 105,
+        "ease": "Smooth"
+      },
+      {
+        "frame": 76,
+        "percent": 97,
+        "ease": "Smooth"
+      }
+    ],
+    []
+  ],
+  "shading": {
+    "ember": [
+      199,
+      43,
+      9
+    ],
+    "core": [
+      255,
+      244,
+      195
+    ],
+    "warmth": 1.0,
+    "glow": 1.8,
+    "breakup": 1.0,
+    "billows": 1.0,
+    "shadow": 1.5,
+    "sun": 0.0,
+    "sparks": 0.45,
+    "mushroom": false,
+    "mist_tail": 0,
+    "show_fire": false,
+    "show_smoke": false,
+    "show_sparks": false
+  },
+  "preset": 6,
+  "seed": 49271,
+  "spread": 1.0,
+  "lift": 1.0,
+  "curl": 1.0,
+  "spikes": 0.2,
+  "wind": 0.0,
+  "fire": 1.15,
+  "smoke": 1.0,
+  "decay": 2.5,
+  "detail": 1.0,
+  "flame": [
+    255,
+    100,
+    16
+  ],
+  "ash": [
+    78,
+    75,
+    74
+  ],
+  "light": 1.0,
+  "yaw": 0.0,
+  "elevation": 30.0,
+  "zoom": 1.0,
+  "offset": -0.365,
+  "fps": 30,
+  "size": 1000,
+  "first": 0,
+  "last": 84
+}

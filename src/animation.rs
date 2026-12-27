@@ -99,7 +99,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 62] = [
+pub const NAMES: [&str; 73] = [
     "火光",
     "烟量",
     "辉光",
@@ -162,6 +162,17 @@ pub const NAMES: [&str; 62] = [
     "白闪强度",
     "黑闪强度",
     "白烟抬升",
+    "穹顶半径",
+    "穹顶高度",
+    "环流速度",
+    "光丝密度",
+    "光丝长度",
+    "内核规模",
+    "成束程度",
+    "穹顶亮度",
+    "外沿色",
+    "光丝色",
+    "内核色",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
@@ -305,6 +316,17 @@ impl Project {
         p.flame = tint(p.flame, 29);
         p.shading.core = tint(p.shading.core, 30);
         p.ash = tint(p.ash, 31);
+        p.orb.radius *= k(62);
+        p.orb.height *= k(63);
+        p.orb.spin *= k(64);
+        p.orb.density *= k(65);
+        p.orb.streak *= k(66);
+        p.orb.core *= k(67);
+        p.orb.breakup *= k(68);
+        p.orb.power *= k(69);
+        p.orb.rim = tint(p.orb.rim, 70);
+        p.orb.tint = tint(p.orb.tint, 71);
+        p.orb.hot = tint(p.orb.hot, 72);
         p.decay *= k(32);
         p.fx.fan *= k(33);
         for n in 0..2 {

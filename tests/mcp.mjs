@@ -17,7 +17,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'1.5.0'});
+client=new Client({name:'OreoFXTests',version:'1.6.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -40,11 +40,45 @@ throw Error('render timeout')
 }
 try{
 const names=await connect(new StdioClientTransport({command:exe,args:['--stdio','--root',root]}));
-assert.equal((await call('preset_list')).presets.length,6);
+const presets=(await call('preset_list')).presets;
+assert.equal(presets.length,7);
+assert.equal(presets[6],'超时空球');
+await call('project_create',{preset:6});
+const orb=(await call('project_get')).project;
+assert.equal(orb.frames,85);
+assert.equal(orb.size,1000);
+assert(orb.orb.enabled);
+const orbSpec=await call('parameter_list');
+assert.equal(orbSpec['orb.enabled'].type,'boolean');
+assert.deepEqual(orbSpec['orb.spin'].range,[-5,5]);
+for(const k of ['radius','height','spin','density','streak','core','breakup','power','rim','tint','hot']){
+  const spec=orbSpec['orb.'+k];
+  assert(spec.curve && !spec.simulation);
+  assert.equal(spec.type,['rim','tint','hot'].includes(k)?'rgb':'number');
+}
+await call('simulation_set',{grid:128});
+await call('parameter_set',{values:{'orb.spin':-1,'orb.tint':[104,198,255]}});
+await call('parameter_set',{values:{'orb.spin':1,'orb.radius':2.1}},true);
+await call('curve_set',{parameter:'orb.power',keys:[{frame:18,percent:100},{frame:19,percent:0}]});
+const edited=(await call('project_get')).project;
+assert.equal(edited.orb.spin,-1);
+assert.equal(edited.curves['orb.power'][1].percent,0);
+const layers=await wait((await call('render_layers',{path:'orb-layers',format:'sequence',first:18,last:19,size:256})).job);
+assert.equal(layers.state,'completed',JSON.stringify(layers));
+assert.equal(layers.frames,10);
+assert.deepEqual(fs.readdirSync(root+'/orb-layers').sort(),['fire','orb','smoke','sparks','wave']);
+const compareLayer=async(label,i)=>(await call('compare_reference',{
+  path:'orb-layers/'+label+'/FX_00'+i+'.png',frame:18+i,width:256
+}));
+const bright=await compareLayer('orb',0);
+assert(bright.reference.alpha_sum>0);
+assert.equal(bright.alpha_mae,0);
+assert.equal((await compareLayer('orb',1)).reference.alpha_sum,0);
+for(const name of ['fire','smoke','sparks','wave'])assert.equal((await compareLayer(name,0)).reference.alpha_sum,0);
 await call('project_open',{path:'FX_01.json'});
 await call('project_create',{preset:1});
 await call('simulation_set',{grid:128,seed:418});
-assert.equal(Object.keys(await call('parameter_list')).length,75);
+assert.equal(Object.keys(await call('parameter_list')).length,87);
 assert.equal((await call('parameter_list'))['shading.mushroom'].type,'boolean');
 assert.equal((await call('parameter_set',{values:{'shading.mist_tail':30}})).frames,126);
 await call('parameter_set',{values:{'shading.mist_tail':20480}},true);
@@ -125,7 +159,7 @@ await call('parameter_set',{values:{fire:2}},true);
 await call('preview_frame',{frame:3,width:128,draft:true},false,'http');
 const rpc=url.replace(/mcp$/,'call');
 const response=await fetch(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'preset_list'})});
-assert.equal((await response.json()).result.presets.length,6);
+assert.equal((await response.json()).result.presets.length,7);
 assert.equal((await fetch(rpc,{method:'POST',headers:{'content-type':'application/json',origin:'https://invalid.invalid'},body:'{}'})).status,403);
 assert.equal((await fetch(new URL('/mcp',url))).status,404);
 }finally{await client?.close();proc.kill()}

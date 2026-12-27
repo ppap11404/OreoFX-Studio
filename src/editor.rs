@@ -294,6 +294,18 @@ pub struct Editor {
     changed: Instant,
 }
 impl Editor {
+    fn effect_tab(p: &Project) -> usize {
+        if p.orb.enabled {
+            6
+        } else if p.electric.enabled {
+            5
+        } else if p.fx.vapor && p.fx.wave {
+            3
+        } else {
+            0
+        }
+    }
+
     fn new(
         ctx: &Context,
         shot: Option<PathBuf>,
@@ -353,7 +365,7 @@ impl Editor {
             last: None,
             playhead: if shot.is_some() && std::env::args().any(|v| v == "--curves") {
                 12
-            } else if p.electric.enabled {
+            } else if p.orb.enabled || p.electric.enabled {
                 p.frames / 3
             } else {
                 10usize
@@ -364,19 +376,16 @@ impl Editor {
             tick: Instant::now(),
             bg: 0,
             ground: std::env::args().any(|v| v == "--ground"),
-            tab: if std::env::args().any(|s| s == "--electric")
-                || (p.electric.enabled && !std::env::args().any(|s| s == "--scene"))
-            {
+            tab: if std::env::args().any(|s| s == "--electric") {
                 5
             } else if std::env::args().any(|s| s == "--scene") {
                 4
-            } else if p.fx.vapor && p.fx.wave {
-                3
             } else {
-                0
+                Self::effect_tab(&p)
             },
             curve: curves::CurveEditor {
                 open: std::env::args().any(|v| v == "--curves"),
+                channel: if p.orb.enabled { 62 } else { 0 },
                 ..Default::default()
             },
             reused: 0,
@@ -564,15 +573,13 @@ impl Editor {
         self.output = None;
         self.config.clear();
         self.last = None;
-        if self.p.electric.enabled {
-            self.tab = 5;
+        self.tab = Self::effect_tab(&self.p);
+        if self.p.orb.enabled {
+            self.curve.channel = 62;
+        }
+        if self.p.orb.enabled || self.p.electric.enabled {
             self.seek(self.p.frames / 3);
         } else {
-            self.tab = if self.p.fx.wave && self.p.fx.vapor {
-                3
-            } else {
-                0
-            };
             self.seek(10);
         }
         self.status = format!("已打开工程  {}", path.display());
@@ -680,19 +687,39 @@ impl Editor {
                 FontId::proportional(14.),
                 if selected { HOT } else { TEXT },
             );
-            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            let response = response.on_hover_cursor(CursorIcon::PointingHand);
+            let response = if j == 6 {
+                response.on_hover_text("切换到 85 帧，保留网格、帧率和输出尺寸。可用 Ctrl+Z 撤销。")
+            } else {
+                response
+            };
+            if response.clicked() {
                 let (size, fps, total) = (self.p.size, self.p.fps, self.p.frames);
                 let grid = self.p.grid;
                 let scene = self.p.scene.clone();
                 self.p = Project::preset(j);
                 self.p.scene = scene;
                 self.p.grid = grid;
-                self.p.resize(total);
                 self.p.size = size;
                 self.p.fps = fps;
                 self.playing = false;
-                self.seek(10);
-                self.status = "已应用预设，可撤销".into();
+                if self.p.orb.enabled {
+                    self.tab = 6;
+                    self.curve.channel = 62;
+                    self.curve.focus = None;
+                    self.seek(self.p.frames / 3);
+                    self.status = format!("已应用超时空球 · {} 帧，可撤销", self.p.frames);
+                } else {
+                    self.p.resize(total);
+                    if self.tab == 6 {
+                        self.tab = Self::effect_tab(&self.p);
+                    }
+                    if self.curve.channel >= 62 {
+                        self.curve = Default::default();
+                    }
+                    self.seek(10);
+                    self.status = "已应用预设，可撤销".into();
+                }
             }
         }
         ui.add_space(9.);
@@ -714,8 +741,8 @@ impl Editor {
     fn properties(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 5.;
-            ui.spacing_mut().item_spacing.x = 4.;
-            for (i, label) in ["烟火", "光照", "镜头", "喷发", "网格", "电流"]
+            ui.spacing_mut().item_spacing.x = 3.;
+            for (i, label) in ["烟火", "光照", "镜头", "喷发", "网格", "电流", "穹顶"]
                 .iter()
                 .enumerate()
             {
@@ -1041,6 +1068,50 @@ impl Editor {
             );
             if ui.button("恢复游戏视角").clicked() {
                 self.reset_view();
+            }
+        } else if self.tab == 6 {
+            let orb = &mut self.p.orb;
+            let d = defaults.orb;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut orb.enabled, "启用粒子穹顶");
+                ui.label(RichText::new("负速度反向旋转").color(MUTED).size(12.));
+            });
+            ui.label(
+                RichText::new("展开、环流和消散随总帧数伸缩。高度为半径的倍数。")
+                    .size(12.)
+                    .color(MUTED),
+            );
+            title(ui, "形态与环流");
+            controls.slider(ui, 62, "穹顶半径", &mut orb.radius, d.radius, 0., 2.);
+            controls.slider(ui, 63, "穹顶高度", &mut orb.height, d.height, 0., 2.);
+            controls.slider(ui, 64, "环流速度", &mut orb.spin, d.spin, -5., 5.);
+            controls.slider(ui, 67, "内核规模", &mut orb.core, d.core, 0., 2.);
+            title(ui, "光丝与色彩");
+            controls.slider(ui, 65, "光丝密度", &mut orb.density, d.density, 0., 4.);
+            controls.slider(ui, 66, "光丝长度", &mut orb.streak, d.streak, 0., 4.);
+            controls.slider(ui, 68, "成束程度", &mut orb.breakup, d.breakup, 0., 3.);
+            controls.slider(ui, 69, "穹顶亮度", &mut orb.power, d.power, 0., 4.);
+            for (i, color, original) in [
+                (70, &mut orb.rim, d.rim),
+                (71, &mut orb.tint, d.tint),
+                (72, &mut orb.hot, d.hot),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    controls.button(ui, i);
+                    let label = crate::animation::NAMES[i];
+                    if controls.keyed(i) {
+                        controls.edit_key(ui, i, label);
+                        return;
+                    }
+                    ui.add_sized([60., 23.], Label::new(label).halign(Align::Min));
+                    ui.spacing_mut().interact_size.x = (ui.available_width() - 27.).max(30.);
+                    ui.color_edit_button_srgb(color);
+                    if Controls::reset_button(ui, *color != original, format!("还原预设 · {label}"))
+                    {
+                        *color = original;
+                    }
+                });
             }
         } else if self.tab == 5 {
             let e = &mut self.p.electric;
@@ -1666,7 +1737,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   1.5.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   1.6.0").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1796,7 +1867,7 @@ impl Editor {
             .frame(frame())
             .show(root, |ui| {
                 ScrollArea::vertical()
-                    .id_salt("props-scroll")
+                    .id_salt(("props-scroll", self.tab == 6))
                     .show(ui, |ui| self.properties(ui));
             });
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
@@ -1965,6 +2036,13 @@ mod tests {
         assert!(app.history.is_empty() && !app.playing);
         assert_eq!((app.tab, app.playhead, app.frames.len()), (5, 13, 39));
         assert!(app.revision > rev);
+        let mut orb = Project::preset(6);
+        orb.grid = 128;
+        std::fs::write(&good, serde_json::to_vec(&orb).unwrap()).unwrap();
+        drop_files(&mut app, &[&good]);
+        assert_eq!(app.p, orb);
+        assert_eq!((app.tab, app.playhead, app.frames.len()), (6, 28, 85));
+        assert_eq!(app.curve.channel, 62);
         app.p.fire = 0.23;
         drop_files(&mut app, &[&bad]);
         assert_eq!(app.p.fire, 0.23);
@@ -2087,7 +2165,9 @@ mod tests {
         input(&mut app, vec![], Modifiers::NONE);
         assert_ne!(app.playhead, old + 1);
         key(&mut app, Key::Space, false);
-        click(&mut app, pos2(920., 88.));
+        click(&mut app, pos2(942., 88.));
+        assert_eq!(app.tab, 6);
+        click(&mut app, pos2(902., 88.));
         assert_eq!(app.tab, 5);
         click(&mut app, pos2(745., 88.));
         assert_eq!(app.tab, 1);

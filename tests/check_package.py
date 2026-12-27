@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v1.5.0-win64"
+name = "OreoFX-Studio-v1.6.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -20,7 +20,9 @@ for line in (root / "SHA256.txt").read_text("ascii").splitlines():
     digest, rel = line.split("  ", 1)
     assert hashlib.sha256((root / rel).read_bytes()).hexdigest().lower() == digest.lower(), rel
 ion = json.loads((root / "Examples/IonBloom.json").read_bytes())
-assert ion['electric']['enabled'] and len(ion['curves']) == 62 and ion['frames'] == 79
+assert ion['electric']['enabled'] and len(ion['curves']) == 73 and ion['frames'] == 79
+orb = json.loads((root / "Examples/ChronoOrb.json").read_bytes())
+assert orb["orb"]["enabled"] and orb["frames"] == 85 and orb["size"] == 1000
 storm = json.loads((root / "Examples/StormBank.json").read_bytes())
 assert storm["frames"] == 100 and storm["electric"]["cloud"] > 0 and not storm["scene"]["wire"]
 crown = json.loads((root / "Examples/Crown61.json").read_bytes())
