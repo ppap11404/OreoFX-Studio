@@ -24,7 +24,7 @@ pub enum Job {
     Bake(Project, u32, PathBuf),
 }
 pub enum Reply {
-    Draft(ColorImage),
+    Draft(u64, usize, ColorImage),
     Cache(u64, usize),
     Adapter(String),
     Card(usize, ColorImage),
@@ -237,7 +237,7 @@ impl Worker {
                                                 output::border(&data, side),
                                             ));
                                         } else if send_draft {
-                                            send(Reply::Draft(image(side, &data)));
+                                            send(Reply::Draft(rev, i, image(side, &data)));
                                         }
                                         Ok(())
                                     });

@@ -75,6 +75,10 @@ fn protect_draft(path: &Path) -> io::Result<Option<PathBuf>> {
     if prior.project == prior.saved {
         return Ok(None);
     }
+    backup_project(path, &prior.project).map(Some)
+}
+
+pub(super) fn backup_project(path: &Path, project: &Project) -> io::Result<PathBuf> {
     let dir = backups(path);
     fs::create_dir_all(&dir)?;
     let stamp = std::time::SystemTime::now()
@@ -82,8 +86,8 @@ fn protect_draft(path: &Path) -> io::Result<Option<PathBuf>> {
         .unwrap_or_default()
         .as_nanos();
     let file = dir.join(format!("Draft-{stamp}-{}.json", std::process::id()));
-    write_json(&file, &prior.project, false)?;
-    Ok(Some(file))
+    write_json(&file, project, false)?;
+    Ok(file)
 }
 impl Session {
     pub fn capture(e: &Editor) -> Self {

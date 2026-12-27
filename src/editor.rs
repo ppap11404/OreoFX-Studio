@@ -3,6 +3,7 @@
 mod batch;
 mod curves;
 mod graph_ui;
+mod presets;
 mod scene;
 mod session;
 mod studio;
@@ -277,6 +278,7 @@ pub struct Editor {
     cancelling_drag: bool,
     worker: Worker,
     revision: u64,
+    draft_floor: u64,
     frames: Vec<Option<TextureHandle>>,
     cards: Vec<Option<TextureHandle>>,
     last: Option<TextureHandle>,
@@ -367,6 +369,7 @@ impl Editor {
             cancelling_drag: false,
             worker: Worker::new(ctx.clone()),
             revision: 0,
+            draft_floor: 0,
             pack: None,
             session_path: None,
             ai: Default::default(),
@@ -468,6 +471,14 @@ impl Editor {
         me.refresh();
         me
     }
+    // Old drafts help during continuous edits, but cannot stand in for a
+    // different scene, even if they arrive after the new preview was requested.
+    fn forget_preview(&mut self) {
+        self.last = None;
+        self.frames.clear();
+        self.reused = 0;
+        self.draft_floor = self.revision + 1;
+    }
     fn refresh(&mut self) {
         self.revision += 1;
         self.frames = vec![None; self.p.frames];
@@ -513,7 +524,11 @@ impl Editor {
                         self.last = self.frames[i].clone();
                     }
                 }
-                Reply::Draft(img) => {
+                Reply::Draft(rev, i, img)
+                    if rev >= self.draft_floor
+                        && self.playhead == i
+                        && self.frames.get(i).is_some_and(Option::is_none) =>
+                {
                     self.last = Some(ctx.load_texture("interactive", img, TextureOptions::LINEAR))
                 }
                 Reply::Progress(i, n) => self.progress = Some((i, n)),
@@ -669,7 +684,7 @@ impl Editor {
         self.cancelling_drag = false;
         self.output = None;
         self.config.clear();
-        self.last = None;
+        self.forget_preview();
         self.tab = Self::effect_tab(&self.p);
         if self.p.orb.enabled {
             self.curve.channel = 62;
@@ -764,156 +779,6 @@ impl Editor {
         self.p.zoom = defaults.zoom;
         self.p.pan = defaults.pan;
         self.p.offset = defaults.offset;
-    }
-    fn presets(&mut self, ui: &mut Ui) {
-        ui.add_space(5.);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding = vec2(7., 3.);
-            ui.selectable_value(&mut self.studio.examples, false, "主效果");
-            ui.selectable_value(&mut self.studio.examples, true, "分层示例");
-        });
-        if self.studio.examples {
-            for (index, e) in crate::gallery::ITEMS.iter().enumerate() {
-                let (r, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 77.), Sense::click());
-                let pen = ui.painter_at(r);
-                pen.rect_filled(r, 7, if resp.hovered() { CARD } else { BASE });
-                if let Some(tex) = &self.cards[PRESETS.len() + index] {
-                    pen.image(
-                        tex.id(),
-                        Rect::from_center_size(r.left_center() + vec2(34., 0.), Vec2::splat(77.)),
-                        uv(),
-                        Color32::WHITE,
-                    );
-                }
-                pen.text(
-                    r.left_center() + vec2(69., -11.),
-                    Align2::LEFT_CENTER,
-                    e.title,
-                    FontId::proportional(14.),
-                    if resp.hovered() { HOT } else { TEXT },
-                );
-                pen.text(
-                    r.left_center() + vec2(69., 11.),
-                    Align2::LEFT_CENTER,
-                    e.note,
-                    FontId::proportional(11.),
-                    MUTED,
-                );
-                if resp
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("打开完整工程副本，可逐层调整并另存。")
-                    .clicked()
-                {
-                    match e.project() {
-                        Ok(p) => self.replace_project(p, None, e.focus, e.layer),
-                        Err(err) => self.status = err,
-                    }
-                    return;
-                }
-            }
-            ui.label(
-                RichText::new("单击打开示例副本，修改后可另存为自己的工程。")
-                    .color(MUTED)
-                    .size(12.),
-            );
-            return;
-        }
-        if self.p.stack.base.locked {
-            ui.label("主效果已锁定");
-            return;
-        }
-        for (j, s) in PRESETS.iter().enumerate() {
-            let (r, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 65.), Sense::click());
-            let selected = j == self.p.preset;
-            let painter = ui.painter_at(r);
-            painter.rect_filled(
-                r,
-                7,
-                if selected {
-                    Color32::from_rgb(64, 45, 37)
-                } else if response.hovered() {
-                    CARD
-                } else {
-                    BASE
-                },
-            );
-            if let Some(tex) = &self.cards[j] {
-                painter.image(
-                    tex.id(),
-                    Rect::from_center_size(
-                        pos2(r.left() + 33., r.center().y - 7.),
-                        Vec2::splat(85.),
-                    ),
-                    uv(),
-                    Color32::WHITE,
-                );
-            }
-            if selected {
-                painter.rect_stroke(r, 7, Stroke::new(1., HOT), StrokeKind::Inside);
-            }
-            painter.text(
-                pos2(r.left() + 71., r.center().y),
-                Align2::LEFT_CENTER,
-                *s,
-                FontId::proportional(14.),
-                if selected { HOT } else { TEXT },
-            );
-            let response = response.on_hover_cursor(CursorIcon::PointingHand);
-            let response = if j == 6 {
-                response.on_hover_text("切换到 85 帧，保留网格、帧率和输出尺寸。可用 Ctrl+Z 撤销。")
-            } else {
-                response
-            };
-            if response.clicked() {
-                let (size, fps, total) = (self.p.size, self.p.fps, self.p.frames);
-                let grid = self.p.grid;
-                let scene = self.p.scene.clone();
-                let stack = std::mem::take(&mut self.p.stack);
-                self.p = Project::preset(j);
-                self.p.stack = stack;
-                self.p.scene = scene;
-                self.curve.reset_selection();
-                self.p.grid = grid;
-                self.p.size = size;
-                self.p.fps = fps;
-                self.playing = false;
-                if self.p.orb.enabled {
-                    self.p.stack.loop_blend = self.p.stack.loop_blend.min(self.p.frames / 2);
-                    self.tab = 6;
-                    self.curve.channel = 62;
-                    self.curve.focus = None;
-                    self.seek(self.p.frames / 3);
-                    self.status = format!("已应用超时空球 · {} 帧，可撤销", self.p.frames);
-                } else {
-                    self.p.resize(total);
-                    if self.tab == 6 {
-                        self.tab = Self::effect_tab(&self.p);
-                    }
-                    if self.curve.channel >= 62 {
-                        self.curve = Default::default();
-                    }
-                    self.seek(10);
-                    self.status = "已应用预设，可撤销".into();
-                }
-            }
-        }
-        ui.add_space(9.);
-        ui.separator();
-        title(ui, "变体种子");
-        ui.horizontal(|ui| {
-            ui.add(DragValue::new(&mut self.p.seed).range(0..=999999));
-            if ui.button("换一个").clicked() {
-                self.p.seed = (self.p.seed * 73 + 17197) % 1000000;
-            }
-        });
-        ui.add_space(6.);
-        ui.label(
-            RichText::new("相同种子可复现形态。切换预设会重置参数。")
-                .color(MUTED)
-                .size(12.),
-        );
     }
     fn effect_controls(&mut self, ui: &mut Ui, sub: bool, scene_frame: usize) {
         ui.horizontal(|ui| {
@@ -1964,7 +1829,7 @@ impl Editor {
                 }
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   2.0.0").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   2.0.1").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -2084,6 +1949,13 @@ impl Editor {
             self.curve.reset_selection();
             self.pending = None;
         }
+        if (undo || redo) && self.p != before {
+            self.forget_preview();
+            if self.p.preset != before.preset && self.studio.active == 0 {
+                self.tab = Self::effect_tab(&self.p);
+                self.curve.focus = None;
+            }
+        }
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
         let restored = self.cancelling_drag.then(|| self.p.clone());
         Panel::bottom("status")
@@ -2169,7 +2041,9 @@ impl Editor {
                 self.history.remove(0);
             }
         }
-        if self.revision == revision_before && before.visual() != self.p.clone().visual() {
+        if self.frames.is_empty()
+            || (self.revision == revision_before && before.visual() != self.p.clone().visual())
+        {
             self.refresh();
         }
         if let Some(pack) = &mut self.pack

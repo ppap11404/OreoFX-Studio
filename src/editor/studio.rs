@@ -37,6 +37,8 @@ pub(super) struct Tools {
     pub(super) only: bool,
     pub(super) post: bool,
     pub(super) examples: bool,
+    // Opt-in lives only in this editor and is never restored with a project.
+    pub(super) reuse_scene: bool,
     follow_list: Option<(u32, usize, usize)>,
     follow_track: Option<(u32, usize, usize)>,
     vdb_settings: bool,
@@ -212,6 +214,7 @@ impl Editor {
         });
         if !self.studio.layers {
             self.studio.follow_list = None;
+            self.preset_header(ui);
             ScrollArea::vertical()
                 .id_salt(("presets-scroll", self.studio.examples))
                 .show(ui, |ui| self.presets(ui));

@@ -77,12 +77,26 @@ impl Editor {
                             }
                         };
                         if let Some(p) = change {
+                            if matches!(action.as_str(), "project_open" | "project_create") {
+                                self.studio.reuse_scene = false;
+                            }
+                            if old != p
+                                && matches!(
+                                    action.as_str(),
+                                    "project_open" | "project_create" | "undo" | "redo"
+                                )
+                            {
+                                self.forget_preview();
+                            }
                             self.p = p;
                             self.curve.reset_selection();
                             self.playing = false;
                             self.seek(after.frame);
                             self.ai.reset = action == "simulation_reset";
-                            if self.ai.reset || old.visual() != self.p.clone().visual() {
+                            if self.ai.reset
+                                || self.frames.is_empty()
+                                || old.visual() != self.p.clone().visual()
+                            {
                                 self.refresh()
                             }
                             self.status = format!("AI  ·  {action}    Ctrl + Z 撤销修改");
