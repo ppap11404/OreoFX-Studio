@@ -146,20 +146,7 @@ impl Editor {
                         }
                     });
                     ui.weak("地址含临时访问凭据，请只交给信任的本机客户端。");
-                    let job = server.job();
-                    if job["state"] != "idle" {
-                        ui.label(format!("导出  {}   {}", job["path"], job["state"]));
-                        if job["state"] == "running" {
-                            ui.add(
-                                ProgressBar::new(job["progress"].as_f64().unwrap_or(0.) as f32)
-                                    .show_percentage(),
-                            );
-                            if ui.button("取消 AI 导出").clicked() {
-                                server.cancel()
-                            }
-                            ctx.request_repaint_after(Duration::from_millis(250));
-                        }
-                    }
+                    ui.weak("在右上角「导出」中查看或取消 AI 渲染任务。");
                     ui.separator();
                     ui.label("最近调用");
                     for line in server.log() {

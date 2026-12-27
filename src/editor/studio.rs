@@ -284,8 +284,6 @@ impl Editor {
             }
         });
         ui.separator();
-        ui.checkbox(&mut self.studio.only, "仅导出选中层")
-            .on_hover_text("不改变预览和独显状态。共享发射源可单独烘焙出画面。");
 
         let mut pick = None;
         let selection = self.layer_selection();
@@ -394,13 +392,6 @@ impl Editor {
             if self.p.stack.graph.enabled {
                 note(ui, "当前由节点图合成，图层顺序由连线决定。");
             }
-            if ui
-                .button("导出选中层 VDB")
-                .on_hover_text("烘焙独立流体源的本地空间体素")
-                .clicked()
-            {
-                self.bake_volume();
-            }
             ui.add_space(3.);
             note(
                 ui,
@@ -414,7 +405,6 @@ impl Editor {
             for (label, flag) in [
                 ("后期与循环", &mut self.studio.post),
                 ("九宫格变体", &mut self.batch.show_variants),
-                ("渲染队列", &mut self.batch.show_queue),
                 ("节点合成", &mut self.nodes.open),
             ] {
                 if ui.button(label).clicked() {
@@ -428,10 +418,6 @@ impl Editor {
             }
             ui.separator();
             self.volume_buttons(ui);
-            if ui.button("烘焙选中层 VDB").clicked() {
-                self.bake_volume();
-                ui.close();
-            }
             if let Some(path) = &self.session_path {
                 let backups = session::backups(path);
                 if backups.is_dir() {
@@ -472,39 +458,6 @@ impl Editor {
                 .pick_files()
             {
                 self.import_vdb(ui.ctx(), files);
-            }
-        }
-    }
-    fn bake_volume(&mut self) {
-        if self.progress.is_some() || self.dead {
-            self.status = "请等待当前导出完成或检查显卡".into();
-            return;
-        }
-        let id = self.studio.active;
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("选择父目录，自动创建独立 VDB 文件夹")
-            .pick_folder()
-        {
-            let mut target = path.join(format!("Volume_{id}"));
-            let mut count = 2;
-            while target.exists() {
-                target = path.join(format!("Volume_{id}_{count}"));
-                count += 1;
-            }
-            self.playing = false;
-            self.worker.cancel.store(false, Relaxed);
-            self.config.clear();
-            if self
-                .worker
-                .tx
-                .send(Job::Bake(self.p.clone(), id, target.clone()))
-                .is_ok()
-            {
-                self.progress = Some((0, 1));
-                self.output = Some(target);
-                self.status = "正在烘焙本地空间体积".into();
-            } else {
-                self.status = "渲染服务已停止".into();
             }
         }
     }
@@ -619,11 +572,8 @@ impl Editor {
                     if ui.small_button("还原镜头").clicked(){*p=defaults;}
                 });
                 note(ui,"快门为 0 时关闭。跨相邻帧采样，保留透明边缘。");
-                ui.separator();title(ui,"播放和输出");
-                ui.horizontal(|ui|{
-                    ui.checkbox(&mut st.backwards,"整体倒放");
-                    ui.checkbox(&mut st.apng_loop,"APNG 循环播放").on_hover_text("在导出文件中设置无限播放。与时间轴预览的循环开关相互独立。");
-                });
+                ui.separator();title(ui,"播放和循环");
+                ui.checkbox(&mut st.backwards,"整体倒放");
                 let max=self.p.frames/2;
                 ui.horizontal(|ui|{
                     ui.label("循环衔接");

@@ -102,7 +102,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  2.0.1",
+        "Oreo FX Studio  ·  2.0.2",
         opts,
         Box::new(move |cc| {
             Ok(Box::new(editor::Editor::launch(

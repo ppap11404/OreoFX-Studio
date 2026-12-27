@@ -17,7 +17,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'2.0.1'});
+client=new Client({name:'OreoFXTests',version:'2.0.2'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');

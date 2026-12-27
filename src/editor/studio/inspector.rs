@@ -419,7 +419,6 @@ impl Editor {
                     });
             });
         }
-        self.export_controls(ui);
         quality(ui, &mut self.p.stack.draft, self.p.grid);
         if ui.button("后期、循环与运动模糊…").clicked() {
             self.studio.post = true;

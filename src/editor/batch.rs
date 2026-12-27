@@ -7,7 +7,7 @@ use std::sync::{Arc, mpsc::TryRecvError};
 
 const SIDE: u32 = 224;
 const OK: Color32 = Color32::from_rgb(107, 213, 181);
-const FORMATS: [&str; 3] = ["APNG 动画", "PNG 序列", "单帧 PNG"];
+use super::exports::FORMATS;
 
 fn can_vary(p: &Project, only: Option<u32>) -> bool {
     use crate::layers::Content;
@@ -55,6 +55,7 @@ impl Item {
                 let layer = only.map_or_else(String::new, |id| format!("_层{id}"));
                 format!("{}_{seed:06}{layer}", PRESETS[p.preset])
             }
+            Source::Component(p, id, label) => format!("{}_层{id}_{label}", PRESETS[p.preset]),
             Source::File(path) => path
                 .file_stem()
                 .unwrap_or_default()
@@ -88,6 +89,12 @@ impl Item {
                 format!(
                     "{layer}{fmt}   ·   {} px   ·   {}³   ·   {} 面   ·   F{}–{}",
                     p.size, p.grid, p.scene.faces, p.first, p.last
+                )
+            }
+            Source::Component(p, id, label) => {
+                format!(
+                    "层 {id} · {label} · {fmt} · {} px · {} 面 · F{}–{}",
+                    p.size, p.scene.faces, p.first, p.last
                 )
             }
             Source::File(path) => format!("{fmt}   ·   {}", path.display()),
@@ -174,7 +181,6 @@ impl Sheet {
 
 #[derive(Default)]
 pub(super) struct Panel {
-    pub(super) show_queue: bool,
     pub(super) show_variants: bool,
     jobs: Vec<Item>,
     folder: Option<PathBuf>,
@@ -184,23 +190,6 @@ pub(super) struct Panel {
     only: Option<u32>,
     queue_note: String,
     sheet_note: String,
-}
-
-fn format_picker(ui: &mut Ui, index: &mut usize, frame: usize) -> Format {
-    *index = (*index).min(FORMATS.len() - 1);
-    ComboBox::from_id_salt("format")
-        .width(110.)
-        .selected_text(FORMATS[*index])
-        .show_ui(ui, |ui| {
-            for (i, name) in FORMATS.into_iter().enumerate() {
-                ui.selectable_value(index, i, name);
-            }
-        });
-    match *index {
-        1 => Format::Sequence,
-        2 => Format::Still(frame),
-        _ => Format::Animation,
-    }
 }
 
 fn progress(ui: &mut Ui, active: &Active) {
@@ -222,7 +211,7 @@ impl Panel {
     pub(super) fn busy(&self) -> bool {
         self.active.is_some() || self.running
     }
-    fn exporting(&self) -> bool {
+    pub(super) fn exporting(&self) -> bool {
         self.jobs.iter().any(Item::running)
     }
     fn next(&mut self) -> Option<Task> {
@@ -373,141 +362,246 @@ impl Panel {
         }
     }
 
-    fn queue_window(
-        &mut self,
-        ctx: &Context,
-        p: &Project,
-        frame: usize,
-        fmt: &mut usize,
-        free: bool,
-    ) {
-        if !self.show_queue {
-            return;
+    fn split(&mut self, p: &Project, format: Format, components: bool) {
+        use crate::layers::Content;
+        // Hold one immutable scene for the group. Materialize each pass only
+        // when the worker reaches its turn, including shared source fields.
+        let scene = Arc::new(p.clone());
+        let before = self.jobs.len();
+        if components {
+            let id = self.only.unwrap_or(0);
+            let effect = if id == 0 {
+                p
+            } else if let Some(Content::Effect(e)) = p.stack.layer(id).map(|l| &l.content) {
+                e.as_ref()
+            } else {
+                self.queue_note = "分通道需要主效果或独立效果层".into();
+                return;
+            };
+            for (label, active) in [
+                ("fire", effect.shading.show_fire && effect.fire > 0.),
+                ("smoke", effect.shading.show_smoke && effect.smoke > 0.),
+                (
+                    "sparks",
+                    effect.shading.show_sparks && effect.shading.sparks > 0.,
+                ),
+                (
+                    "wave",
+                    effect.fx.wave && effect.fx.intensity > 0. && effect.fx.radius > 0.,
+                ),
+                ("electric", effect.electric.active()),
+                ("orb", effect.orb.visible()),
+            ] {
+                if active {
+                    self.jobs.push(Item::new(
+                        Source::Component(scene.clone(), id, label),
+                        format,
+                    ));
+                }
+            }
+        } else {
+            let seed = engine::anchor(p).unwrap_or(p.seed);
+            for s in p.stack.iter().filter(|s| p.stack.active(s)) {
+                if p.stack
+                    .layer(s.id)
+                    .is_some_and(|l| matches!(l.content, Content::Jet(_)))
+                {
+                    continue;
+                }
+                self.jobs.push(Item::new(
+                    Source::Snapshot(scene.clone(), seed, Some(s.id)),
+                    format,
+                ));
+            }
         }
-        let mut open = true;
-        Window::new("渲染队列")
-            .open(&mut open)
-            .default_width(605.)
-            .min_width(390.)
-            .default_height(445.)
-            .resizable(true)
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let format = format_picker(ui, fmt, frame);
-                    if ui
-                        .button("＋ 当前工程")
-                        .on_hover_text("保留现在的参数，后续编辑不影响此项")
-                        .clicked()
-                    {
-                        self.jobs
-                            .push(Item::new(Source::snapshot(p, self.only), format));
-                    }
-                    if ui
-                        .button("＋ 工程文件…")
-                        .on_hover_text("可多选，每项开始时读取对应的 JSON 文件")
-                        .clicked()
-                        && let Some(files) = rfd::FileDialog::new()
-                            .add_filter("Oreo FX 工程", &["json"])
-                            .pick_files()
-                    {
-                        self.jobs.extend(
-                            files
-                                .into_iter()
-                                .map(|path| Item::new(Source::File(path), format)),
-                        );
-                    }
-                    if ui.button("种子九宫格").clicked() {
-                        self.show_variants = true;
-                    }
-                });
-                if let Some(strip) = self.only.and_then(|id| p.stack.get(id)) {
-                    ui.colored_label(
-                        HOT,
-                        format!(
-                            "当前快照仅导出「{}」   ·   文件任务使用各自的工程",
-                            strip.name
-                        ),
-                    );
-                }
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!self.busy(), Button::new("输出目录…"))
-                        .clicked()
-                    {
-                        self.choose_folder();
-                    }
-                    let target = self.folder.as_ref().map_or_else(
-                        || "开始时选择，每个任务单独建目录".into(),
-                        |p| p.display().to_string(),
-                    );
-                    ui.add(Label::new(&target).truncate())
-                        .on_hover_text(&target);
-                });
-                ui.separator();
-                let waiting = self.jobs.iter().filter(|i| i.pending()).count();
-                let exporting = self.exporting();
-                ui.horizontal_wrapped(|ui| {
-                    if exporting {
-                        ui.toggle_value(&mut self.running, "自动继续")
-                            .on_hover_text("关闭后会在本项完成时暂停");
-                        if ui.button("跳过本项").clicked()
-                            && let Some(active) = &self.active
-                        {
-                            active.cancel();
-                        }
-                        if ui
-                            .button("停止队列")
-                            .on_hover_text("取消本项并保留后续任务")
-                            .clicked()
-                        {
-                            self.running = false;
-                            if let Some(active) = &self.active {
-                                active.cancel();
-                            }
-                        }
-                    } else if self.running {
-                        if ui.button("暂停队列").clicked() {
-                            self.running = false;
-                        }
-                    } else if ui
-                        .add_enabled(free && !self.busy() && waiting > 0, action("开始队列"))
-                        .clicked()
-                        && (self.folder.is_some() || self.choose_folder())
-                    {
-                        self.running = true;
-                    }
-                    if ui
-                        .button("清除已完成")
-                        .on_hover_text("仅移除列表记录，保留文件")
-                        .clicked()
-                    {
-                        self.jobs.retain(|j| !matches!(j.state, State::Done(..)));
-                    }
-                    ui.label(format!("{waiting} 项等待"));
-                });
-                if exporting && let Some(active) = &self.active {
-                    progress(ui, active);
-                }
-                if !self.queue_note.is_empty() {
-                    ui.add(Label::new(RichText::new(&self.queue_note).color(MUTED)).truncate())
-                        .on_hover_text(&self.queue_note);
-                }
-                ui.separator();
-                if self.jobs.is_empty() {
-                    ui.label("把当前工程、多个 JSON 文件或种子变体加入队列。");
-                    ui.label(
-                        RichText::new("任务按顺序使用正式精度和工程方向设置。队列仅本次运行有效。")
-                            .color(MUTED),
-                    );
-                }
-                ScrollArea::vertical()
-                    .id_salt("jobs")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.rows(ui));
-            });
-        self.show_queue = open;
+        self.queue_note = if self.jobs.len() == before {
+            "没有可拆分的图层或通道".into()
+        } else {
+            format!("已添加 {} 个独立任务", self.jobs.len() - before)
+        };
     }
 
+    pub(super) fn queue_ui(
+        &mut self,
+        ui: &mut Ui,
+        p: &Project,
+        format: Format,
+        free: bool,
+    ) -> bool {
+        let mut show_sheet = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("＋ 当前工程")
+                .on_hover_text("保留现在的参数，后续编辑不影响此项")
+                .clicked()
+            {
+                self.jobs
+                    .push(Item::new(Source::snapshot(p, self.only), format));
+            }
+            if ui
+                .button("＋ 工程文件…")
+                .on_hover_text("可多选，每项开始时读取对应的 JSON 文件")
+                .clicked()
+                && let Some(files) = rfd::FileDialog::new()
+                    .add_filter("Oreo FX 工程", &["json"])
+                    .pick_files()
+            {
+                self.jobs.extend(
+                    files
+                        .into_iter()
+                        .map(|path| Item::new(Source::File(path), format)),
+                );
+            }
+            ui.menu_button("＋ 拆分", |ui| {
+                if ui
+                    .button("可见图层逐层入队")
+                    .on_hover_text("拆分工程中的可见层，共享发射源跟随主流体")
+                    .clicked()
+                {
+                    self.split(p, format, false);
+                    ui.close();
+                }
+                let label = if self.only.is_some() {
+                    "选中层分通道入队"
+                } else {
+                    "主效果分通道入队"
+                };
+                if ui
+                    .button(label)
+                    .on_hover_text("分别渲染启用的火、烟、火星、波环、电流和穹顶")
+                    .clicked()
+                {
+                    self.split(p, format, true);
+                    ui.close();
+                }
+            });
+            if ui.button("种子九宫格").clicked() {
+                self.show_variants = true;
+                show_sheet = true;
+            }
+        });
+        if let Some(sheet) = &self.sheet {
+            // A still of a saved variant belongs to the sheet's own frame.
+            let fmt = if matches!(format, Format::Still(_)) {
+                Format::Still(sheet.frame)
+            } else {
+                format
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!(
+                    "九宫格   F{}   ·   第 {} 格",
+                    sheet.frame,
+                    sheet.selected + 1
+                ));
+                let one = ui
+                    .add_enabled(sheet.selected < sheet.tiles.len(), Button::new("选中入队"))
+                    .clicked();
+                let all = ui
+                    .add_enabled(sheet.tiles.len() == 9, Button::new("九格入队"))
+                    .clicked();
+                if one || all {
+                    let from = self.jobs.len();
+                    for (i, (seed, _)) in sheet.tiles.iter().enumerate() {
+                        if all || i == sheet.selected {
+                            self.jobs.push(Item::new(
+                                Source::Snapshot(sheet.source.clone(), *seed, sheet.only),
+                                fmt,
+                            ));
+                        }
+                    }
+                    self.queue_note = format!("已添加 {} 个种子快照", self.jobs.len() - from);
+                }
+            });
+        }
+        if let Some(strip) = self.only.and_then(|id| p.stack.get(id)) {
+            ui.colored_label(
+                HOT,
+                format!(
+                    "当前快照仅导出「{}」   ·   文件任务使用各自的工程",
+                    strip.name
+                ),
+            );
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.busy(), Button::new("输出目录…"))
+                .clicked()
+            {
+                self.choose_folder();
+            }
+            let target = self.folder.as_ref().map_or_else(
+                || "开始时选择，每个任务单独建目录".into(),
+                |p| p.display().to_string(),
+            );
+            ui.add(Label::new(&target).truncate())
+                .on_hover_text(&target);
+        });
+        ui.separator();
+        let waiting = self.jobs.iter().filter(|i| i.pending()).count();
+        let exporting = self.exporting();
+        ui.horizontal_wrapped(|ui| {
+            if exporting {
+                ui.toggle_value(&mut self.running, "自动继续")
+                    .on_hover_text("关闭后会在本项完成时暂停");
+                if ui.button("跳过本项").clicked()
+                    && let Some(active) = &self.active
+                {
+                    active.cancel();
+                }
+                if ui
+                    .button("停止队列")
+                    .on_hover_text("取消本项并保留后续任务")
+                    .clicked()
+                {
+                    self.running = false;
+                    if let Some(active) = &self.active {
+                        active.cancel();
+                    }
+                }
+            } else if self.running {
+                if ui.button("暂停队列").clicked() {
+                    self.running = false;
+                }
+            } else if ui
+                .add_enabled(free && !self.busy() && waiting > 0, action("开始队列"))
+                .clicked()
+                && (self.folder.is_some() || self.choose_folder())
+            {
+                self.running = true;
+            }
+            if ui
+                .button("清除已完成")
+                .on_hover_text("仅移除列表记录，保留文件")
+                .clicked()
+            {
+                self.jobs.retain(|j| !matches!(j.state, State::Done(..)));
+            }
+            ui.label(format!("{waiting} 项等待"));
+        });
+        if exporting && let Some(active) = &self.active {
+            progress(ui, active);
+        }
+        if !self.queue_note.is_empty() {
+            ui.add(Label::new(RichText::new(&self.queue_note).color(MUTED)).truncate())
+                .on_hover_text(&self.queue_note);
+        }
+        ui.separator();
+        if self.jobs.is_empty() {
+            ui.label("把当前工程、多个 JSON 文件或种子变体加入队列。");
+            ui.label(
+                RichText::new("任务按顺序使用正式精度和工程方向设置。队列仅本次运行有效。")
+                    .color(MUTED),
+            );
+        }
+        // Long queues scroll independently so the stop/pause controls stay visible.
+        let space = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 38.).max(100.);
+        ScrollArea::vertical()
+            .id_salt("jobs")
+            .max_height(space)
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.rows(ui));
+        show_sheet
+    }
     fn rows(&mut self, ui: &mut Ui) {
         let mut swap = None;
         let mut remove = None;
@@ -623,7 +717,6 @@ impl Panel {
         ctx: &Context,
         p: &Project,
         frame: usize,
-        fmt: &mut usize,
         bg: Color32,
         free: bool,
     ) -> (Option<Task>, Option<(Project, usize)>) {
@@ -714,7 +807,6 @@ impl Panel {
                     }
                 });
                 let clicked = sheet.draw(ui, bg);
-                let mut add = Vec::new();
                 ui.horizontal_wrapped(|ui| {
                     let allowed = fresh && free && !working && sheet.selected<sheet.tiles.len();
                     if (ui.add_enabled(allowed, action("应用选中")).clicked() || clicked) && allowed
@@ -724,34 +816,8 @@ impl Panel {
                         sheet.applied = Some(q.clone());
                         apply = Some((q, sheet.frame));
                     }
-                    let format = format_picker(ui, fmt, sheet.frame);
-                    if ui
-                        .add_enabled(sheet.selected<sheet.tiles.len(), Button::new("选中入队"))
-                        .clicked()
-                    {
-                        let seed = sheet.tiles[sheet.selected].0;
-                        add.push(Item::new(
-                            Source::Snapshot(sheet.source.clone(), seed, sheet.only),
-                            format,
-                        ));
-                    }
-                    if ui
-                        .add_enabled(sheet.tiles.len() == 9, Button::new("九格入队"))
-                        .clicked()
-                    {
-                        for (seed, _) in &sheet.tiles {
-                            add.push(Item::new(
-                                Source::Snapshot(sheet.source.clone(), *seed, sheet.only),
-                                format,
-                            ));
-                        }
-                    }
+                    ui.weak("在右上角「导出 → 队列」添加选中变体或全部九格");
                 });
-                if !add.is_empty() {
-                    self.queue_note = format!("已添加 {} 个种子快照", add.len());
-                    self.jobs.extend(add);
-                    self.show_queue = true;
-                }
             });
         self.show_variants = open;
         (task, apply)
@@ -766,22 +832,15 @@ impl Editor {
         let free = self.progress.is_none()
             && self.loading.is_none()
             && !self.pack.as_ref().is_some_and(Pack::saving);
-        let (mut task, apply) = self.batch.sheet_window(
-            ctx,
-            &self.p,
-            self.playhead,
-            &mut self.format,
-            BG[self.bg],
-            free,
-        );
+        let (mut task, apply) =
+            self.batch
+                .sheet_window(ctx, &self.p, self.playhead, BG[self.bg], free);
         if let Some((p, frame)) = apply {
             self.p = p;
             self.playing = false;
             self.seek(frame);
             self.status = "已应用种子变体，可撤销".into();
         }
-        self.batch
-            .queue_window(ctx, &self.p, self.playhead, &mut self.format, free);
         if task.is_none() && free {
             task = self.batch.next();
         }
@@ -803,7 +862,7 @@ impl Editor {
                     ));
                 }
             }
-            if finished && exporting && !self.batch.show_queue {
+            if finished && exporting {
                 self.status = self.batch.queue_note.clone();
             } else if finished && !exporting && !self.batch.show_variants {
                 self.status = format!("种子九宫格   ·   {}", self.batch.sheet_note);
@@ -854,6 +913,39 @@ mod tests {
     }
 
     #[test]
+    fn split_passes_keep_the_snapshot_and_shared_sources() {
+        let mut p = Project::preset(0);
+        let jet = p.add_layer("jet", 0).unwrap();
+        let volume = p.add_layer("volume", 0).unwrap();
+        let mut panel = Panel {
+            folder: Some(std::env::temp_dir()),
+            running: true,
+            ..Default::default()
+        };
+        panel.split(&p, Format::Sequence, false);
+        assert_eq!(panel.jobs.len(), 2);
+        let first = panel.next().unwrap();
+        let main = first.load().unwrap().0;
+        assert!(main.stack.get(jet).unwrap().enabled);
+        assert!(!main.stack.get(volume).unwrap().enabled);
+        first.fail("test".into());
+        let ctx = Context::default();
+        panel.poll(&ctx);
+        let second = panel.next().unwrap();
+        assert_eq!(second.load().unwrap().0, p.solo_export(volume).unwrap());
+        second.fail("test".into());
+        panel.poll(&ctx);
+        panel.only = Some(volume);
+        panel.split(&p, Format::Animation, true);
+        let initial = p.clone();
+        p.stack.remove(volume).unwrap();
+        let pass = panel.next().unwrap().load().unwrap().0;
+        let mut expected = initial.solo_export(volume).unwrap();
+        crate::control::isolate_component(&mut expected, volume, "fire").unwrap();
+        assert_eq!(pass, expected);
+    }
+
+    #[test]
     fn full_recheck_keeps_round_selection_and_draft() {
         let ctx = Context::default();
         let mut p = Project::preset(0);
@@ -900,16 +992,21 @@ mod tests {
                 ctx.load_texture(format!("sample{seed}"), image, TextureOptions::LINEAR),
             ));
         }
-        let mut format = 2;
-        let mut draw = |panel: &mut Panel, p: &Project, events: Vec<Input>| {
+        let draw = |panel: &mut Panel, p: &Project, events: Vec<Input>| {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100., 850.))),
                 events,
                 ..Default::default()
             };
             let mut applied = None;
-            let frame = ctx.run_ui(input, |_| {
-                let (task, action) = panel.sheet_window(&ctx, p, 6, &mut format, BG[0], true);
+            let frame = ctx.run_ui(input, |root| {
+                if !panel.show_variants {
+                    CentralPanel::default().show(root, |ui| {
+                        panel.queue_ui(ui, p, Format::Still(40), true);
+                    });
+                    return;
+                }
+                let (task, action) = panel.sheet_window(&ctx, p, 6, BG[0], true);
                 assert!(task.is_none());
                 if action.is_some() {
                     applied = action;
@@ -930,7 +1027,7 @@ mod tests {
                 .collect::<std::collections::HashMap<_, _>>();
             (labels, applied)
         };
-        let mut click = |panel: &mut Panel, p: &Project, label: &str| {
+        let click = |panel: &mut Panel, p: &Project, label: &str| {
             for _ in 0..2 {
                 draw(panel, p, vec![]);
             }
@@ -960,6 +1057,7 @@ mod tests {
         let (applied, frame) = click(&mut panel, &p, "应用选中").unwrap();
         assert_eq!(frame, 6);
         assert_eq!(applied, engine::seeded(&p, seeds[8]));
+        panel.show_variants = false;
         click(&mut panel, &applied, "选中入队");
         assert_eq!(panel.jobs.len(), 1);
         assert_eq!(panel.jobs[0].format, Format::Still(6));
@@ -973,6 +1071,7 @@ mod tests {
         queued.fail(String::new());
         panel.poll(&ctx);
         panel.running = false;
+        panel.show_variants = true;
         let mut edited = applied;
         edited.size = if edited.size == 256 { 384 } else { 256 };
         assert!(click(&mut panel, &edited, "应用选中").is_none());

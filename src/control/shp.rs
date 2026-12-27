@@ -231,7 +231,37 @@ fn sample(raw: &[u8], w: usize, half: bool) -> Vec<[u8; 4]> {
     }
     result
 }
-pub(super) fn render(
+#[derive(Clone)]
+pub(crate) struct Settings {
+    pub half: bool,
+    pub diffusion: u8,
+    pub palette: Option<Vec<u8>>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            half: true,
+            diffusion: 30,
+            palette: None,
+        }
+    }
+}
+
+pub(crate) fn read_palette(path: &Path) -> Res<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(err)?
+        .take(769)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() != 768 || bytes.iter().any(|&x| x > 63) {
+        return Err("Expected a 768-byte 6-bit PAL".into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn render(
     g: &Gpu,
     p: &Project,
     dir: &Path,
@@ -240,6 +270,12 @@ pub(super) fn render(
     amount: f32,
     mut tick: impl FnMut(usize, usize) -> bool,
 ) -> Res<bool> {
+    if custom
+        .as_ref()
+        .is_some_and(|data| data.len() != 768 || data.iter().any(|&v| v > 63))
+    {
+        return Err("Expected a 768-byte 6-bit PAL".into());
+    }
     let count = p.last - p.first + 1;
     let w = p.size as usize / if half { 2 } else { 1 };
     let mut headers = vec![];

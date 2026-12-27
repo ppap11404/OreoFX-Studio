@@ -50,13 +50,20 @@ impl Editor {
     pub(super) fn directions(&mut self, ui: &mut Ui, scene_frame: usize) {
         let scene = &mut self.p.scene;
         ui.horizontal(|ui| {
-            ui.label("渲染");
+            ui.label("方向");
             for (n, label) in [(1, "单面"), (8, "8 面"), (16, "16 面"), (32, "32 面")] {
                 if ui.selectable_value(&mut scene.faces, n, label).clicked() {
                     scene.view = 0;
                 }
             }
+            if scene.faces > 1 {
+                ui.checkbox(&mut scene.reverse, "逆时针");
+            }
         });
+        self.direction_preview(ui, scene_frame);
+    }
+    fn direction_preview(&mut self, ui: &mut Ui, scene_frame: usize) {
+        let scene = &mut self.p.scene;
         if scene.faces > 1 {
             ui.horizontal(|ui| {
                 let d = scene.faces;
@@ -71,7 +78,6 @@ impl Editor {
                 if ui.button("▶").clicked() {
                     scene.view = (scene.view + 1) % d;
                 }
-                ui.checkbox(&mut scene.reverse, "逆时针");
             });
             ui.label(
                 RichText::new(format!(
@@ -85,8 +91,8 @@ impl Editor {
         }
     }
     pub(super) fn scene_controls(&mut self, ui: &mut Ui, scene_frame: usize) {
-        title(ui, "特效旋转与批量渲染");
-        self.directions(ui, scene_frame);
+        title(ui, "特效旋转");
+        self.direction_preview(ui, scene_frame);
         fn param(
             ui: &mut Ui,
             label: &str,

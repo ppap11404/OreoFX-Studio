@@ -344,12 +344,7 @@ impl Host {
             return Err("Expected diffusion 0..100".into());
         }
         let pal = if let Some(path) = a["palette"].as_str() {
-            let bytes =
-                fs::read(self.path(&json!({"path":path}), false, &["pal"])?).map_err(err)?;
-            if bytes.len() != 768 || bytes.iter().any(|&x| x > 63) {
-                return Err("Expected a 768-byte 6-bit PAL".into());
-            }
-            Some(bytes)
+            Some(super::shp::read_palette(&self.path(&json!({"path":path}), false, &["pal"])?)?)
         } else {
             None
         };
@@ -486,13 +481,7 @@ impl Host {
                 let mut clip = false;
                 for (i, label) in layers.into_iter().enumerate() {
                     let mut q = p.clone();
-                    let effect=studio_api::effect_mut(&mut q,source)?;
-                    effect.shading.show_fire &= label == "fire";
-                    effect.shading.show_smoke &= label == "smoke";
-                    effect.shading.show_sparks &= label == "sparks";
-                    effect.fx.wave &= label == "wave";
-                    effect.electric.enabled &= label == "electric";
-                    effect.orb.enabled &= label == "orb";
+                    isolate_component(&mut q, source, label)?;
                     let file = dest.join(if fmt == Format::Sequence {
                         label.to_string()
                     } else {

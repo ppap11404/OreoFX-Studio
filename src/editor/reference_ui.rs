@@ -107,6 +107,35 @@ fn extension(path: &std::path::Path, ext: &str) -> bool {
 }
 
 impl Panel {
+    pub(super) fn export_ui(&mut self, ui: &mut Ui) {
+        let Some(clip) = &self.clip else {
+            ui.label("先在「参考匹配」中载入图片、序列或动画。");
+            return;
+        };
+        let profile = &clip.profile;
+        ui.add(Label::new(format!("{}   ·   {} 帧", profile.name, profile.frame_count)).truncate())
+            .on_hover_text(&profile.name);
+        ui.weak("保存整段参考素材的逐帧测量值与五段色带。");
+        ui.horizontal(|ui| {
+            for ext in ["json", "csv"] {
+                if ui
+                    .button(format!("保存为 {}", ext.to_uppercase()))
+                    .on_hover_text("导出整段原始像素测量值和五段色带，需选择新文件。")
+                    .clicked()
+                    && let Some(dest) = rfd::FileDialog::new()
+                        .add_filter("参考数据", &[ext])
+                        .set_file_name(format!("Reference.{ext}"))
+                        .save_file()
+                {
+                    self.note = match clip.export(&dest) {
+                        Ok(()) => format!("已导出  {}", dest.display()),
+                        Err(e) => format!("写入失败  {e}"),
+                    }
+                }
+            }
+        });
+        ui.add(Label::new(&self.note).wrap());
+    }
     pub(super) fn comparing(&self) -> bool {
         self.clip.is_some() && self.view != DisplayMode::Off
     }
@@ -641,22 +670,6 @@ impl Panel {
                 {
                     ctx.copy_text(code.clone());
                     self.note = format!("已复制 {code}")
-                }
-            }
-            for ext in ["json", "csv"] {
-                if ui
-                    .small_button(ext.to_uppercase())
-                    .on_hover_text("导出整段原始像素测量值和五段色带，需选择新文件。")
-                    .clicked()
-                    && let Some(dest) = rfd::FileDialog::new()
-                        .add_filter("参考数据", &[ext])
-                        .set_file_name(format!("Reference.{ext}"))
-                        .save_file()
-                {
-                    self.note = match clip.export(&dest) {
-                        Ok(()) => format!("已导出  {}", dest.display()),
-                        Err(e) => format!("写入失败  {e}"),
-                    }
                 }
             }
         });

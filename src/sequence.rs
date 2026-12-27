@@ -158,7 +158,107 @@ impl Pack {
     pub fn saving(&self) -> bool {
         self.save.is_some()
     }
-    pub fn ui(&mut self, ctx: &Context, bg: Color32) -> bool {
+    pub(crate) fn export_ui(&mut self, ui: &mut Ui, free: bool) {
+        let seq = match &self.state {
+            State::Ready(seq) => seq,
+            State::Failed(e) => {
+                ui.label(e);
+                return;
+            }
+            State::Loading(_) => {
+                ui.label("正在读取序列…");
+                return;
+            }
+        };
+        let [w, h] = seq.size;
+        ui.label(format!(
+            "PNG 序列   ·   {w} × {h}   ·   {} 帧",
+            seq.frames.len()
+        ));
+        ui.horizontal(|ui| {
+            ui.label("游戏画布");
+            ComboBox::from_id_salt("sc")
+                .selected_text(format!("{} × {}", w / self.scale, h / self.scale))
+                .show_ui(ui, |ui| {
+                    for k in 1..=8 {
+                        if w % k == 0 && h % k == 0 {
+                            ui.selectable_value(
+                                &mut self.scale,
+                                k,
+                                format!("{} × {}", w / k, h / k),
+                            );
+                        }
+                    }
+                });
+
+            ui.add(DragValue::new(&mut self.fps).range(1..=300).suffix(" fps"));
+        });
+        ui.weak("画布只影响 Oreo 配置，原始像素尺寸保持不变。");
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(free && self.save.is_none(), Button::new("封装为 APNG…"))
+                .clicked()
+            {
+                self.playing = false;
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PNG", &["png"])
+                    .set_file_name("FX_Sequence.png")
+                    .save_file()
+                {
+                    let fps = self.fps;
+                    let seq = seq.clone();
+                    let (tx, rx) = channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(seq.export(&path, fps).map(|_| path));
+                    });
+                    self.save = Some(rx);
+                    self.message = "正在封装…".into();
+                    self.config.clear();
+                }
+            }
+            if ui
+                .add_enabled(!self.config.is_empty(), Button::new("复制 Oreo 配置"))
+                .clicked()
+            {
+                ui.ctx().copy_text(format!(
+                    "Picture={}\nPictureSize={},{}",
+                    self.config,
+                    w / self.scale,
+                    h / self.scale
+                ));
+                self.message = "已复制配置".into();
+            }
+        });
+        ui.add(Label::new(&self.message).wrap());
+    }
+    pub fn ui(&mut self, ctx: &Context, bg: Color32, reserved: f32) -> bool {
+        if let Some(rx) = &self.save {
+            let result = match rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("封装线程已停止".into()))
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(r) = result {
+                self.save = None;
+                self.message = match r {
+                    Ok(path) => {
+                        self.config = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        format!("已导出 {}", path.display())
+                    }
+                    Err(e) => e,
+                };
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(40));
+            }
+        }
+
         let mut open = true;
         if let State::Loading(rx) = &self.state {
             if let Ok(r) = rx.try_recv() {
@@ -177,7 +277,7 @@ impl Pack {
             .collapsible(false)
             .resizable(false)
             .default_width(470.)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO);
+            .anchor(Align2::CENTER_CENTER, vec2(-reserved * 0.5, 0.));
         if !self.saving() {
             window = window.open(&mut open);
         }
@@ -241,81 +341,18 @@ impl Pack {
                         self.playing = !self.playing;
                     }
                     ui.toggle_value(&mut self.ground, "地格")
-                        .on_hover_text("按下方游戏画布对比 60 × 30 地格，仅用于预览");
+                        .on_hover_text("按导出游戏画布对比 60 × 30 地格，仅用于预览");
                     ui.spacing_mut().slider_width = 174.;
                     if ui.add(Slider::new(&mut self.idx, 0..=len - 1)).changed() {
                         self.playing = false;
                     }
                     ui.add(DragValue::new(&mut self.fps).range(1..=300).suffix(" fps"));
                 });
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(self.save.is_none(), Button::new("封装为 APNG"))
-                        .clicked()
-                    {
-                        self.playing = false;
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("PNG", &["png"])
-                            .set_file_name("FX_Sequence.png")
-                            .save_file()
-                        {
-                            let fps = self.fps;
-                            let seq = seq.clone();
-                            let (tx, rx) = channel();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(seq.export(&path, fps).map(|_| path));
-                            });
-                            self.save = Some(rx);
-                            self.message = "正在封装…".into();
-                            self.config.clear();
-                        }
-                    }
-                    ComboBox::from_id_salt("sc")
-                        .selected_text(format!("{} × {}", w / self.scale, h / self.scale))
-                        .show_ui(ui, |ui| {
-                            for k in 1..=8 {
-                                if w % k == 0 && h % k == 0 {
-                                    ui.selectable_value(
-                                        &mut self.scale,
-                                        k,
-                                        format!("{} × {}", w / k, h / k),
-                                    );
-                                }
-                            }
-                        });
-                    if ui
-                        .add_enabled(!self.config.is_empty(), Button::new("复制 Oreo 配置"))
-                        .clicked()
-                    {
-                        ctx.copy_text(format!(
-                            "Picture={}\nPictureSize={},{}",
-                            self.config,
-                            w / self.scale,
-                            h / self.scale
-                        ));
-                        self.message = "已复制配置".into();
-                    }
-                });
-                if let Some(rx) = &self.save {
-                    if let Ok(r) = rx.try_recv() {
-                        self.save = None;
-                        self.message = match r {
-                            Ok(path) => {
-                                self.config = path
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .to_string();
-                                format!("已导出 {}", path.display())
-                            }
-                            Err(e) => e,
-                        };
-                    } else {
-                        ctx.request_repaint_after(Duration::from_millis(40));
-                    }
+                ui.weak("点右上角「导出 → 序列封装」设置游戏画布并生成 APNG。");
+                if !self.message.is_empty() {
+                    ui.add(Label::new(&self.message).truncate())
+                        .on_hover_text(&self.message);
                 }
-                ui.small("尺寸选项只影响游戏画布配置，原图像素保持不变。");
-                ui.label(&self.message);
             }
         });
         open

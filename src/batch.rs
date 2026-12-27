@@ -200,6 +200,7 @@ pub fn render(
 #[derive(Clone)]
 pub(crate) enum Source {
     Snapshot(Arc<Project>, u32, Option<u32>),
+    Component(Arc<Project>, u32, &'static str),
     File(PathBuf),
 }
 impl Source {
@@ -215,6 +216,11 @@ impl Source {
                 } else {
                     Ok(q)
                 }
+            }
+            Self::Component(p, id, label) => {
+                let mut q = p.solo_export(*id)?;
+                crate::control::isolate_component(&mut q, *id, label)?;
+                Ok(q)
             }
             Self::File(path) => {
                 let info = fs::metadata(path).map_err(|e| format!("{}  {e}", path.display()))?;

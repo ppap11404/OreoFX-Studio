@@ -2,6 +2,7 @@
 
 mod batch;
 mod curves;
+mod exports;
 mod graph_ui;
 mod presets;
 mod scene;
@@ -265,6 +266,7 @@ pub struct Editor {
     ai: ai::Panel,
     reference: reference_ui::Panel,
     batch: batch::Panel,
+    exports: exports::Panel,
     nodes: graph_ui::Panel,
     studio: studio::Tools,
     loading: Option<scene::Loading>,
@@ -375,6 +377,7 @@ impl Editor {
             ai: Default::default(),
             reference: Default::default(),
             batch: Default::default(),
+            exports: Default::default(),
             nodes: Default::default(),
             studio: studio::Tools::for_project(&p),
             frames: vec![None; p.frames],
@@ -449,7 +452,7 @@ impl Editor {
                 me.nodes.open = true;
             }
             if has("--queue") {
-                me.batch.show_queue = true;
+                me.exports.open_queue();
             }
             if has("--variants") {
                 me.batch.show_variants = true;
@@ -705,70 +708,6 @@ impl Editor {
         }
         self.file = path;
         self.refresh();
-    }
-    fn export(&mut self) {
-        if self.loading.is_some() {
-            self.status = "请等待网格转换完成".into();
-            return;
-        }
-        let export = if self.studio.only {
-            match self.p.solo_export(self.studio.active) {
-                Ok(q) => q,
-                Err(e) => {
-                    self.status = e;
-                    return;
-                }
-            }
-        } else {
-            self.p.clone()
-        };
-        if !export.visible() {
-            self.status = "请至少开启一个有强度的图层".into();
-            return;
-        }
-        self.playing = false;
-        let fmt = match self.format {
-            1 => Format::Sequence,
-            2 => Format::Still(self.playhead),
-            _ => Format::Animation,
-        };
-        let base = format!("FX_{:02}_{}", self.p.preset + 1, self.p.seed);
-        let path = if fmt == Format::Sequence || self.p.scene.faces > 1 {
-            rfd::FileDialog::new()
-                .set_title("选择父目录，将新建独立的渲染文件夹")
-                .pick_folder()
-                .map(|root| {
-                    let mut dir = root.join(&base);
-                    let mut k = 2;
-                    while dir.exists() {
-                        dir = root.join(format!("{base}_{k}"));
-                        k += 1;
-                    }
-                    dir
-                })
-        } else {
-            let name = if self.format == 2 {
-                format!("{base}_F{:02}.png", self.playhead)
-            } else {
-                format!("{base}.png")
-            };
-            rfd::FileDialog::new()
-                .add_filter("PNG", &["png"])
-                .set_file_name(name)
-                .save_file()
-        };
-        if let Some(path) = path {
-            self.config = if fmt == Format::Animation && self.p.scene.faces == 1 {
-                output::config(&path, self.p.size)
-            } else {
-                String::new()
-            };
-            self.output = Some(path.clone());
-            self.progress = Some((0, 1));
-            self.status = "正在输出透明帧".into();
-            self.worker.cancel.store(false, Relaxed);
-            let _ = self.worker.tx.send(Job::Export(export, fmt, path));
-        }
     }
     fn reset_view(&mut self) {
         self.p.scene.view = 0;
@@ -1378,76 +1317,6 @@ impl Editor {
             }
         }
     }
-    fn export_controls(&mut self, ui: &mut Ui) {
-        ui.separator();
-        title(ui, "导出设置");
-        if self.tab != 4 {
-            self.directions(ui, self.p.source_head(self.playhead));
-        }
-        ui.horizontal(|ui| {
-            ui.label("格式");
-            ComboBox::from_id_salt("fmt")
-                .width(165.)
-                .selected_text(["APNG 动画", "PNG 序列", "PNG 当前帧"][self.format])
-                .show_ui(ui, |ui| {
-                    for (j, s) in ["APNG 动画", "PNG 序列", "PNG 当前帧"].iter().enumerate()
-                    {
-                        ui.selectable_value(&mut self.format, j, *s);
-                    }
-                });
-        });
-        ui.horizontal(|ui| {
-            ui.label("画布");
-            ComboBox::from_id_salt("size")
-                .width(112.)
-                .selected_text(format!("{} × {}", self.p.size, self.p.size))
-                .show_ui(ui, |ui| {
-                    for n in SIZES {
-                        ui.selectable_value(&mut self.p.size, n, format!("{n} × {n}"));
-                    }
-                });
-            ui.add(
-                DragValue::new(&mut self.p.fps)
-                    .range(1..=300)
-                    .suffix(" fps"),
-            );
-        });
-        ui.horizontal(|ui| {
-            ui.label("帧段");
-            ui.add(DragValue::new(&mut self.p.first).range(0..=self.p.last - 1));
-            ui.label("至");
-            ui.add(DragValue::new(&mut self.p.last).range(self.p.first + 1..=self.p.frames - 1));
-            if ui.small_button("全部").clicked() {
-                self.p.first = 0;
-                self.p.last = self.p.frames - 1;
-            }
-        });
-        let n = self.p.scene.faces
-            * if self.format == 2 {
-                1
-            } else {
-                self.p.last + 1 - self.p.first
-            };
-        ui.label(
-            RichText::new(format!(
-                "{n} 帧   ·   RGBA 展开 {:.1} MiB",
-                n as f32 * (self.p.size as f32).powi(2) / 262144.
-            ))
-            .color(MUTED)
-            .size(12.),
-        );
-        if ui
-            .add_enabled(
-                !self.config.is_empty() && self.progress.is_none(),
-                Button::new("复制上次 APNG 配置"),
-            )
-            .on_hover_text(format!("使用半尺寸游戏画布\n{}", self.config))
-            .clicked()
-        {
-            ui.ctx().copy_text(self.config.clone());
-            self.status = "已复制 Picture 与 PictureSize".into();
-        }
-    }
     fn canvas(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui.available_width()<540. {ui.spacing_mut().item_spacing.x=4.;ui.spacing_mut().button_padding.x=4.;}
@@ -1596,7 +1465,7 @@ impl Editor {
                 self.seek(self.playhead + 1);
             }
             ui.checkbox(&mut self.repeat, "循环")
-                .on_hover_text("仅控制预览。导出的 APNG 可在「制作 → 后期与循环」设为循环播放。");
+                .on_hover_text("仅控制预览。导出的 APNG 可在「导出 → 图像」设为循环播放。");
             self.timeline_modes(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
@@ -1703,7 +1572,7 @@ impl Editor {
                 || self.pack.as_ref().is_some_and(Pack::saving)
             {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                self.status = "导出中，请等待完成或点击取消导出再退出".into();
+                self.status = "任务进行中，请等待完成或在右上角「导出」中取消渲染后退出".into();
             } else if self.p != self.saved {
                 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
                 let answer = MessageDialog::new()
@@ -1829,7 +1698,7 @@ impl Editor {
                 }
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   2.0.1").size(13.).color(MUTED));
+                ui.label(RichText::new("STUDIO   /   2.0.2").size(13.).color(MUTED));
                 ui.add_space(18.);
                 if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
                     self.open();
@@ -1837,7 +1706,7 @@ impl Editor {
                 if ui
                     .add_enabled(
                         !self.pack.as_ref().is_some_and(Pack::saving),
-                        Button::new("PNG 序列"),
+                        Button::new("导入序列"),
                     )
                     .on_hover_text("也可以直接拖入一组连续编号的 PNG")
                     .clicked()
@@ -1890,42 +1759,12 @@ impl Editor {
                     {
                         self.batch.show_variants = !self.batch.show_variants;
                     }
-                    if ui.selectable_label(self.batch.show_queue, "队列").clicked() {
-                        self.batch.show_queue = !self.batch.show_queue;
-                    }
                     if ui.selectable_label(self.nodes.open, "节点").clicked() {
                         self.nodes.open = !self.nodes.open;
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some((done, n)) = self.progress {
-                        if ui.button("取消导出").clicked() {
-                            self.worker.cancel.store(true, Relaxed);
-                        }
-                        ui.add(
-                            ProgressBar::new(done as f32 / n as f32)
-                                .desired_width(120.)
-                                .show_percentage(),
-                        );
-                    } else if ui
-                        .add_enabled(
-                            !self.dead,
-                            action(if self.studio.only {
-                                "导出此层"
-                            } else if self.p.scene.faces > 1 {
-                                match self.p.scene.faces {
-                                    8 => "导出 8 面",
-                                    16 => "导出 16 面",
-                                    _ => "导出 32 面",
-                                }
-                            } else {
-                                ["导出 APNG", "导出 PNG 序列", "导出当前帧"][self.format]
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.export();
-                    }
+                    self.export_button(ui);
                 });
             });
         });
@@ -2022,6 +1861,8 @@ impl Editor {
         self.batch_windows(&ctx);
         self.graph_window(&ctx);
         self.studio_windows(&ctx);
+        self.export_window(&ctx);
+        self.playhead = self.playhead.clamp(self.p.first, self.p.last);
         if let Some(restored) = restored {
             if self.revision == revision_before {
                 self.p = restored;
@@ -2047,7 +1888,7 @@ impl Editor {
             self.refresh();
         }
         if let Some(pack) = &mut self.pack
-            && !pack.ui(&ctx, BG[self.bg])
+            && !pack.ui(&ctx, BG[self.bg], self.exports.reserved(&ctx))
         {
             self.pack = None;
         }

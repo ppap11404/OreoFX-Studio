@@ -2,7 +2,7 @@
 mod commands;
 mod graphics;
 mod reference_api;
-mod shp;
+pub(crate) mod shp;
 mod spec;
 mod studio_api;
 mod transport;
@@ -29,6 +29,17 @@ use std::{
 pub(crate) use transport::Server;
 type Res<T> = Result<T, String>;
 type Response = (Value, Option<Vec<u8>>);
+
+pub(crate) fn isolate_component(p: &mut Project, source: u32, label: &str) -> Res<()> {
+    let effect = studio_api::effect_mut(p, source)?;
+    effect.shading.show_fire &= label == "fire";
+    effect.shading.show_smoke &= label == "smoke";
+    effect.shading.show_sparks &= label == "sparks";
+    effect.fx.wave &= label == "wave";
+    effect.electric.enabled &= label == "electric";
+    effect.orb.enabled &= label == "orb";
+    Ok(())
+}
 fn err(x: impl std::fmt::Display) -> String {
     x.to_string()
 }

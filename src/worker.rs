@@ -16,10 +16,14 @@ use std::{
 };
 
 const STOPPING: u64 = u64::MAX - 1;
+pub enum Render {
+    Image(Format),
+    Sprite(crate::control::shp::Settings),
+}
 pub enum Job {
     Stop,
     Preview(u64, Project, usize, bool),
-    Export(Project, Format, PathBuf),
+    Export(Project, Render, PathBuf),
     Batch(crate::batch::Task),
     Bake(Project, u32, PathBuf),
 }
@@ -320,12 +324,22 @@ impl Worker {
                             }
                             send(Reply::Done(result.map(|()| false)));
                         }
-                        Job::Export(p, fmt, path) => {
-                            let result = guarded(|| {
-                                output::render(gpu, &p, &path, fmt, |i, n| {
-                                    send(Reply::Progress(i, n));
-                                    !cancel.load(Relaxed)
-                                })
+                        Job::Export(p, render, path) => {
+                            let tick = |i, n| {
+                                send(Reply::Progress(i, n));
+                                !cancel.load(Relaxed)
+                            };
+                            let result = guarded(|| match render {
+                                Render::Image(fmt) => output::render(gpu, &p, &path, fmt, tick),
+                                Render::Sprite(settings) => crate::control::shp::render(
+                                    gpu,
+                                    &p,
+                                    &path,
+                                    settings.palette,
+                                    settings.half,
+                                    settings.diffusion as f32,
+                                    tick,
+                                ),
                             });
                             if result.is_err() && !cancel.load(Relaxed) {
                                 drop(engine.take());
