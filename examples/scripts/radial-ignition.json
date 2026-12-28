@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "seed": 7321,
+  "inputs": {"arms": 7, "dust": 0.48, "aftershock": 1},
+  "ops": [
+    {"op": "semantic", "profile": "he", "values": {"power": 0.62, "fragmentation": 0.66, "smoke_weight": "=dust", "impact": 0.68, "roll": 0.54}},
+    {"op": "set", "values": {"seed": "=seed%1000000", "zoom": 0.88, "offset": -0.09, "shading.sparks": 0.19, "fx.intensity": 0.65, "fx.width": 2.96, "flame": [255, 103, 28], "ash": [74, 68, 65]}},
+    {"op": "wind", "wind": [0.13, 0.03, 0.05], "eddy": 0.15, "swirl": 0.32, "radius": 0.58},
+    {"op": "if", "test": "=aftershock", "then": [
+      {"op": "stage", "index": 2, "frame": 9, "gain": 0.49, "scale": 0.64}
+    ]},
+    {"op": "repeat", "as": "i", "count": "=arms", "do": [
+      {"op": "let", "name": "angle", "value": "=(i+0.22)*360/arms+rand(-9,9)"},
+      {"op": "let", "name": "reach", "value": "=rand(.34,.54)"},
+      {"op": "let", "name": "elev", "value": "=rand(10,43)"},
+      {"op": "emit", "as": "tube", "angle": "=angle", "pitch": "=elev", "distance": 0.03, "speed": 0.053,
+       "start": "=round(rand(0,2))", "duration": "=round(rand(5,9))",
+       "values": {"heat": 1.12, "density": 0.71, "fuel": 0.75, "radius": "=rand(.042,.067)", "turbulence": 0.49}},
+      {"op": "motion", "layer": "=tube", "position": [
+        "=sind(angle)*reach*(.13+.87*t)*cosd(elev)",
+        "=.035+reach*t*sind(elev)",
+        "=-cosd(angle)*reach*(.13+.87*t)*cosd(elev)"
+      ], "gain": "=1.18-.95*t*t", "scale": "=1.2-.65*t"}
+    ]},
+    {"op": "layer", "kind": "particles", "as": "sparks", "strip": {"name": "灼热碎片", "blend": "Add"},
+     "values": {"count": 460, "speed": 0.064, "radius": 0.038, "duration": 6, "size": 1.24, "glow": 0.67, "life": 22, "trail": 4.2, "branches": "=arms*3"}},
+    {"op": "curve", "layer": "=sparks", "parameter": "opacity", "to": 35, "step": 3, "percent": "=96*(1-smoothstep(.35,1,t))"},
+    {"op": "curve", "parameter": "fire", "to": 41, "step": 2, "percent": "=(106+20*exp(-180*(t-.24)^2))*(1-smoothstep(.22,1,t))"},
+    {"op": "curve", "parameter": "smoke", "to": "=frames-1", "step": 3, "percent": "=(49+53*smoothstep(0,.24,t))*(1-smoothstep(.32,.93,t))"}
+  ]
+}

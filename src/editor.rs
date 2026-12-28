@@ -5,8 +5,9 @@ mod curves;
 mod exports;
 mod graph_ui;
 mod presets;
+mod review_ui;
 mod scene;
-mod session;
+pub(crate) mod session;
 mod studio;
 use crate::{
     output::{self, Format},
@@ -264,6 +265,7 @@ mod ai;
 mod reference_ui;
 pub struct Editor {
     ai: ai::Panel,
+    review: review_ui::Review,
     reference: reference_ui::Panel,
     batch: batch::Panel,
     exports: exports::Panel,
@@ -375,6 +377,7 @@ impl Editor {
             pack: None,
             session_path: None,
             ai: Default::default(),
+            review: Default::default(),
             reference: Default::default(),
             batch: Default::default(),
             exports: Default::default(),
@@ -626,6 +629,13 @@ impl Editor {
         }
     }
     fn open_path(&mut self, path: PathBuf) {
+        if path
+            .file_name()
+            .is_some_and(|s| s.eq_ignore_ascii_case(crate::review::FILE))
+            && self.open_review(&path)
+        {
+            return;
+        }
         if self.loading.is_some()
             || self.studio.importing()
             || self.progress.is_some()
@@ -676,6 +686,7 @@ impl Editor {
                 _ => return,
             }
         }
+        self.review.open = false;
         self.studio = studio::Tools::for_project(&p);
         self.p = p.clone();
         self.saved = p;
@@ -1627,7 +1638,7 @@ impl Editor {
         let revision_before = self.revision;
         let before = self.p.clone();
         self.poll_mesh();
-        let active = self.pack.is_none();
+        let active = self.pack.is_none() && !self.review.open;
         let key = |k| active && ctx.input(|i| i.key_pressed(k));
         let ctrl = ctx.input(|i| i.modifiers.command);
         let mut undo = ctrl && key(Key::Z);
@@ -1698,45 +1709,55 @@ impl Editor {
                 }
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
-                ui.label(RichText::new("STUDIO   /   2.0.2").size(13.).color(MUTED));
-                ui.add_space(18.);
-                if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
-                    self.open();
+                if ui.available_width() > 1000. {
+                    ui.label(RichText::new("STUDIO   /   3.0.0").size(13.).color(MUTED));
+                    ui.add_space(18.);
+                } else {
+                    ui.label(RichText::new("3.0").size(13.).color(MUTED));
+                    ui.add_space(4.);
                 }
-                if ui
-                    .add_enabled(
-                        !self.pack.as_ref().is_some_and(Pack::saving),
-                        Button::new("导入序列"),
-                    )
-                    .on_hover_text("也可以直接拖入一组连续编号的 PNG")
-                    .clicked()
-                {
-                    self.playing = false;
-                    if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("PNG 序列", &["png"])
-                        .pick_files()
-                    {
-                        self.pack = Some(Pack::open(files, self.p.fps));
+                if self.review.open {
+                    self.review_toolbar(ui);
+                } else {
+                    if ui.button("打开工程").on_hover_text("Ctrl + O").clicked() {
+                        self.open();
                     }
+                    if ui
+                        .add_enabled(
+                            !self.pack.as_ref().is_some_and(Pack::saving),
+                            Button::new("导入序列"),
+                        )
+                        .on_hover_text("也可以直接拖入一组连续编号的 PNG")
+                        .clicked()
+                    {
+                        self.playing = false;
+                        if let Some(files) = rfd::FileDialog::new()
+                            .add_filter("PNG 序列", &["png"])
+                            .pick_files()
+                        {
+                            self.pack = Some(Pack::open(files, self.p.fps));
+                        }
+                    }
+                    if ui
+                        .button(if self.p == self.saved {
+                            "保存工程"
+                        } else {
+                            "保存工程 *"
+                        })
+                        .on_hover_text("Ctrl + S")
+                        .clicked()
+                    {
+                        self.save();
+                    }
+                    ui.separator();
+                    undo |= ui
+                        .add_enabled(!self.history.is_empty(), Button::new("撤销"))
+                        .clicked();
+                    redo |= ui
+                        .add_enabled(!self.redo.is_empty(), Button::new("重做"))
+                        .clicked();
                 }
-                if ui
-                    .button(if self.p == self.saved {
-                        "保存工程"
-                    } else {
-                        "保存工程 *"
-                    })
-                    .on_hover_text("Ctrl + S")
-                    .clicked()
-                {
-                    self.save();
-                }
-                ui.separator();
-                undo |= ui
-                    .add_enabled(!self.history.is_empty(), Button::new("撤销"))
-                    .clicked();
-                redo |= ui
-                    .add_enabled(!self.redo.is_empty(), Button::new("重做"))
-                    .clicked();
+                self.review_toggle(ui);
                 if ui
                     .selectable_label(
                         self.ai.live.is_some(),
@@ -1750,17 +1771,19 @@ impl Editor {
                 {
                     self.ai.open = !self.ai.open;
                 }
-                self.reference.button(ui);
-                self.studio_menu(ui);
-                if ui.available_width() > 410. {
-                    if ui
-                        .selectable_label(self.batch.show_variants, "九宫格")
-                        .clicked()
-                    {
-                        self.batch.show_variants = !self.batch.show_variants;
-                    }
-                    if ui.selectable_label(self.nodes.open, "节点").clicked() {
-                        self.nodes.open = !self.nodes.open;
+                if !self.review.open {
+                    self.reference.button(ui);
+                    self.studio_menu(ui);
+                    if ui.available_width() > 410. {
+                        if ui
+                            .selectable_label(self.batch.show_variants, "九宫格")
+                            .clicked()
+                        {
+                            self.batch.show_variants = !self.batch.show_variants;
+                        }
+                        if ui.selectable_label(self.nodes.open, "节点").clicked() {
+                            self.nodes.open = !self.nodes.open;
+                        }
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1819,48 +1842,52 @@ impl Editor {
                 });
             });
         self.check_layers();
-        let expanded = self.curve.open || self.studio.tracks;
-        if expanded {
-            Panel::bottom("curves")
-                .frame(Frame::new().fill(PANEL).inner_margin(10))
-                .show(root, |ui| self.timeline(ui));
-        }
-        Panel::left("presets")
-            .exact_size(192.)
-            .resizable(false)
-            .frame(frame())
-            .show(root, |ui| self.left_side(ui));
-        Panel::right("properties")
-            .exact_size(316.)
-            .resizable(false)
-            .frame(frame())
-            .show(root, |ui| {
-                ScrollArea::vertical()
-                    .id_salt((
-                        "props-scroll",
-                        self.tab == 6,
-                        self.studio.active,
-                        self.studio.view,
-                    ))
-                    .show(ui, |ui| {
-                        ui.push_id(("properties", self.studio.active), |ui| {
-                            self.studio_properties(ui)
-                        });
-                    });
-            });
-        self.playhead = self.playhead.clamp(self.p.first, self.p.last);
-        if !expanded {
-            Panel::bottom("timeline")
+        if self.review.open {
+            self.review_surface(root);
+        } else {
+            let expanded = self.curve.open || self.studio.tracks;
+            if expanded {
+                Panel::bottom("curves")
+                    .frame(Frame::new().fill(PANEL).inner_margin(10))
+                    .show(root, |ui| self.timeline(ui));
+            }
+            Panel::left("presets")
+                .exact_size(192.)
+                .resizable(false)
                 .frame(frame())
-                .show(root, |ui| self.timeline(ui));
+                .show(root, |ui| self.left_side(ui));
+            Panel::right("properties")
+                .exact_size(316.)
+                .resizable(false)
+                .frame(frame())
+                .show(root, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt((
+                            "props-scroll",
+                            self.tab == 6,
+                            self.studio.active,
+                            self.studio.view,
+                        ))
+                        .show(ui, |ui| {
+                            ui.push_id(("properties", self.studio.active), |ui| {
+                                self.studio_properties(ui)
+                            });
+                        });
+                });
+            self.playhead = self.playhead.clamp(self.p.first, self.p.last);
+            if !expanded {
+                Panel::bottom("timeline")
+                    .frame(frame())
+                    .show(root, |ui| self.timeline(ui));
+            }
+            CentralPanel::default()
+                .frame(frame().fill(BASE))
+                .show(root, |ui| self.canvas(ui));
+            self.reference_window(&ctx);
+            self.batch_windows(&ctx);
+            self.graph_window(&ctx);
+            self.studio_windows(&ctx);
         }
-        CentralPanel::default()
-            .frame(frame().fill(BASE))
-            .show(root, |ui| self.canvas(ui));
-        self.reference_window(&ctx);
-        self.batch_windows(&ctx);
-        self.graph_window(&ctx);
-        self.studio_windows(&ctx);
         self.export_window(&ctx);
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
         if let Some(restored) = restored {
@@ -1903,7 +1930,16 @@ impl Editor {
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                 })
                 .then_some(if files.len() == 1 {
-                    "松开以打开工程"
+                    if files[0]
+                        .path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(crate::review::FILE))
+                    {
+                        "松开以审阅候选"
+                    } else {
+                        "松开以打开工程"
+                    }
                 } else {
                     "请单独拖入一个 JSON 工程文件"
                 })

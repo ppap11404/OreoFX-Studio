@@ -171,6 +171,7 @@ struct Loader<'a> {
     clip: Clip,
     colors: Colors,
     progress: &'a mut dyn FnMut(usize, usize) -> bool,
+    observe: &'a mut dyn FnMut(usize, f64, Stats, &RgbaImage) -> Res<()>,
     total: usize,
 }
 impl Loader<'_> {
@@ -239,6 +240,9 @@ impl Loader<'_> {
         } else {
             1000. / f64::from(self.opts.fps)
         };
+        // The diagnostic pass runs on the fully composited source frame,
+        // before the optional downsampling for the interactive preview.
+        (self.observe)(count, duration_ms, stats, &img)?;
         p.duration_ms += duration_ms;
         p.frame_count = count + 1;
         self.clip.ends.push(p.duration_ms);
@@ -530,7 +534,18 @@ impl Clip {
     pub fn load(
         input: Input,
         opts: LoadOptions,
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Res<Self> {
+        Self::inspect(input, opts, progress, |_, _, _, _| Ok(()))
+    }
+
+    /// Stream original, matte-corrected frames. Set preview to zero to keep
+    /// memory independent of the clip length, apart from lightweight metrics.
+    pub(crate) fn inspect(
+        input: Input,
+        opts: LoadOptions,
         mut progress: impl FnMut(usize, usize) -> bool,
+        mut observe: impl FnMut(usize, f64, Stats, &RgbaImage) -> Res<()>,
     ) -> Res<Self> {
         if input.files.is_empty() {
             return Err("缺少参考文件".into());
@@ -570,6 +585,7 @@ impl Clip {
                 ends: vec![],
             },
             progress: &mut progress,
+            observe: &mut observe,
         };
         for path in &input.files {
             if !(loader.progress)(loader.clip.samples.len(), loader.total) {

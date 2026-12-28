@@ -1,0 +1,186 @@
+[
+  {
+    "name": "session_info"
+  },
+  {
+    "name": "project_get",
+    "arguments": {
+      "compact": true
+    }
+  },
+  {
+    "name": "parameter_list",
+    "arguments": {
+      "names": [
+        "zoom",
+        "orb.power",
+        "orb.radius"
+      ]
+    }
+  },
+  {
+    "name": "project_create",
+    "arguments": {
+      "preset": 6
+    }
+  },
+  {
+    "name": "project_patch",
+    "arguments": {
+      "label": "离子脉冲 · 镜头和帧段",
+      "operations": [
+        {
+          "name": "timeline_set",
+          "arguments": {
+            "first": 0,
+            "last": 23,
+            "fps": 30,
+            "size": 256
+          }
+        },
+        {
+          "name": "simulation_set",
+          "arguments": {
+            "seed": 375,
+            "grid": 192
+          }
+        },
+        {
+          "name": "parameter_set",
+          "arguments": {
+            "values": {
+              "zoom": 0.66
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "project_snapshot",
+    "arguments": {
+      "label": "离子脉冲基线"
+    }
+  },
+  {
+    "name": "optimize_parameters",
+    "arguments": {
+      "title": "离子脉冲",
+      "path": "Ion-Choices",
+      "count": 4,
+      "rounds": 2,
+      "verify": 2,
+      "seed": 375,
+      "frames": [
+        0,
+        3,
+        7,
+        12,
+        16,
+        20,
+        23
+      ],
+      "width": 128,
+      "draft": true,
+      "bounds": {
+        "zoom": [
+          0.47,
+          0.97
+        ],
+        "orb.power": [
+          0.45,
+          1.35
+        ]
+      },
+      "locks": [
+        "seed",
+        "colors"
+      ],
+      "targets": {
+        "width_px": 170,
+        "overexposed": 0.02
+      },
+      "constraints": {
+        "max_width_px": 205,
+        "allow_clip": false
+      }
+    }
+  },
+  {
+    "name": "review_get",
+    "arguments": {
+      "path": "Ion-Choices"
+    },
+    "out": "Ion-Choices.png"
+  },
+  {
+    "name": "candidate_apply",
+    "arguments": {
+      "path": "Ion-Choices",
+      "dry_run": true
+    }
+  },
+  {
+    "name": "candidate_apply",
+    "arguments": {
+      "path": "Ion-Choices"
+    }
+  },
+  {
+    "name": "preview_animation",
+    "arguments": {
+      "format": "gif",
+      "width": 192
+    },
+    "out": "Ion-Preview.gif"
+  },
+  {
+    "name": "analyze_quality",
+    "arguments": {
+      "width": 256,
+      "expect_fade": false,
+      "out": "Ion-Quality.json"
+    }
+  },
+  {
+    "name": "project_save",
+    "arguments": {
+      "path": "Ion.json"
+    }
+  },
+  {
+    "name": "render_animation",
+    "arguments": {
+      "path": "Ion.png"
+    }
+  },
+  {
+    "name": "scene_preview",
+    "arguments": {
+      "path": "Ion.png",
+      "backgrounds": [
+        "city",
+        "night"
+      ],
+      "width": 192,
+      "height": 144,
+      "columns": 2,
+      "out": "Ion-Scene.apng"
+    },
+    "out": "Ion-Scene.png"
+  },
+  {
+    "name": "export_validate",
+    "arguments": {
+      "path": "Ion.png",
+      "expected": {
+        "width": 256,
+        "height": 256,
+        "frames": 24,
+        "fps": 30
+      },
+      "compare_project": true,
+      "out": "Ion-Checked.json"
+    }
+  }
+]

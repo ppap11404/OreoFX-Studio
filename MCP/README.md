@@ -1,4 +1,4 @@
-# Oreo FX Studio 2.0 · AI 接入
+# Oreo FX Studio 3.0 · AI 接入
 
 程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 和转换 OpenVDB 文件需要 Blender。可先让 AI 执行一条具体的任务。
 
@@ -12,6 +12,21 @@
 4. AI 面板显示最近调用和导出进度，可随时取消渲染或点「断开并停用」。关闭面板保留服务，退出软件停止服务。切换工作目录和权限要先断开。
 
 服务只绑定 127.0.0.1，地址含随机访问凭据。只交给信任的本机客户端。可写模式可修改当前工程、读取工作目录内支持的素材并写新文件。只读允许查看工程、素材文件名、参考图对比和渲染预览。连接的 AI 客户端可能把返回的图片与工程参数发送给其模型服务。软件自身不上传素材。
+
+## 先试一组候选
+
+在便携包目录执行以下命令。运行报告保存在新工作区的 run.log 中。
+
+```powershell
+$work = New-Item -ItemType Directory -Path .\AI-Workspace\Ion
+Copy-Item .\MCP\examples\ai.json $work
+.\OreoFX-MCP.exe --batch "$work\ai.json" > "$work\run.log"
+.\OreoFX-Studio.exe --review "$work\Ion-Choices"
+```
+
+该示例保存工程基线、搜索参数、复核两个候选，再输出透明脉冲动画、双地形预演和逐帧验收报告。再试请使用新目录。详见 [AI 工作流](../docs/AI.md)、[程序化脚本](../docs/CREATIVE.md)、[缓存与估算](../docs/CACHE.md) 和 [视觉验收](../docs/VISION.md)。
+
+`session_info` 的工具界面版本为 `ai_interface:"2.0"`，应用版本为 3.0.0。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
 
 ## 分层工程
 
@@ -39,7 +54,7 @@
 
 每个 stdio 进程有一个独立工程。默认工作目录为 EXE 旁的 AI-Workspace，指定 --root 时请使用已存在的目录。可在连接参数里加 --project scene.json 预载目录内的工程。OreoFX-Studio.exe --mcp 也能作为 stdio 入口。命令行交互优先使用带控制台输出的 OreoFX-MCP.exe。
 
-客户端不支持 MCP 时可使用 --http 0 启动独立的本机服务。将控制台返回的 URL 末尾 /mcp 换成 /call，向该地址 POST application/json，正文例如 `{"name":"preview_frame","arguments":{"frame":6}}`。响应提供 result 和可选的 png_base64，失败提供 error。限本机非浏览器调用，Ctrl+C 停止。
+客户端不支持 MCP 时可使用 --http 0 启动独立的本机服务。将控制台返回的 URL 末尾 /mcp 换成 /call，向该地址 POST application/json，正文例如 `{"name":"preview_frame","arguments":{"frame":6}}`。响应提供 result 和可选的 png_base64 或 gif_base64，失败提供 error。限本机非浏览器调用，Ctrl+C 停止。
 
 ## 命令行和批量处理
 
@@ -53,15 +68,16 @@
 .\OreoFX-MCP.exe --batch MCP\examples\directions.json
 .\OreoFX-MCP.exe --batch MCP\examples\shp.json
 .\OreoFX-MCP.exe --batch MCP\examples\layers.json
+.\OreoFX-MCP.exe --batch MCP\examples\studio3.json
 ```
 
 --preview、--analyze、--render 和 --batch 默认以输入文件所在目录为工作目录。示例的输出会写进 MCP/examples 目录。重复运行前请换输出名或复制脚本到新的空文件夹。--render 使用工程设置的方向数，可加 --directions 1 导出当前视角，--sequence 输出 PNG 序列。
 
---batch 接受按顺序执行的 JSON 数组，步骤共享工程，渲染默认等待完成。步骤出错即停止，保留之前的成果。--call 单次执行一个工具，--tools 列出完整输入定义。预览可带 --out 保存 PNG。普通 MCP 调用的导出是异步的，客户端要等待 render_status 返回 completed 再关闭连接。每个会话同时只运行一个导出。任务使用开始时的工程快照。
+--batch 接受按顺序执行的 JSON 数组，步骤共享工程，渲染默认等待完成。步骤出错即停止，保留之前的成果。--call 单次执行一个工具，--tools 列出完整输入定义。预览可带 --out 保存 PNG、透明动画或 GIF。批处理步骤的 out 写入工具返回的图片。arguments.out 是分析报告或场景动画的保存位置。普通 MCP 调用的导出是异步的，客户端要等待 render_status 返回 completed 再关闭连接。每个会话同时只运行一个导出。任务使用开始时的工程快照。
 
 ## 调参和验收
 
-便携包 MCP/tools.json 由可执行文件生成，列出 58 个工具的输入类型，只读服务开放其中 16 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
+便携包 MCP/tools.json 由可执行文件生成，列出 91 个工具的输入类型，只读服务开放其中 34 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
 

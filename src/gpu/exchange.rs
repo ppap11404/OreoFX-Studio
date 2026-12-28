@@ -126,9 +126,10 @@ impl Gpu {
             );
         }
         // A snapshot indexes the local solver, never the composited clock.
-        if self.cached_frames(p) > i + self.capture.len() {
-            self.clear_cache();
+        if self.cached_frames(p) == 0 {
+            self.field.borrow_mut().clear();
         }
+        self.seek(p, i, false, &mut active)?;
         if self.cached_frames(p) <= i {
             self.field.borrow_mut().clear();
         }
@@ -145,6 +146,7 @@ impl Gpu {
                 &mut Field::default(),
                 1.,
                 false,
+                &mut active,
             )?;
         }
         let bytes = u64::from(self.grid).pow(3) * 4;

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "seed": 1452,
+  "inputs": {"travel": 18, "span": 0.64, "bow": 0.24},
+  "ops": [
+    {"op": "semantic", "profile": "muzzle", "values": {"roll": 0.48, "impact": 0.57, "burn_duration": 0.43}},
+    {"op": "set", "values": {
+      "seed": "=seed%1000000", "fluid.jets_only": true, "fx.wave": false, "shading.show_sparks": false,
+      "flame": [65, 149, 255], "shading.core": [237, 247, 255], "shading.ember": [70, 41, 228],
+      "ash": [65, 65, 109], "shading.warmth": 0.54, "shading.glow": 1.63, "smoke": 0.68,
+      "fire": 1.34, "zoom": 0.96, "offset": -0.04
+    }},
+    {"op": "repeat", "as": "side", "count": 2, "do": [
+      {"op": "let", "name": "dir", "value": "=2*side-1"},
+      {"op": "layer", "kind": "jet", "as": "head", "strip": {"name": "对冲焰核", "end": "=travel"},
+       "values": {"velocity": ["=-dir*.015", 0, 0], "radius": 0.086, "fuel": 1.05, "heat": 1.27, "density": 0.78, "turbulence": 0.19}},
+      {"op": "motion", "layer": "=head", "position": [
+        "=dir*span*bezier(t,1,.79,.41,0)", "=.18+bow*sin(pi*t)", "=dir*.18*sin(t*tau)"
+      ], "gain": "=1+.34*t", "scale": "=.64+.42*t"},
+      {"op": "layer", "kind": "trail", "as": "stream", "strip": {"name": "蓝紫尾迹", "end": "=travel+4", "blend": "Add", "fade_out": 5},
+       "values": {"count": 230, "duration": "=travel", "life": 9, "size": 1.46, "speed": 0.022, "gravity": 0, "lift": 0, "vortex": 0.011, "trail": 6}},
+      {"op": "motion", "layer": "=stream", "to": "=travel", "position": [
+        "=dir*span*bezier(t,1,.79,.41,0)", "=.18+bow*sin(pi*t)", "=dir*.18*sin(t*tau)"
+      ], "rotation": [0, 0, "=-dir*90"]}
+    ]},
+    {"op": "field", "as": "flare", "strip": {"name": "交汇闪光", "start": "=travel", "end": "=travel+7", "pose": {"position": [0, 0.18, 0]}},
+     "values": {"radius": 0.31, "heat": 1.22, "fuel": 0.74, "density": 0.92},
+     "density": "=1.62*exp(-6*r*r)*(1-t)", "velocity": ["=.055*x*(1-t)*exp(-3.5*r*r)", "=.029*y*(1-t)*exp(-3.5*r*r)", "=.055*z*(1-t)*exp(-3.5*r*r)"], "to": 7},
+    {"op": "motion", "layer": "=flare", "scale": "=.42+.78*t"},
+    {"op": "layer", "kind": "particles", "as": "stars", "strip": {"name": "交汇星屑", "start": "=travel", "blend": "Add", "pose": {"position": [0, 0.18, 0]}},
+     "values": {"count": 370, "duration": 4, "speed": 0.066, "life": 21, "glow": 1.1, "trail": 4.9, "shape": "Sphere", "size": 1.52, "gravity": 0.0008,
+       "keys": [
+         {"t": 0, "color": [245, 255, 255], "size": 1.18, "opacity": 1},
+         {"t": 0.28, "color": [139, 224, 255], "size": 0.92, "opacity": 0.93},
+         {"t": 0.77, "color": [61, 118, 255], "size": 0.74, "opacity": 0.48},
+         {"t": 1, "color": [83, 44, 219], "size": 0.21, "opacity": 0}
+       ]}},
+    {"op": "curve", "parameter": "fire", "to": "=frames-1", "step": 2, "percent": "=(103+30*exp(-.28*(frame-travel)^2))*(1-smoothstep(.32,.7,t))"},
+    {"op": "curve", "parameter": "smoke", "to": "=frames-1", "step": 3, "percent": "=(42+51*smoothstep(.2,.5,t))*(1-smoothstep(.46,.9,t))"}
+  ]
+}

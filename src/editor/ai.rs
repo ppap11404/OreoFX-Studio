@@ -77,13 +77,24 @@ impl Editor {
                             }
                         };
                         if let Some(p) = change {
-                            if matches!(action.as_str(), "project_open" | "project_create") {
+                            if matches!(
+                                action.as_str(),
+                                "project_open"
+                                    | "project_create"
+                                    | "candidate_apply"
+                                    | "project_restore"
+                            ) {
                                 self.studio.reuse_scene = false;
                             }
                             if old != p
                                 && matches!(
                                     action.as_str(),
-                                    "project_open" | "project_create" | "undo" | "redo"
+                                    "project_open"
+                                        | "project_create"
+                                        | "candidate_apply"
+                                        | "project_restore"
+                                        | "undo"
+                                        | "redo"
                                 )
                             {
                                 self.forget_preview();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // npm install --prefix test-output/node-client --ignore-scripts @modelcontextprotocol/sdk@1
+import {runV3} from './mcp_v3.mjs';
 import {Client} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import {StdioClientTransport} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import {StreamableHTTPClientTransport} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
@@ -17,7 +18,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'2.0.2'});
+client=new Client({name:'OreoFXTests',version:'3.0.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -266,6 +267,8 @@ assert.equal((await call('layer_get',{id:vol})).volume.studio,true);
 const batch=await emit('render_queue',{path:'queued',projects:['multi-project.json','vdb-project.json']});
 assert.equal(batch.results.length,2);
 for(const r of batch.results)assert(fs.existsSync(path.join(root,'queued',r.path)));
+await runV3({call,emit,root,client,invoked});
+assert.equal(names.length,91);
 assert.deepEqual(names.filter(k=>!invoked.has(k)),[]);
 }finally{await client?.close()}
 const proc=spawn(exe,['--http','0','--root',root,'--read-only'],{stdio:['ignore','pipe','inherit']});

@@ -56,7 +56,23 @@ pub fn render(
     p: &Project,
     dest: &Path,
     fmt: Format,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> Result<bool, String> {
+    render_with(gpu, p, dest, fmt, progress, &mut |q, i, w, active| {
+        gpu.frame_checked(q, i, w, active)
+    })
+}
+
+pub(crate) type FrameReader<'a> =
+    dyn FnMut(&Project, usize, u32, &mut dyn FnMut() -> bool) -> Result<Vec<u8>, String> + 'a;
+
+pub(crate) fn render_with(
+    gpu: &Gpu,
+    p: &Project,
+    dest: &Path,
+    fmt: Format,
     mut progress: impl FnMut(usize, usize) -> bool,
+    frame: &mut FrameReader<'_>,
 ) -> Result<bool, String> {
     if !p.valid() {
         return Err("工程参数无效".into());
@@ -68,7 +84,7 @@ pub fn render(
     };
     let count = last - first + 1;
     if p.scene.faces > 1 {
-        return batch(gpu, p, dest, fmt, first, last, &mut progress);
+        return batch(gpu, p, dest, fmt, first, last, &mut progress, frame);
     }
     let sequence = fmt == Format::Sequence;
     let tmp = if sequence {
@@ -97,7 +113,7 @@ pub fn render(
             if !progress(i.saturating_sub(first), count) {
                 return Err("已取消导出".into());
             }
-            let bytes = gpu.frame_checked(p, i, if i < first { 0 } else { p.size }, || {
+            let bytes = frame(p, i, if i < first { 0 } else { p.size }, &mut || {
                 progress(i.saturating_sub(first), count)
             })?;
             if i < first {
@@ -137,6 +153,7 @@ pub fn render(
     result
 }
 // Write every view of a frame while its simulation snapshot is still resident.
+#[allow(clippy::too_many_arguments)]
 fn batch(
     gpu: &Gpu,
     p: &Project,
@@ -145,6 +162,7 @@ fn batch(
     first: usize,
     last: usize,
     progress: &mut impl FnMut(usize, usize) -> bool,
+    frame: &mut FrameReader<'_>,
 ) -> Result<bool, String> {
     let faces = p.scene.faces;
     let count = last - first + 1;
@@ -194,8 +212,9 @@ fn batch(
                 if !progress((i - first) * faces + d, total) {
                     return Err("已取消导出".into());
                 }
-                let bytes =
-                    gpu.frame_checked(q, i, p.size, || progress((i - first) * faces + d, total))?;
+                let bytes = frame(q, i, p.size, &mut || {
+                    progress((i - first) * faces + d, total)
+                })?;
                 clipped |= border(&bytes, p.size);
                 if fmt == Format::Animation {
                     animations[d].write_image_data(&bytes).map_err(err)?;

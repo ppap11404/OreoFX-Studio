@@ -22,20 +22,40 @@ pub fn cli() {
     }
 }
 fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
-    let (mut result, png) = h.call(n, a)?;
-    if let Some(data) = png {
+    let (mut result, image) = h.call(n, a)?;
+    if let Some(data) = image {
+        let gif = motion::is_gif(&data);
         if let Some(name) = out {
-            let path = h.path(&json!({"path":name}), true, &["png"])?;
+            let path = h.path(
+                &json!({"path":name}),
+                true,
+                if gif {
+                    &["gif"]
+                } else if a["format"] == "apng"
+                    && (n == "preview_animation" || a["animation"] == true)
+                {
+                    &["png", "apng"]
+                } else {
+                    &["png"]
+                },
+            )?;
             fs::File::create_new(path)
                 .and_then(|mut f| f.write_all(&data))
                 .map_err(err)?;
             result["image"] = json!(name);
         } else {
             use base64::Engine;
-            result["png_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(data));
+            result[if gif { "gif_base64" } else { "png_base64" }] =
+                json!(base64::engine::general_purpose::STANDARD.encode(data));
         }
     }
-    if result["state"] == "running" && n.starts_with("render_") {
+    if result["state"] == "running"
+        && (n.starts_with("render_")
+            || matches!(
+                n,
+                "optimize_parameters" | "generate_variants" | "refine_candidate" | "cache_manage"
+            ))
+    {
         while result["state"] == "running" {
             std::thread::sleep(Duration::from_millis(75));
             result = h.0.job.lock().unwrap().clone();
@@ -87,7 +107,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     }
     if mode == "--help" {
         println!(
-            "Oreo FX Studio 2.0.2\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+            "Oreo FX Studio 3.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
         );
         return Ok(());
     }

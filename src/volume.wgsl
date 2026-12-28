@@ -6,7 +6,7 @@ struct Settings {
     wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f, vapor:vec4f,
     fuel:vec4f, circulation:vec4f, center:vec4f, breeze:vec4f, axis:vec4f,
     horizontal:vec4f, vertical:vec4f, eye:vec4f, sun:vec4f,
-    jets:array<vec4f,36>
+    jets:array<vec4f,36>, procedural:array<vec4f,PROC_WORDS>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
 @group(0) @binding(1) var filt: sampler;
@@ -162,6 +162,7 @@ fn roll(q:vec3f)->vec3f{
     let dz=grains(q+vec3f(0.,0.,h)).xyz-grains(q-vec3f(0.,0.,h)).xyz;
     return vec3f(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
 }
+// PROCEDURAL_VOLUME
 @compute @workgroup_size(4,4,4)
 fn advect(@builtin(global_invocation_id) gid:vec3u){
     let ij=vec3i(gid);
@@ -182,8 +183,6 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         dye=textureLoad(predicted,ij,0);
         if dye.x>0.001 {
             let prev=textureSampleLevel(history,filt,foot,0.);
-            // Relax stretched coordinates continuously instead of re-seeding the noise.
-            path=clamp(0.83*prev.xyz+mid,vec3f(-0.32),vec3f(0.32));
             reaction=prev.w*0.73;
             let lo=vec3i(floor(foot*f32(N)-0.5));
             var mn=vec4f(10.);var mx=vec4f(0);
@@ -205,6 +204,11 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             // circulation under the rising caps without overshooting at thin edges.
             let back=textureSampleLevel(transported,filt,uv+forth*0.5,0.).xyz;
             vel=clamp(vel+0.39*limiter*(v0-back),vmin,vmax);
+            // Preserve the material path in a rolling core. Relax it faster
+            // on a stretched sheet before the packed history reaches its limit.
+            let strain=smoothstep(0.025,0.13,length(vmax-vmin));
+            let trace=(0.908-0.119*strain)*prev.xyz+mid;
+            path=trace*min(1.,0.318/max(0.001,length(trace)));
             let spin=confinement(ij);
             vel+=clamp(spin,vec3f(-0.012),vec3f(0.012))*0.278*curlPower;
             let marker=dye.w/(dye.x+0.1);
@@ -220,26 +224,35 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             // Rolling caps lift from the hot interior and turn outward under
             // a cooler surface. Feed the local shear back into the flow.
             let buoyancy=smoothstep(0.12,0.85,dye.y+reaction*0.35);
-            let normal=vec3f(sootAt(ij-X)-sootAt(ij+X),sootAt(ij-Y)-sootAt(ij+Y),sootAt(ij-Z)-sootAt(ij+Z));
+            // Misaligned density and temperature fronts generate a curl.
+            // Use the tangential component, without adding normal expansion.
+            let dx=frontAt(ij-X)-frontAt(ij+X);
+            let dy=frontAt(ij-Y)-frontAt(ij+Y);
+            let dz=frontAt(ij-Z)-frontAt(ij+Z);
+            let normal=vec3f(dx.x,dy.x,dz.x);
+            let thermal=vec3f(dx.y,dy.y,dz.y);
             let outward=normal/max(0.13,length(normal));
+            let slip=cross(cross(outward,thermal/max(0.14,length(thermal))),outward);
+            let entrain=min(1.,length(slip)+strain*0.34)*buoyancy;
+            vel+=slip*curlPower*(0.0019+0.0028*entrain);
             let cap=vec3f(outward.x*max(0.,outward.y),-0.31*dot(outward.xz,outward.xz),outward.z*max(0.,outward.y));
-            vel+=curlPower*0.0027*cap*mixZone;
+            vel+=curlPower*0.0032*cap*mixZone;
             vel.y+=u.motion.x*(0.00091*buoyancy-0.00046*mixZone*(1.-buoyancy));
             let hotZone=smoothstep(0.05,0.39,dye.y);
             // A hot shell with access to air burns ahead of sheltered fuel.
             // Exhausted pockets cool slowly and shed dark soot as oxygen drops.
-            let air=clamp(u.circulation.w*(0.76+0.45*exposed)/(1.+0.16*max(0.,dye.x-0.65)),0.,1.8);
-            let rate=u.fuel.z*hotZone*(0.045+0.148*exposed+0.057*min(1.,marker));
+            let air=clamp(u.circulation.w*(0.71+0.49*exposed+0.18*entrain)/(1.+0.19*max(0.,dye.x-0.65)),0.,1.8);
+            let rate=u.fuel.z*hotZone*(0.043+0.152*exposed+0.057*min(1.,marker));
             let consume=dye.z*min(0.92,air*rate);
             let plume=min(0.08,0.019*u.circulation.x*consume);
             vel+=outward*plume*(0.38+shear*0.62);
             dye.x+=consume*max(0.,1.-air)*0.19;
             dye.z-=consume;
-            reaction=min(1.,reaction+consume*2.85);
-            dye.y+=consume*(0.49+0.88*exposed);
+            reaction=min(1.,reaction+consume*(2.62+0.47*entrain));
+            dye.y+=consume*(0.42+0.87*exposed+0.21*entrain);
             // Leave a curling trace where the luminous front has cooled.
             let cooling=1.-smoothstep(0.15,0.87,dye.y);
-            dye.x+=consume*0.085+reaction*cooling*0.056*min(1.,dye.x*8.);
+            dye.x+=consume*0.085+reaction*cooling*(0.052+0.024*shear)*min(1.,dye.x*8.);
             dye.y*=exp(-0.042*exposed*u.fuel.w);
         }
         vel*=0.95;
@@ -247,7 +260,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         dye*=vec4f(exp(-0.016*u.motion.w),pow(cool,u.fuel.w),0.985,0.984);
     }
     let seed=(u.time.z%109.)*0.213;
-    let q=p*0.69+vec3f(0,-t*0.009,t*0.002)+seed;
+    let q=(p-path*0.45)*0.69+vec3f(0,-t*0.009,t*0.002)+seed;
     let smallEddy=grains(q.yzx*2.73).yzx-0.5;
     let eddy=(grains(q).xyz-0.5)+0.5*smallEddy;
     vel+=shoulder(u.motion.y,2.,3.)*eddy*0.0055*(0.045+min(1.,dye.x*1.7+dye.y));
@@ -337,6 +350,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         let jitter=roll(zone*0.63+eddy*0.085+vec3f(t*0.009,0.,0.));
         vel+=atten*(u.breeze.xyz*0.003+rotor*u.circulation.z*0.012+jitter*u.circulation.y*0.012);
     }
+    if u.procedural[0].w>0. { procedural(p,t,eddy,&vel,&dye,&reaction); }
     dye=clamp(dye,vec4f(0.),vec4f(8.,10.,10.,8.));
     if p.y< -0.39 {vel.y=max(vel.y,0.);}
     // Diffuse cold wisps at the outer corners of the volume. A cube alone
@@ -349,7 +363,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     textureStore(inkOut,ij,dye*mask);
 }
 const X=vec3i(1,0,0);const Y=vec3i(0,1,0);const Z=vec3i(0,0,1);
-fn sootAt(p:vec3i)->f32{return textureLoad(ink,clamp(p,vec3i(0),vec3i(N-1)),0).x;}
+fn frontAt(p:vec3i)->vec2f{return textureLoad(ink,clamp(p,vec3i(0),vec3i(N-1)),0).xy;}
 fn v(p:vec3i)->vec3f{return textureLoad(field,clamp(p,vec3i(0),vec3i(N-1)),0).xyz;}
 fn idx(p:vec3i)->i32{
     let c=clamp(p,vec3i(0),vec3i(N-1));return (c.z*N+c.y)*N+c.x;
@@ -417,7 +431,7 @@ fn shade(p:vec3f,sun:vec3f,local:f32)->vec3f{
 // Three editable ramp knots, evaluated in scene-linear radiance.
 fn ramp(h:f32)->vec3f{
     let base=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.24,0.82,h));
-    let hdr=mix(base,u.core.xyz,smoothstep(1.36,2.60,h));
+    let hdr=mix(base,u.core.xyz,smoothstep(1.42,3.14,h));
     return hdr*hdr;
 }
 @compute @workgroup_size(8,8)
@@ -439,7 +453,8 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     var strand=vec4f(0.);
     if arcing{strand=strands[pixel];}
     var transmission=vec2f(1.);
-    let stepSize=select(0.0068,0.0043,n>=512u)*min(1.15,210./f32(N));
+    let stride=select(0.0058,0.0041,n>=512u);
+    let stepSize=select(stride,select(0.0068,0.0043,n>=512u),u.arcOptions.z<=0. && u.vapor.x>0.)*min(1.15,210./f32(N));
     let seed=(u.time.z%127.)*0.223;
     let finish=u.accents.z;
     let endFade=select(1.-smoothstep(max(finish*0.42,finish-42.),finish,t),1.,imported);
@@ -447,6 +462,10 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let breakup=shoulder(u.pyro.x,1.7,2.1);
     let curls=shoulder(u.pyro.y,1.7,2.1);
     let heatScale=u.flame.w;
+    // Fade cellular octaves that cross the pixel/ray footprint. This is a
+    // continuous filter tied to the camera, never to the animation clock.
+    let footprint=max(2./(u.time.y*u.camera.z),0.62*stepSize);
+    let response=vec3f(1.)-vec3f(0.64,0.87,0.94)*smoothstep(vec3f(0.23),vec3f(0.88),footprint*vec3f(82.,172.,316.));
     let stepOffset=fract(52.982*(fract(dot(vec2f(id.xy),vec2f(0.06711,0.00584)))));
     let vapor=u.vapor.x>0. && u.wave.x>0. && u.wave.y>0. && u.wave.z>0.;
     var fronts:array<Front,3>;
@@ -523,7 +542,13 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let trail=vec2f(m.z-0.32*m.y,m.w-0.48*m.x)*d;
         let carried=trail/(0.16+m.x);
         let flow=textureSampleLevel(history,filt,p*0.5+0.5,0.);
-        let path=(flow.xyz-ZERO_PATH)/1.5;
+        // Along-stream filtering suppresses quantization shimmer while
+        // preserving the discontinuities between adjacent rolling vortices.
+        let rawPath=(flow.xyz-ZERO_PATH)/1.5;
+        let lookAhead=rawPath*min(0.11,0.007/max(0.001,length(rawPath)));
+        let fore=textureSampleLevel(history,filt,p*0.5+0.5+lookAhead,0.);
+        let aft=textureSampleLevel(history,filt,p*0.5+0.5-lookAhead,0.);
+        let path=mix(rawPath,(fore.xyz+aft.xyz-2.*ZERO_PATH)/3.,0.39);
         let material=p-path*0.94;
         let q=material*0.76+seed+vec3f(carried.y,-carried.x,carried.x+carried.y)*0.049;
         let coarse=grains(q);
@@ -535,16 +560,20 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let g=f*2.21+fold*0.091;
         let c=grains(g);
         let fine=c.xyz-0.5;
-        let micro=grains(g*2.32+fine*0.13);
-        let lace=grains(g*4.84+micro.xyz*0.15);
-        let loc=p+(warp*0.091+fold*0.045+fine*0.025+(micro.xyz-0.5)*0.010)*d;
+        let microUV=g*2.32+fine*0.13;
+        let micro=vec4f(0.5)+(grains(microUV)-0.5)*response.x;
+        let laceUV=g*4.84+micro.xyz*0.15;
+        let lace=vec4f(0.5)+(grains(laceUV)-0.5)*response.y;
+        let cooling=1.-smoothstep(0.06,0.38,m.y+flow.w*0.47);
+        let loc=p+(warp*0.091+fold*0.045+(fine*0.025+(micro.xyz-0.5)*0.010)*(1.-0.34*cooling))*d;
         let s=sampleInk(loc);
-        let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.25,0.46,0.20,0.09));
+        let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.31,0.43,0.19,0.07));
         let turbulence=dot(vec4f(fold.x,fine.x,micro.z-0.5,lace.y-0.5),vec4f(0.33,0.28,0.23,0.16));
-        let silk=grains(g*8.87+(lace.xyz-0.5)*0.22);
+        let silkUV=g*8.87+(lace.xyz-0.5)*0.22;
+        let silk=vec4f(0.5)+(grains(silkUV)-0.5)*response.z;
         let wisps=((micro.w-0.5)*0.32+(lace.w-0.5)*0.19+(silk.w-0.5)*0.085)*shoulder(u.breeze.w,1.5,1.3);
         let billow=(puffs+wisps)*curls*d;
-        let rim=max(0.,1.+4.66*billow+1.38*turbulence*d);
+        let rim=max(0.,1.+4.66*billow+(1.38-0.21*cooling)*turbulence*d);
         let column=mix(s.x,m.x,0.28)*rim;
         let fissure=abs(fold.z+fine.x*0.46+(micro.y-0.5)*0.24);
         let ridge=1.-smoothstep(0.012,0.128,fissure);
@@ -559,11 +588,13 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         // Filter noise along the local streamline to draw long, broken tongues.
         let tangent=path+vec3f(0.,0.028,0.);
         let axis=tangent/max(length(tangent),0.001);
-        let filamentUV=g*1.76+fold*0.19;
-        let filament=grains(filamentUV)*0.40+(grains(filamentUV+0.066*axis)+grains(filamentUV-0.066*axis))*0.30;
-        let rib=1.-smoothstep(0.008,0.109,abs((c.y-0.5)*0.56+(filament.x-0.5)*0.43+0.36*(micro.z-0.5)));
+        let filamentUV=g*1.37+fold*0.16;
+        let stepAxis=axis*(0.042+0.055*smoothstep(0.02,0.23,length(path)));
+        let filament=grains(filamentUV)*0.32+(grains(filamentUV+stepAxis)+grains(filamentUV-stepAxis))*0.23+
+            (grains(filamentUV+stepAxis*1.9)+grains(filamentUV-stepAxis*1.9))*0.11;
+        let rib=1.-smoothstep(0.012,0.128,abs((b.y-0.5)*0.29+(filament.x-0.5)*0.76+0.29*(micro.z-0.5)));
         let thread=rib*smoothstep(0.25,0.61,filament.w+0.27*(lace.x-0.5));
-        let variation=((foldHeat-0.40)*0.57+(ridge-0.36)*0.56+turbulence*2.8+0.88*(c.w-0.51)+0.58*(micro.w-0.5)+1.04*carried.y+0.67*warp.z+0.59*(pockets-0.56)+1.17*(thread-0.16))*breakup*d;
+        let variation=((foldHeat-0.40)*0.48+(ridge-0.36)*0.48+turbulence*2.35+0.74*(c.w-0.51)+0.38*(micro.w-0.5)+1.04*carried.y+0.81*warp.z+0.72*(pockets-0.56)+1.29*(thread-0.19))*breakup*d;
         let radial=length(p-vec3f(0.,-0.36,0.));
         let profile=select(1.,mix(0.70,1.07,smoothstep(0.09,0.58,radial)),u.look.w==1.);
         let blast=smoothstep(0.18,0.85,flow.w);
@@ -571,7 +602,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let heatLife=exp(0.065*age*(1.-1./u.ember.w));
         // Hot gas immediately upstream can still light a narrow, cooler tip.
         let upstream=sampleInk(loc-axis*0.037);
-        let lick=thread*max(0.,upstream.y-s.y)*smoothstep(0.004,0.06,s.x);
+        let lick=thread*max(0.,upstream.y-s.y)*smoothstep(0.004,0.06,s.x)*(1.+0.51*contact);
         let energy=(s.y*0.94+0.31*flow.w+lick*breakup*0.74)*heatLife*heatScale*profile;
         let pocketHeat=clamp(1.+(warp.y*1.63+fold.y*0.40)*d*breakup,0.24,1.72);
         let heat=energy*pocketHeat*max(0.04,0.57+0.22*contact+variation+0.15*blast+0.78*warp.x*breakup*d);
@@ -582,32 +613,46 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let burning=density*fire;
         let ext=smoke*21.+burning*24.;
         if ext<0.0001{continue;}
-        let lit=shade(loc,sun,s.x);
+        // Integrate incident illumination over a broader spatial scale than
+        // the eroded material surface. Tiny folds cast local shade separately.
+        let lightingPoint=mix(loc,p+warp*0.055*d,0.51);
+        let lit=shade(lightingPoint,sun,mix(s.x,m.x,0.45));
         let lobe=grains(f+sun*0.034).w;
         let grainside=grains(g+sun*0.032).w;
         let faces=clamp((b.w-lobe)*2.4+(c.w-grainside)*1.15,-0.6,0.6);
-        let grainLight=micro.w-grains(g*2.32+fine*0.13+sun*0.043).w;
-        let fineLight=lace.w-grains(g*4.84+micro.xyz*0.15+sun*0.055).w;
-        let silkLight=silk.w-grains(g*8.87+(lace.xyz-0.5)*0.22+sun*0.041).w;
+        let grainLight=micro.w-0.5-(grains(microUV+sun*0.043).w-0.5)*response.x;
+        let fineLight=lace.w-0.5-(grains(laceUV+sun*0.055).w-0.5)*response.y;
+        let silkLight=silk.w-0.5-(grains(silkUV+sun*0.041).w-0.5)*response.z;
         let selfShade=(grainLight*0.91+fineLight*0.48+silkLight*0.28)*shoulder(u.breeze.w,1.5,1.3);
-        let side=clamp(0.94+billow*0.70+(faces*0.56+selfShade*0.72)*curls*d+turbulence*d*0.64,0.23,1.59);
+        let side=clamp(0.94+billow*0.81+(faces*0.47+selfShade*0.57)*curls*d+turbulence*d*0.56,0.23,1.59);
         let depth=shoulder(u.detail.z,1.,1.5);
         let shelter=pow(max(lit.y,0.001),1.07*depth);
-        let sunlit=lit.x*(0.65+0.35*shelter);
-        let sky=0.215+0.39*shelter;
+        // A finite-thickness directional derivative separates overlapping
+        // rolls. Evaluate in object space with the world-space key light.
+        let lightFront=sampleInk(lightingPoint+sun*0.046);
+        let lightBack=sampleInk(lightingPoint-sun*0.046);
+        let relief=(lightBack.x-lightFront.x)/(0.16+lightBack.x+lightFront.x);
+        let sunlit=lit.x*(0.65+0.35*shelter)*(1.+0.67*relief);
+        let sky=0.19+0.395*shelter+0.105*relief;
         let edgeLight=smoothstep(0.30,0.98,lit.x)*(1.-lit.y);
         let contrast=0.59+0.23*depth;
         let smokeLight=max(0.17,1.+(side-1.)*contrast*(0.62+0.38*lit.y));
         let occlusion=exp(-depth*u.pyro.z*max(0.,column-s.x*0.65)*0.28);
-        let ambient=(sky+0.67*sunlit+0.28*edgeLight)*u.look.x*smokeLight*occlusion;
-        let inner=(0.51*s.y+0.81*lit.z)*heatScale*heatLife;
-        let emberGlow=pow(min(1.,inner),2.6)*0.19*shoulder(u.detail.y,1.6,2.);
+        let ambient=(sky+0.70*sunlit+0.30*edgeLight)*u.look.x*smokeLight*occlusion;
+        let hotSide=(lightBack.y+lightFront.y)*0.5;
+        let inner=(0.43*s.y+0.77*lit.z+0.12*hotSide)*heatScale*heatLife;
+        let emberGlow=pow(min(1.,inner),2.34)*0.191*shoulder(u.detail.y,1.6,2.);
         let lightTint=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.06,0.81,inner));
         let soot=u.ash.xyz*u.ash.xyz*ambient*ambient+lightTint*lightTint*emberGlow;
-        let hot=ramp(heat)*(0.09+min(2.65,heat*heat*0.69));
-        let seam=clamp(0.72+0.81*foldHeat+0.47*ridge+thread*0.84,0.76,1.7);
+        let hot=ramp(heat)*(0.10+shoulder(heat*heat*0.70,1.25,1.12));
+        let seam=clamp(0.72+0.76*foldHeat+0.44*ridge+thread*0.86,0.76,1.55);
         let glowEdge=mix(1.,seam,clamp(u.pyro.x*d,0.,1.));
-        let color=(soot*smoke*21.+hot*glowEdge*burning*24.)/ext;
+        // Compress only the common white radiance. Saturated cores retain
+        // their hue, with headroom for the brightest ignition points.
+        let radiance=hot*glowEdge;
+        let white=min(min(radiance.x,radiance.y),radiance.z);
+        let luminous=radiance+(shoulder(white,0.74,1.12)-white);
+        let color=(soot*smoke*21.+luminous*burning*24.)/ext;
         let a=(1.-alpha)*(1.-exp(-ext*stepSize));
         rgb+=a*color;alpha+=a;
         if record {bins[u32(clamp(8.-4.5*(dist+stepSize),0.,15.))]=alpha;}

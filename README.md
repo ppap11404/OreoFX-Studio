@@ -1,4 +1,4 @@
-# Oreo FX Studio 2.0.2
+# Oreo FX Studio 3.0.0
 
 面向 Oreo 的 Windows x64 体积特效编辑器。在本地显卡上组合三维烟火、网格发射源、粒子、白烟和电弧，输出直通 Alpha 的 RGBA8 动画或静帧。编辑和渲染可离线进行。ABC 网格首次导入、OpenVDB 文件转换需要相应的本地 Blender 环境。
 
@@ -15,7 +15,17 @@
 | 序列封装 | 将导入的 PNG 序列封装为 APNG，复制 Oreo 画布配置 |
 | 参考数据 | 将已载入的参考素材测量结果保存为 JSON 或 CSV |
 
-## 第一次使用 2.0
+## 让 AI 动手，自己选片
+
+AI 可以在本机生成多套可编辑的短片。把候选目录中的 `gallery.json` 拖到窗口，点选 B、按住 Shift 选择 A，在不同背景下同步播放。查看每版的目标命中、烟雾尾帧和参数变化。把「更亮」「烟更薄」「更快」等意见发给下一轮制作，或点「采用并编辑」继续手工修改。采用后可用 Ctrl+Z 返回原工程。所有成片输出仍从右上角「导出」进入。
+
+- [3.0 工作流](docs/AI.md) 包含 MCP 调用、候选、快照、图层模块、偏好和恢复。便携包可直接运行 [AI 演示](MCP/examples/ai.json)。
+- [语义控制和程序化脚本](docs/CREATIVE.md) 用可调整的参数生成多喷口、粒子轨迹和风场。[模拟缓存](docs/CACHE.md) 解释显存、预热和锁帧。
+- [视觉验收](docs/VISION.md) 介绍如何按指定维度匹配参考、检查成品逐帧差异和方向、在地形与单位上检查比例和挂点。
+
+便携包的 **Examples/Studio3** 提供本版通过 AI 接口制作的五个可编辑工程。直接拖入工程文件即可修改，也能用 `module_search` 的 `studio3` 标签在 MCP 中找到它们。
+
+## 第一次使用编辑器
 
 解压后运行 OreoFX-Studio.exe，点左侧 **预设 → 分层示例**。从「多源爆燃」开始，按空格播放，按 T 打开图层轨道。选一条侧喷，拖动中部调整出场时间，再用右侧「变换」改变喷口朝向。按 Ctrl+S 另存为自己的 JSON。完整流程见[制作入门](docs/STUDIO.md)。
 
@@ -95,7 +105,7 @@ Oreo FX Studio 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-o
 打开顶部「AI / MCP」面板可连接当前工程，默认只读。取消只读后，AI 可以修改参数、曲线和网格，编辑器内可撤销。选择独立的工作目录，只向信任的本机客户端提供临时连接地址。面板也能复制供客户端启动独立进程的配置。
 
 - 双击 OreoFX-Studio.exe 打开编辑器。OreoFX-MCP.exe 提供 stdio、Streamable HTTP、命令行和 JSON 批处理。
-- 58 个工具覆盖工程、图层、曲线、模拟、网格、参考匹配、后期、节点、VDB、预览、队列与任务管理。只读模式开放其中 16 个。另存和导出默认保护已有文件。
+- 91 个工具覆盖语义调参、脚本、模块、候选搜索、工程事务、图层、网格、诊断、参考匹配、节点、VDB、实景预演与断点续渲。只读模式开放其中 34 个。另存和导出默认保护已有文件。
 - AI 和命令行可以按火、烟、火星和波环分层导出，也能生成经典 SHP 与配套 6 位 PAL。Oreo 默认仍使用 RGBA。
 - 参考 [接入和批处理教程](MCP/README.md)、[随包 AI 技能](Skills/oreofx-studio/SKILL.md) 和 [橙焰示例](MCP/examples/orange.json)。
 
@@ -251,6 +261,8 @@ python tests/check_directions.py
 python tests/check_export.py
 npm install --prefix test-output/node-client --ignore-scripts @modelcontextprotocol/sdk@1
 node tests/mcp.mjs
+node tests/vision.mjs
+python tests/creative_examples.py --exe target/release/oreofx-mcp.exe --grid 192 --size 384 --out test-output --render
 python tests/check_shp.py
 python tests/check_gallery.py --render .\target\release\oreofx-mcp.exe
 ```

@@ -142,5 +142,6 @@ impl Project {
         ];
         words.extend(data);
         words.extend(self.inject_words(frame));
+        words.extend(crate::procedural::words(self, frame));
     }
 }

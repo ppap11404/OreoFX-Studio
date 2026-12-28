@@ -10,6 +10,8 @@ pub(super) struct Session {
     pub project: Project,
     saved: Project,
     file: Option<PathBuf>,
+    #[serde(default)]
+    last_review: Option<PathBuf>,
     playhead: usize,
     repeat: bool,
     bg: usize,
@@ -35,7 +37,7 @@ pub(super) fn location() -> PathBuf {
     dir.join("OreoFX-Studio").join("session.json")
 }
 
-pub(super) fn write_json(path: &Path, data: &impl Serialize, pretty: bool) -> io::Result<()> {
+pub(crate) fn write_json(path: &Path, data: &impl Serialize, pretty: bool) -> io::Result<()> {
     use std::io::Write;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -95,6 +97,7 @@ impl Session {
             project: e.p.clone(),
             saved: e.saved.clone(),
             file: e.file.clone(),
+            last_review: e.review.last_dir.clone(),
             playhead: e.playhead,
             repeat: e.repeat,
             bg: e.bg,
@@ -134,6 +137,7 @@ impl Session {
     pub fn apply(self, e: &mut Editor) {
         e.saved = self.saved;
         e.file = self.file;
+        e.review.last_dir = self.last_review;
         e.seek(self.playhead);
         e.repeat = self.repeat;
         e.bg = self.bg.min(BG.len() - 1);

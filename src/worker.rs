@@ -134,19 +134,20 @@ impl Worker {
                     // Queue and contact-sheet work share the preview device. Load one
                     // file here, on the worker, to keep the UI and memory use steady.
                     let mut queued = None;
-                    let grid = match &job {
+                    let project = match &job {
                         Job::Stop => break,
                         Job::Preview(rev, p, _, _) => {
                             if *rev != revision.load(Relaxed) {
                                 continue;
                             }
-                            p.grid
+                            p
                         }
-                        Job::Export(p, ..) | Job::Bake(p, ..) => p.grid,
+                        Job::Export(p, ..) | Job::Bake(p, ..) => p,
                         Job::Batch(task) => match task.load() {
-                            Ok((p, grid)) => {
+                            Ok((mut p, grid)) => {
+                                p.grid = grid;
                                 queued = Some(p);
-                                grid
+                                queued.as_ref().unwrap()
                             }
                             Err(e) => {
                                 task.fail(e);
@@ -154,12 +155,16 @@ impl Worker {
                             }
                         },
                     };
+                    let grid = project.grid;
                     let mut engine = pool.acquire();
-                    if engine.as_ref().is_none_or(|g| g.grid != grid) {
+                    if engine.as_ref().is_none_or(|g| !g.suitable(project)) {
                         // Release the previous grid before allocating the next one.
                         drop(engine.take());
                         send(Reply::Adapter(format!("正在初始化 {grid}³ 模拟")));
-                        let created = std::panic::catch_unwind(|| Gpu::new(grid));
+                        let created =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                pool.create_for(project)
+                            }));
                         match created {
                             Ok(Ok(g)) => {
                                 send(Reply::Adapter(format!("{} · {grid}³", g.name)));
@@ -281,7 +286,7 @@ impl Worker {
                                         std::thread::yield_now();
                                     }
                                     engine = pool.acquire();
-                                    if engine.as_ref().is_none_or(|g| g.grid != grid) {
+                                    if engine.as_ref().is_none_or(|g| !g.suitable(&p)) {
                                         resume = Some((rev, p, key, i));
                                         continue 'jobs;
                                     }

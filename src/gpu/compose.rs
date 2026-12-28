@@ -74,7 +74,7 @@ impl Gpu {
     ) -> Result<Vec<u8>, String> {
         if width == 0 {
             if p.stack.backwards
-                || !p.stack.base_active()
+                || !p.stack.active(&p.stack.base)
                 || !p.solver()
                 || !p.stack.base.covers(i, p.frames)
             {
@@ -182,17 +182,17 @@ impl Gpu {
                 field,
                 pose.opacity,
                 false,
+                active,
             );
         }
-        let mut ready = self.cached_frames(p);
-        if flow && ready == 0 {
+        if width == 0 && i < self.cached_frames(p) {
+            return Ok(Vec::new());
+        }
+        if flow && self.cached_frames(p) == 0 {
             field.clear();
         }
-        if i + self.capture.len() < ready {
-            self.cached.replace(None);
-            self.ready.set(0);
-            ready = 0;
-        }
+        self.seek(p, i, false, active)?;
+        let ready = self.cached_frames(p);
         // Seeking is independent of the order in which layers, directions
         // and animation frames were last requested by the editor.
         for k in ready..i {
@@ -200,7 +200,10 @@ impl Gpu {
                 return Err("已取消模拟".into());
             }
             let s = p.evaluated(k);
-            self.raw(p, k, 0, &s, Mode::Solver, field, 1., flow)?;
+            self.raw(p, k, 0, &s, Mode::Solver, field, 1., flow, active)?;
+        }
+        if !active() {
+            return Err("已取消模拟".into());
         }
         self.raw(
             p,
@@ -211,6 +214,7 @@ impl Gpu {
             field,
             pose.opacity,
             flow,
+            active,
         )
     }
     fn stack_frame(
@@ -331,9 +335,12 @@ impl Gpu {
                         {
                             // A reversed source or a fast strip can require velocities
                             // outside the resident snapshot window. Fill those lazily.
-                            if first < self.cached_frames(source) {
-                                self.cached.replace(None);
-                                self.ready.set(0);
+                            // The displayed prefix may predate a curve edit.
+                            // Always resume *before* the first missing velocity.
+                            if first == 0 {
+                                self.reset_live();
+                            } else {
+                                self.seek(source, first - 1, true, active)?;
                             }
                             for k in self.cached_frames(source)..=last {
                                 if !active() {
@@ -349,6 +356,7 @@ impl Gpu {
                                     &mut field,
                                     1.,
                                     capture,
+                                    active,
                                 )?;
                             }
                         }
@@ -395,6 +403,7 @@ impl Gpu {
                             &mut field,
                             pose.opacity,
                             false,
+                            active,
                         )?
                     }
                     Content::Effect(e) => {
@@ -402,17 +411,21 @@ impl Gpu {
                         q.grid = p.grid;
                         q.seed = s.seed;
                         let engine = if q.solver() {
+                            let pending = peak_children(p).saturating_sub(children.len() + 1);
                             if let std::collections::hash_map::Entry::Vacant(slot) =
                                 children.entry(s.id)
                             {
-                                let slots = child_slots(self.grid);
                                 slot.insert(Box::new(Self::create(
                                     self.grid,
                                     self.name.clone(),
                                     self.device.clone(),
                                     self.queue.clone(),
-                                    slots,
-                                    false,
+                                    Allocation {
+                                        store: self.cache.store.clone(),
+                                        basis: self.cache.basis,
+                                        root: false,
+                                        pending,
+                                    },
                                 )?));
                             }
                             children[&s.id].as_ref()

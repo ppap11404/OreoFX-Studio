@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v2.0.2-win64"
+name = "OreoFX-Studio-v3.0.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -39,7 +39,7 @@ for stem, frames, added in (("EmberDrift", 76, 6), ("CrownStorm", 91, 4), ("Chro
     if stem == "ChronoGate":
         assert p["stack"]["graph"]["enabled"]
     assert (root / "Examples" / (stem + ".json")).read_bytes() == (Path("examples") / (stem + ".json")).read_bytes()
-for doc in ("STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB"):
+for doc in ("STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB", "CACHE", "CREATIVE", "VISION", "AI"):
     assert (root / "docs" / (doc + ".md")).stat().st_size > 700
 exe = root / "OreoFX-MCP.exe"
 
@@ -52,7 +52,30 @@ def cli(*args):
 config = cli("--config")["mcpServers"]["oreofx"]
 assert Path(config["command"]).samefile(exe)
 assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
-assert len(cli("--tools")) == 58
+assert len(cli("--tools")) == 91
+assert len(cli("--tools", "--read-only")) == 34
+for relative in ["Skills/oreofx-studio", "examples/scripts", "examples/Studio3", "MCP/examples"]:
+    for item in Path(relative).rglob("*"):
+        if item.is_file():
+            assert (root / item).read_bytes() == item.read_bytes(), item
+ai = cli("--batch", "MCP/examples/ai.json")
+assert ai[-1]["valid"], ai[-1].get("issues")
+assert ai[-1]["comparison"]["changed_pixels"] == 0
+assert (root / "MCP/examples/Ion-Choices/gallery.json").is_file()
+assert Image.open(root / "MCP/examples/Ion-Scene.apng").n_frames == 24
+print("AI review, saved project and actual export verified", flush=True)
+show = cli("--batch", "MCP/examples/studio3.json")
+assert show[3]["total"] == 5
+assert show[-2]["valid"] and len(show[-2]["views"]) == 8
+assert all(v["comparison"]["changed_pixels"] == 0 for v in show[-2]["views"])
+assert not show[-1]["issues"] and show[-1]["poster_frame"] == 3
+assert all(v["max_lost_alpha"] == 0 for v in show[-1]["scenes"])
+examples = root / "MCP/examples"
+assert Image.open(examples / "cannon-preview.apng").n_frames == 20
+assert Image.open(examples / "cannon-scene.apng").n_frames == 20
+for p in (root / "Examples/Studio3").glob("*.json"):
+    assert json.loads(p.read_bytes()) == json.loads((examples / (p.stem + "-editable.json")).read_bytes())
+print("Five embedded projects and eight-direction muzzle sequence PASS", flush=True)
 for demo in ("orange", "directions", "shp", "layers"):
     steps = cli("--batch", f"MCP/examples/{demo}.json")
     assert steps[-1]["state"] == "completed" and not steps[-1]["clipped"], steps[-1]
@@ -64,5 +87,5 @@ assert len(list((folder / "directions").glob("D*.png"))) == 8
 assert (folder / "smoke-sprite/FX.pal").stat().st_size == 768
 assert (folder / "smoke-sprite/FX.shp").stat().st_size > 8 + 49 * 24
 print("Archive, hashes, config and examples PASS", flush=True)
-subprocess.run(["node", "tests/mcp.mjs", str(exe)], check=True, timeout=220)
+subprocess.run(["node", "tests/mcp.mjs", str(exe)], check=True, timeout=540)
 subprocess.run(["python", "tests/check_shp.py"], check=True, timeout=30)

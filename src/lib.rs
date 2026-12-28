@@ -26,9 +26,11 @@ mod orb;
 mod output;
 mod particles;
 mod post;
+mod procedural;
 mod project;
 mod reference;
 mod render_test;
+mod review;
 #[cfg(test)]
 mod scene_test;
 mod sequence;
@@ -62,7 +64,13 @@ fn run() -> Result<(), String> {
         s.starts_with("--")
             && !matches!(
                 s.as_str(),
-                "--test" | "--scene" | "--electric" | "--ai-panel" | "--screenshot" | "--compact"
+                "--test"
+                    | "--scene"
+                    | "--electric"
+                    | "--ai-panel"
+                    | "--screenshot"
+                    | "--compact"
+                    | "--review"
             )
     }) {
         return control::run(&args[1..]);
@@ -75,9 +83,26 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let explicit = if let Some(file) = args
-        .get(if shot.is_some() { 3 } else { 1 })
-        .filter(|s| s.to_lowercase().ends_with(".json"))
+    let review = if let Some(pos) = args.iter().position(|s| s == "--review") {
+        Some(PathBuf::from(
+            args.get(pos + 1)
+                .ok_or("Specify a review folder or gallery.json")?,
+        ))
+    } else {
+        args.get(if shot.is_some() { 3 } else { 1 })
+            .map(PathBuf::from)
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(review::FILE))
+                    && p.parent()
+                        .and_then(|d| d.canonicalize().ok())
+                        .is_some_and(|d| review::Gallery::load(&d).is_ok())
+            })
+    };
+    let explicit = if review.is_none()
+        && let Some(file) = args
+            .get(if shot.is_some() { 3 } else { 1 })
+            .filter(|s| s.to_lowercase().ends_with(".json"))
     {
         let file = std::path::absolute(file).map_err(|e| e.to_string())?;
         let p = editor::load_project(&file)?;
@@ -102,14 +127,14 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  2.0.2",
+        "Oreo FX Studio  ·  3.0.0",
         opts,
         Box::new(move |cc| {
-            Ok(Box::new(editor::Editor::launch(
-                &cc.egui_ctx,
-                shot,
-                explicit,
-            )))
+            let mut app = editor::Editor::launch(&cc.egui_ctx, shot, explicit);
+            if let Some(path) = review {
+                app.open_review(&path);
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| e.to_string())

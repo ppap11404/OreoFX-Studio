@@ -32,7 +32,7 @@ use image::{Rgba, RgbaImage, imageops};
 use std::path::Component;
 
 impl Host {
-    fn reference_input(&self, a: &Value) -> Res<Input> {
+    pub(super) fn reference_input(&self, a: &Value) -> Res<Input> {
         let rel = Path::new(a["path"].as_str().ok_or("Expected reference path")?);
         // A directory is only a list of candidates. Bound it to the workspace
         // first, then apply ordinary file checks to every expanded image.
@@ -136,7 +136,7 @@ impl Host {
                 q.grid = 128
             }
             let mut lock = self.preview_gpu()?;
-            let gpu = super::graphics::gpu(&mut lock, q.grid)?;
+            let gpu = super::graphics::gpu(&self.0.gpu, &mut lock, &q)?;
             let (first, last) = if compare || mode == Mode::Frame {
                 (f, f)
             } else {

@@ -114,8 +114,8 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "render_queue",
         false,
-        "Render up to 64 workspace project JSONs sequentially into a new directory. The project sets grid, size, FPS, directions and frame interval. Poll render_status for item outcomes. Supports cancellation.",
-        "path:s! projects:projects! format:fmt",
+        "Render up to 64 workspace project JSONs sequentially into a new directory. The project sets grid, size, FPS, directions and frame interval. Poll render_status. Frame checkpoints support render_resume after cancellation or restart. Set checkpoint=false for item-level recovery with less disk space.",
+        "path:s! projects:projects! format:fmt checkpoint:b",
     ),
 ];
 pub(super) fn summary(p: &Project) -> Value {
@@ -153,7 +153,7 @@ fn patch<T: serde::Serialize + serde::de::DeserializeOwned>(
     *dst = read(&q)?;
     Ok(())
 }
-fn detail(p: &Project, id: u32) -> Res<Value> {
+pub(super) fn detail(p: &Project, id: u32) -> Res<Value> {
     let mut s = p.stack.get(id).ok_or("Unknown layer")?.clone();
     if id == 0 {
         s.seed = p.seed;
@@ -164,6 +164,10 @@ fn detail(p: &Project, id: u32) -> Res<Value> {
         match &l.content {
             Content::Jet(jet) => {
                 info["kind"] = json!("jet");
+                let mut jet = jet.clone();
+                if let Some(field) = jet.field.take() {
+                    info["field"] = field.summary();
+                }
                 info["values"] = json!(jet);
                 e = None;
             }
@@ -309,7 +313,15 @@ fn update(p: &mut Project, id: u32, a: &Value) -> Res<()> {
                 e.texture = texture;
             }
         }
-        Content::Jet(jet) if frames.is_none() => patch(jet, v)?,
+        Content::Jet(jet) if frames.is_none() => {
+            if v.get("field").is_some() {
+                return Err("Use procedural_apply to bake a density and velocity field".into());
+            }
+            let field = jet.field.take();
+            let result = patch(jet, v);
+            jet.field = field;
+            result?;
+        }
         _ => return Err("Only the strip can be changed for this source".into()),
     }
     Ok(())
@@ -484,7 +496,8 @@ impl Host {
                     q.stack.draft = 0;
                 }
                 let mut slot = self.preview_gpu()?;
-                let gpu = graphics::gpu(&mut slot, q.preview_grid())?;
+                q.grid = q.preview_grid();
+                let gpu = graphics::gpu(&self.0.gpu, &mut slot, &q)?;
                 let result = batch::variants(gpu, &q, f, side, field(a, "round", 0)?, |_, _| {
                     !self.0.closed.load(Relaxed)
                 })?;

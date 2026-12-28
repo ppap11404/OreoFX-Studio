@@ -246,9 +246,11 @@ impl Strip {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Jet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<std::sync::Arc<crate::procedural::Field>>,
     pub radius: f32,
     pub density: f32,
     pub heat: f32,
@@ -260,6 +262,7 @@ pub struct Jet {
 impl Default for Jet {
     fn default() -> Self {
         Self {
+            field: None,
             radius: 0.105,
             density: 1.,
             heat: 1.05,
@@ -271,7 +274,7 @@ impl Default for Jet {
     }
 }
 impl Jet {
-    fn valid(self) -> bool {
+    fn valid(&self) -> bool {
         (0.001..=2.).contains(&self.radius)
             && [self.density, self.heat, self.fuel, self.turbulence]
                 .iter()
@@ -304,6 +307,7 @@ impl Layer {
             Content::Effect(p) if p.fx.wave => "波环",
             Content::Effect(_) => "火星",
             Content::Vdb(_) => "VDB",
+            Content::Jet(j) if j.field.is_some() => "场",
             Content::Jet(_) => "发射",
             Content::Particles(_) => "粒子",
         }
@@ -358,6 +362,11 @@ impl Stack {
                 .filter(|l| matches!(l.content, Content::Jet(_)))
                 .count()
                 <= MAX_JETS
+            && self
+                .injectors()
+                .filter(|l| matches!(&l.content, Content::Jet(j) if j.field.is_some()))
+                .count()
+                <= crate::procedural::MAX_SOURCES
             && self
                 .layers
                 .iter()
@@ -611,7 +620,10 @@ impl Project {
             if !self.stack.active(&l.strip) || !l.strip.covers(t, self.frames) {
                 continue;
             }
-            let Content::Jet(j) = l.content else { continue };
+            let Content::Jet(j) = &l.content else { continue };
+            if j.field.is_some() {
+                continue;
+            }
             let pose = l.strip.sample(t, self.frames);
             let model = pose.particle_model();
             let loc = model.transform_point3(Vec3::ZERO);

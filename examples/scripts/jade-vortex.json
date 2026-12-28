@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "seed": 2073,
+  "inputs": {"spin": 0.015, "intensity": 1.55, "duration": 21},
+  "ops": [
+    {"op": "set", "values": {
+      "seed": "=seed%1000000", "fluid.jets_only": true, "fx.wave": false, "shading.show_sparks": false,
+      "flame": [19, 232, 157], "shading.core": [197, 255, 233], "shading.ember": [18, 108, 151],
+      "ash": [48, 99, 114], "shading.glow": 1.34, "shading.warmth": 0.62, "fire": 1.08,
+      "smoke": 0.73, "fluid.burn": 0.86, "fluid.cool": 1.16, "fluid.expansion": 0.82, "lift": 0.51,
+      "curl": 0.65, "decay": 2.18, "zoom": 1.08, "offset": -0.06
+    }},
+    {"op": "wind", "axis": [0, 1, 0], "center": [0, -0.1, 0], "radius": 0.68, "swirl": 0.25, "eddy": 0.085},
+    {"op": "field", "as": "ring", "strip": {"name": "翡翠环流", "end": "=duration-1", "fade_out": 5, "pose": {"position": [0, 0.23, 0]}},
+     "values": {"radius": 0.52, "fuel": 0.9, "heat": 1.25, "density": 0.69},
+     "from": 0, "to": "=duration-1", "step": 3,
+     "density": "=intensity*exp(-29*torus(x,y*1.145,z,.63,0)^2)*(.68+.32*cos(3*atan2(z,x)-tau*t))",
+     "velocity": ["=-spin*z*exp(-1.9*r*r)", "=(.0025+.002*cos(3*atan2(z,x)-tau*t))*exp(-1.9*r*r)", "=spin*x*exp(-1.9*r*r)"]},
+    {"op": "motion", "layer": "=ring", "step": 2, "position": [0, "=.15+.14*t", 0],
+     "scale": "=.36+.71*smoothstep(0,.62,t)", "rotation": [0, "=-80*t", 0], "gain": "=.95+.16*sin(t*tau)"},
+    {"op": "layer", "kind": "swirl", "as": "dust", "strip": {"name": "电离微粒", "blend": "Add", "pose": {"position": [0, 0.17, 0]}},
+     "values": {"count": 420, "duration": "=duration", "radius": 0.29, "size": 1.05, "glow": 0.70, "life": 28, "opacity": 0.72,
+       "keys": [
+         {"t": 0, "color": [109, 250, 201], "size": 0.45, "opacity": 0.1},
+         {"t": 0.2, "color": [198, 255, 248], "size": 1.2, "opacity": 1},
+         {"t": 0.68, "color": [18, 214, 181], "size": 0.72, "opacity": 0.72},
+         {"t": 1, "color": [0, 86, 172], "size": 0.14, "opacity": 0}
+       ]}},
+    {"op": "curve", "parameter": "fire", "to": "=frames-1", "step": 3, "percent": "=108*(1-smoothstep(.25,.69,t))"},
+    {"op": "curve", "layer": "=dust", "parameter": "glow", "to": "=frames-1", "step": 3, "percent": "=1.04*curve.fire"},
+    {"op": "curve", "parameter": "smoke", "to": "=frames-1", "step": 3, "percent": "=(28+50*smoothstep(.2,.59,t))*(1-smoothstep(.51,.95,t))"}
+  ]
+}

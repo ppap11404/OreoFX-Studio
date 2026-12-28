@@ -114,6 +114,9 @@ impl Editor {
             .default_size(vec2(width, (bounds.height() - 150.).max(220.)))
             .show(ctx, |ui| {
                 ui.set_width(width);
+                if self.review_export(ui) {
+                    return;
+                }
                 ui.spacing_mut().button_padding.x = 8.;
                 ui.spacing_mut().item_spacing.x = 5.;
                 ui.horizontal_wrapped(|ui| {

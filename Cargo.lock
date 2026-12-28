@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "oreofx-studio"
-version = "2.0.2"
+version = "3.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2060,8 +2060,10 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "wgpu",
+ "windows",
  "winresource",
 ]
 

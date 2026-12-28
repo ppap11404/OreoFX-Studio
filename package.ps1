@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "2.0.2"
+$version = "3.0.0"
 $name = "OreoFX-Studio-v$version-win64"
 $root = Join-Path $PSScriptRoot "dist/$name"
 $exe = Get-Item -LiteralPath "target/release/oreofx-studio.exe"
@@ -21,7 +21,7 @@ foreach ($folder in "MCP","Skills","docs") {
 $toolList = & $mcp.FullName --tools
 if ($LASTEXITCODE -ne 0) { throw "MCP schema generation failed." }
 $tools = $toolList | ConvertFrom-Json
-if ($tools.Count -ne 58 -or ($tools.name | Sort-Object -Unique).Count -ne 58) { throw "Unexpected MCP tool catalog." }
+if ($tools.Count -ne 91 -or ($tools.name | Sort-Object -Unique).Count -ne 91) { throw "Unexpected MCP tool catalog." }
 [System.IO.File]::WriteAllText((Join-Path $root 'MCP/tools.json'), $toolList, [System.Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
 Copy-Item -LiteralPath LICENSE -Destination (Join-Path $root 'LICENSE')
@@ -38,6 +38,8 @@ foreach ($asset in @('Directional.json','Wall.json','Node-motion.json','Node-mot
     Copy-Item -LiteralPath (Join-Path "test-output" $asset) -Destination $examples
 }
 Copy-Item -LiteralPath "tests/wall.obj" -Destination $examples
+Copy-Item -LiteralPath "examples/scripts" -Destination $examples -Recurse
+Copy-Item -LiteralPath "examples/Studio3" -Destination $examples -Recurse
 foreach ($example in "IonBloom","StormBank","Crown61","Mist91","WhiteSurge","GroundSurge","ChronoOrb","EmberDrift","CrownStorm","ChronoGate","Vortex") {
     Copy-Item -LiteralPath "examples/$example.json" -Destination $examples
 }

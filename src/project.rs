@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub const BRANCHES: usize = 28;
 pub const STAGE_WORDS: usize = 1 + 3 * BRANCHES;
-pub const UNIFORM_WORDS: usize = 15 + 3 * STAGE_WORDS + 9 + 3 * crate::layers::MAX_JETS;
+pub const UNIFORM_WORDS: usize =
+    15 + 3 * STAGE_WORDS + 9 + 3 * crate::layers::MAX_JETS + crate::procedural::WORDS;
 pub const GRIDS: [u32; 5] = [128, 192, 256, 320, 384];
 pub const DEFAULT_GRID: u32 = 256;
 fn legacy_grid() -> u32 {

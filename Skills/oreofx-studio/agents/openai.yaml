@@ -1,4 +1,4 @@
 interface:
   display_name: "Oreo FX Studio"
-  short_description: "制作分层烟火与粒子，匹配参考动画，预览并批量导出"
-  default_prompt: "用 $oreofx-studio 以多源爆燃为起点，调整喷流和余烬，看关键帧拼图并检查裁切后另存工程和透明 APNG。"
+  short_description: "按参考制作特效，比较多个候选并验收透明动画与多面素材"
+  default_prompt: "用 $oreofx-studio 做两版短促的八面炮口火焰，固定光照，检查挂点和淡出，选一版另存工程、透明 APNG 和场景预演。"

@@ -63,10 +63,14 @@ fn span(a: &Value, p: &Project) -> Res<(usize, usize)> {
         Ok((i, j))
     }
 }
-pub(super) fn gpu(slot: &mut Option<Gpu>, grid: u32) -> Res<&Gpu> {
-    if slot.as_ref().is_none_or(|g| g.grid != grid) {
+pub(super) fn gpu<'a>(
+    pool: &crate::gpu::Pool,
+    slot: &'a mut Option<Gpu>,
+    p: &Project,
+) -> Res<&'a Gpu> {
+    if slot.as_ref().is_none_or(|g| !g.suitable(p)) {
         *slot = None;
-        *slot = Some(Gpu::new(grid)?);
+        *slot = Some(pool.create_for(p)?);
     }
     Ok(slot.as_ref().unwrap())
 }
@@ -131,7 +135,7 @@ impl Host {
             return Err("Invalid columns or image exceeds 8 megapixels. Reduce width.".into());
         }
         let mut lock = self.preview_gpu()?;
-        let g = gpu(&mut lock, p.grid)?;
+        let g = gpu(&self.0.gpu, &mut lock, &p)?;
         let start = if analysis { first } else { frames[0] };
         g.prepare(&p, start);
         let mut bitmap = if analysis {
@@ -275,8 +279,12 @@ impl Host {
                 json!({"grid":p.grid,"width":w,"first":first,"last":last,"max_width":max_w,"max_height":max_h,"ground_tiles":max_w as f64*p.size as f64/w as f64/120.,"clipped_frames":clipped,"empty_frames":empty,"peak_frame":peak_frame,"last_visible_frame":visible,"alpha_threshold":4}),
             );
         }
+        // Measure straight alpha before optionally compositing for a model.
+        if let Some(bg) = a.get("background") {
+            motion::matte(&mut bitmap, read(bg)?);
+        }
         Ok((
-            json!({"grid":p.grid,"cell_size":w,"columns":cols,"frames":stats}),
+            json!({"grid":p.grid,"cell_size":w,"columns":cols,"frames":stats,"background":a["background"]}),
             png(bitmap)?,
         ))
     }
@@ -293,18 +301,6 @@ impl Host {
         if !vdb && a.get("layer").is_some() {
             p = p.solo_export(source)?;
         }
-        let queued = if n == "render_queue" {
-            Some(
-                a["projects"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|s| self.path(&json!({"path":s}), false, &["json"]))
-                    .collect::<Res<Vec<_>>>()?,
-            )
-        } else {
-            None
-        };
         let tracks = if n == "render_tracks" {
             let ids: Vec<u32> = if let Some(v) = a.get("ids") {
                 read(v)?
@@ -344,7 +340,11 @@ impl Host {
             return Err("Expected diffusion 0..100".into());
         }
         let pal = if let Some(path) = a["palette"].as_str() {
-            Some(super::shp::read_palette(&self.path(&json!({"path":path}), false, &["pal"])?)?)
+            Some(super::shp::read_palette(&self.path(
+                &json!({"path":path}),
+                false,
+                &["pal"],
+            )?)?)
         } else {
             None
         };
@@ -387,7 +387,6 @@ impl Host {
                 && !shp
                 && !vdb
                 && tracks.is_empty()
-                && queued.is_none()
                 && fmt == Format::Animation
             {
                 &["png", "apng"]
@@ -397,52 +396,19 @@ impl Host {
         )?;
         let id = int(&job, "job", 0) + 1;
         *job = json!({"job":id,"state":"running","progress":0.0,"path":a["path"],"frames":(p.last-p.first+1)*p.scene.faces*passes});
-        if let Some(files) = &queued {
-            job["items"] = json!(files.len());
-            job["results"] = json!([]);
-            job["frames"] = Value::Null;
-        }
         self.0.cancel.store(false, Relaxed);
         let host = self.clone();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Res<bool> {
                 let mut lock = host.0.gpu.request()?;
-                let active=||!host.0.cancel.load(Relaxed)&&!host.0.closed.load(Relaxed);
-                if let Some(files)=queued{
-                    fs::create_dir(&dest).map_err(err)?;
-                    let total=files.len();
-                    let mut clipped=false;
-                    let mut failed=0;
-                    for (k,file) in files.iter().enumerate(){
-                        if !active(){return Err("Render cancelled".into());}
-                        let label=file.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                        let item=(||->Res<(PathBuf,bool)>{
-                            let q=crate::editor::load_project(file)?;
-                            let g=gpu(&mut lock,q.grid)?;
-                            crate::batch::render(g,&q,&dest,&label,fmt,|i,n|{
-                                host.0.job.lock().unwrap()["progress"]=json!((k as f64+i as f64/n.max(1) as f64)/total as f64);
-                                active()
-                            })
-                        })();
-                        let record=match item{
-                            Ok((path,clip))=>{
-                                clipped|=clip;
-                                json!({"index":k,"name":label,"path":path.strip_prefix(&dest).map_err(err)?,"clipped":clip})
-                            }
-                            Err(e)=>{failed+=1;json!({"index":k,"name":label,"error":e})}
-                        };
-                        host.0.job.lock().unwrap()["results"].as_array_mut().unwrap().push(record);
-                    }
-                    if failed>0{return Err(format!("{failed} queue item(s) failed. See results."));}
-                    return Ok(clipped)
-                }
-                let g = gpu(&mut lock, p.grid)?;
+                let active = || !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed);
+                let g = gpu(&host.0.gpu, &mut lock, &p)?;
                 if vdb {
-                    g.export_vdb(&p,source,p.first,p.last,&dest,|i,total|{
-                        host.0.job.lock().unwrap()["progress"]=json!(i as f64/total as f64);
+                    g.export_vdb(&p, source, p.first, p.last, &dest, |i, total| {
+                        host.0.job.lock().unwrap()["progress"] = json!(i as f64 / total as f64);
                         active()
                     })?;
-                    return Ok(false)
+                    return Ok(false);
                 }
                 if shp {
                     return super::shp::render(
@@ -465,14 +431,18 @@ impl Host {
                         !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed)
                     })
                 };
-                if !tracks.is_empty(){
+                if !tracks.is_empty() {
                     fs::create_dir(&dest).map_err(err)?;
-                    let mut clip=false;
-                    for(i,id) in tracks.into_iter().enumerate(){
-                        let file=dest.join(if fmt==Format::Sequence{format!("layer_{id}")}else{format!("layer_{id}.png")});
-                        clip|=render(&p.solo_export(id)?,&file,i)?;
+                    let mut clip = false;
+                    for (i, id) in tracks.into_iter().enumerate() {
+                        let file = dest.join(if fmt == Format::Sequence {
+                            format!("layer_{id}")
+                        } else {
+                            format!("layer_{id}.png")
+                        });
+                        clip |= render(&p.solo_export(id)?, &file, i)?;
                     }
-                    return Ok(clip)
+                    return Ok(clip);
                 }
                 if layers.is_empty() {
                     return render(&p, &dest, 0);

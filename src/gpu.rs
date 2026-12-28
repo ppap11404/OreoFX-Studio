@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub(crate) mod cache;
 mod compose;
 mod exchange;
 #[cfg(test)]
@@ -18,7 +19,8 @@ enum Mode {
 
 use crate::project::Project;
 use std::cell::{Cell, RefCell};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
 use wgpu::*;
 // Even size preserves the solver's ping-pong parity on wrap.
 pub fn cache_slots(grid: u32) -> usize {
@@ -31,8 +33,10 @@ pub fn cache_slots(grid: u32) -> usize {
     }
 }
 pub fn memory_gib(grid: u32) -> f32 {
-    // Eight RGBA16F fields, two pressure buffers, divergence, snapshots and scratch.
-    ((84 + cache_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.13) as f32
+    cache::budget::Plan::new(grid, true, u64::MAX)
+        .unwrap()
+        .peak_mib as f32
+        / 1024.
 }
 fn child_slots(grid: u32) -> usize {
     cache_slots(grid).min(match grid {
@@ -41,7 +45,7 @@ fn child_slots(grid: u32) -> usize {
         _ => 12,
     })
 }
-pub fn estimate(p: &Project, grid: u32) -> f32 {
+fn peak_children(p: &Project) -> usize {
     let active = |s: &&crate::layers::Layer| {
         s.solver() && p.stack.active(&s.strip) && s.strip.start < p.frames
     };
@@ -52,13 +56,18 @@ pub fn estimate(p: &Project, grid: u32) -> f32 {
         .filter(active)
         .map(|s| (s.strip.start, s.strip.last(p.frames)))
         .collect::<Vec<_>>();
-    let peak = spans
+    spans
         .iter()
         .map(|(t, _)| spans.iter().filter(|(a, b)| a <= t && t <= b).count())
         .max()
-        .unwrap_or(0);
-    let child =
-        ((76 + child_slots(grid) * 8) as f64 * (grid as f64).powi(3) / 1073741824. + 0.13) as f32;
+        .unwrap_or(0)
+}
+pub fn estimate(p: &Project, grid: u32) -> f32 {
+    let peak = peak_children(p);
+    let child = cache::budget::Plan::new(grid, false, u64::MAX)
+        .unwrap()
+        .peak_mib as f32
+        / 1024.;
     memory_gib(grid) + child * peak as f32
 }
 const MAX: u64 = 1024 * 1024 * 4;
@@ -77,6 +86,7 @@ impl Kernel {
 }
 #[derive(Default)]
 pub struct Pool {
+    store: Arc<cache::Store>,
     inner: std::sync::Mutex<Option<Gpu>>,
     waiting: std::sync::atomic::AtomicUsize,
 }
@@ -88,6 +98,17 @@ impl std::ops::Deref for Pool {
     }
 }
 impl Pool {
+    pub fn create(&self, grid: u32) -> Result<Gpu, String> {
+        Gpu::build(grid, self.store.clone(), 0)
+    }
+    pub fn create_for(&self, p: &Project) -> Result<Gpu, String> {
+        let children = peak_children(p);
+        if children == 0 {
+            self.create(p.grid)
+        } else {
+            Gpu::build(p.grid, self.store.clone(), children)
+        }
+    }
     pub fn acquire(&self) -> std::sync::MutexGuard<'_, Option<Gpu>> {
         match self.inner.lock() {
             Ok(g) => g,
@@ -111,6 +132,13 @@ impl Pool {
         self.waiting.fetch_sub(1, Relaxed);
         result
     }
+}
+#[derive(Clone)]
+struct Allocation {
+    store: Arc<cache::Store>,
+    basis: [u8; 32],
+    root: bool,
+    pending: usize,
 }
 pub struct Gpu {
     pub name: String,
@@ -142,6 +170,7 @@ pub struct Gpu {
     render: Vec<Kernel>,
     blur: Kernel,
     composite: Kernel,
+    cache: cache::Cache,
     cached: RefCell<Option<Project>>,
     ready: Cell<usize>,
 }
@@ -168,11 +197,21 @@ impl Gpu {
         self.capture.len()
     }
     pub fn new(grid: u32) -> Result<Self, String> {
+        Self::build(grid, Default::default(), 0)
+    }
+    pub fn suitable(&self, p: &Project) -> bool {
+        self.grid == p.grid && self.cache.fits(peak_children(p), self.grid)
+    }
+    fn build(grid: u32, store: Arc<cache::Store>, pending: usize) -> Result<Self, String> {
         if !GRIDS.contains(&grid) {
             return Err("模拟精度不受支持".into());
         }
         let instance = Instance::new(InstanceDescriptor {
             backends: Backends::PRIMARY,
+            memory_budget_thresholds: MemoryBudgetThresholds {
+                for_resource_creation: Some(93),
+                ..Default::default()
+            },
             ..InstanceDescriptor::new_without_display_handle()
         });
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
@@ -196,17 +235,36 @@ impl Gpu {
             }))
         }
         .map_err(|e| e.to_string())?;
-        Self::create(grid, name, device, queue, cache_slots(grid), true)
+        store.device(&info);
+        let basis = cache::Cache::signature(grid, &info);
+        Self::create(
+            grid,
+            name,
+            device,
+            queue,
+            Allocation {
+                store,
+                basis,
+                root: true,
+                pending,
+            },
+        )
     }
     fn create(
         grid: u32,
         name: String,
         device: Device,
         queue: Queue,
-        mut slots: usize,
-        reserve_vdb: bool,
+        alloc: Allocation,
     ) -> Result<Self, String> {
-        let initial = slots;
+        let reserve_vdb = alloc.root;
+        let mut plan = alloc.store.plan(grid, reserve_vdb, alloc.pending)?;
+        let mut slots = plan.frames;
+        let initial = if reserve_vdb {
+            cache_slots(grid)
+        } else {
+            child_slots(grid)
+        };
         loop {
             // An invalid texture created after an allocation failure can also
             // produce validation errors on dependent bindings. Keep validation
@@ -218,8 +276,8 @@ impl Gpu {
                 name.clone(),
                 device.clone(),
                 queue.clone(),
-                slots,
-                reserve_vdb,
+                alloc.clone(),
+                plan,
             );
             let shortage = pollster::block_on(memory.pop());
             let validation = pollster::block_on(errors.pop());
@@ -238,6 +296,9 @@ impl Gpu {
             slots = smaller_cache(slots).ok_or_else(|| {
                 format!("{grid}³ 显存不足，请降低预览或输出精度，或减少同时运行的独立流体层")
             })?;
+            plan.frames = slots;
+            plan.checkpoints = 0;
+            plan.peak_mib = cache::budget::playback_mib(grid, reserve_vdb, slots);
         }
     }
     fn allocate(
@@ -245,15 +306,19 @@ impl Gpu {
         name: String,
         device: Device,
         queue: Queue,
-        slots: usize,
-        reserve_vdb: bool,
+        alloc: Allocation,
+        plan: cache::budget::Plan,
     ) -> Result<Self, String> {
+        let reserve_vdb = alloc.root;
+        let slots = plan.frames;
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Volume"),
             source: ShaderSource::Wgsl(
                 include_str!("volume.wgsl")
                     .replace("// CROWN_VOLUME", include_str!("crown.wgsl"))
                     .replace("// VAPOR_VOLUME", include_str!("vapor.wgsl"))
+                    .replace("// PROCEDURAL_VOLUME", include_str!("procedural.wgsl"))
+                    .replace("PROC_WORDS", &crate::procedural::WORDS.to_string())
                     .replace("GRID_SIZE", &grid.to_string())
                     .replace("STAGE_WORDS", &crate::project::STAGE_WORDS.to_string())
                     .into(),
@@ -532,6 +597,13 @@ impl Gpu {
             render,
             blur,
             composite,
+            cache: cache::Cache::new(
+                alloc,
+                plan,
+                vel.texture().clone(),
+                inks.map(|t| t.texture().clone()),
+                history.map(|t| t.texture().clone()),
+            ),
             ready: Cell::new(0),
             cached: RefCell::new(None),
         })
@@ -549,17 +621,38 @@ impl Gpu {
         }
     }
     pub fn clear_cache(&self) {
-        self.cached.replace(None);
-        self.ready.set(0);
+        self.reset_live();
+        self.cache.clear();
         self.recent.replace(Recent::default());
         self.uploaded.replace(None);
         self.field.borrow_mut().clear();
         self.children.borrow_mut().clear();
     }
-    // Before sequential traversal, rewind only if the requested start was evicted.
+    // Select a source-local start before callers iterate skipped output frames.
     pub fn prepare(&self, p: &Project, first: usize) {
-        if p.stack.simple() && self.cached_frames(p) > first + self.capture.len() {
-            self.clear_cache();
+        if p.grid != self.grid || !p.solver() || first >= p.frames {
+            return;
+        }
+        let base = &p.stack.base;
+        if !p.stack.active(base) {
+            return;
+        }
+        let start = if p.stack.simple() {
+            Some(first)
+        } else {
+            Self::exposures(p, first)
+                .into_keys()
+                .filter(|&t| base.covers(t, p.frames))
+                .map(|t| base.source_time(t, p.frames))
+                .min()
+        };
+        if let Some(start) = start {
+            if self.cached_frames(p) == 0 {
+                self.field.borrow_mut().clear();
+            }
+            // Any failure here can only cost a cache miss. A later
+            // frame_checked rechecks validity before using any state.
+            let _ = self.seek(p, start, false, &mut || true);
         }
     }
     pub fn frame(&self, p: &Project, i: usize, width: u32) -> Result<Vec<u8>, String> {
@@ -596,7 +689,42 @@ impl Gpu {
         } else {
             Mode::Analytic
         };
-        self.raw(p, i, width, &sample, mode, &mut field, 1., false)
+        if mode == Mode::Solver {
+            if width == 0 && i < self.cached_frames(p) {
+                return Ok(Vec::new());
+            }
+            self.seek(p, i, false, &mut active)?;
+            for k in self.cached_frames(p)..i {
+                if !active() {
+                    return Err("已取消模拟".into());
+                }
+                self.raw(
+                    p,
+                    k,
+                    0,
+                    &p.evaluated(k),
+                    mode,
+                    &mut field,
+                    1.,
+                    false,
+                    &mut active,
+                )?;
+            }
+        }
+        if !active() {
+            return Err("已取消模拟".into());
+        }
+        self.raw(
+            p,
+            i,
+            width,
+            &sample,
+            mode,
+            &mut field,
+            1.,
+            false,
+            &mut active,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -610,6 +738,7 @@ impl Gpu {
         field: &mut Field,
         opacity: f32,
         flow: bool,
+        active: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<u8>, String> {
         // A standalone dome is a function of time only. Seeking it does not
         // read or invalidate the cached fluid field of a different project.
@@ -631,7 +760,7 @@ impl Gpu {
         let ready = self.cached_frames(p);
         let slots = self.capture.len();
         let advance = mode == Mode::Solver && i == ready;
-        if mode == Mode::Solver && width > 0 && i + slots < ready {
+        if mode == Mode::Solver && width > 0 && (i + slots < ready || i < self.cache.floor.get()) {
             return Err("请从头重新计算已移出缓存的帧".into());
         }
         if mode == Mode::Solver && i > ready {
@@ -640,6 +769,7 @@ impl Gpu {
         if !advance && width == 0 {
             return Ok(vec![]);
         }
+        let start = Instant::now();
         let mut e = self.device.create_command_encoder(&Default::default());
         let meshes = p.scene.enabled().cloned().collect::<Vec<_>>();
         let time = if meshes.iter().any(|m| m.animated()) {
@@ -684,10 +814,6 @@ impl Gpu {
                 self.coarse_pass.dispatch(&mut e, 6, 6);
             }
             self.capture[i % slots].dispatch(&mut e, g, g);
-            if ready == 0 {
-                self.cached.replace(Some(p.clone()));
-            }
-            self.ready.set(i + 1);
         }
         let bytes = u64::from(width).pow(2) * 4;
         let electric = sample.electric.active();
@@ -743,14 +869,21 @@ impl Gpu {
         }
         self.queue.submit([e.finish()]);
         if width == 0 && velocity == 0 {
+            if advance {
+                self.recorded(p, i, &uniforms, active)?;
+            }
             if i % 12 == 11 {
                 self.device
                     .poll(PollType::wait_indefinitely())
                     .map_err(|e| e.to_string())?;
             }
+            self.timed(start, width, advance, i % 12 == 11, false);
             return Ok(vec![]);
         }
         let mut bytes = self.read_map(&self.staging, transfer + optical + velocity)?;
+        if advance {
+            self.recorded(p, i, &uniforms, active)?;
+        }
         if velocity > 0 {
             let v = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes[(transfer + optical) as usize..])
                 .to_vec();
@@ -758,6 +891,7 @@ impl Gpu {
             bytes.truncate((transfer + optical) as usize);
         }
         if width == 0 {
+            self.timed(start, width, advance, true, false);
             return Ok(Vec::new());
         }
         if optical > 0 {
@@ -796,6 +930,13 @@ impl Gpu {
             crate::electric::composite(sample.electric, width, &core, rgba);
             bytes.truncate(len);
         }
+        self.timed(
+            start,
+            width,
+            advance,
+            true,
+            mode == Mode::Solver && !advance,
+        );
         Ok(bytes)
     }
     fn read_map(&self, buffer: &Buffer, transfer: u64) -> Result<Vec<u8>, String> {

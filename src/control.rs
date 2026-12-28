@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
+mod cache_api;
+mod candidates;
 mod commands;
+mod creative;
 mod graphics;
+mod history;
+mod library;
+mod motion;
+mod queue;
 mod reference_api;
 pub(crate) mod shp;
 mod spec;
+pub(crate) mod storage;
 mod studio_api;
 mod transport;
+#[cfg(test)]
+pub(crate) mod v3_test;
+mod vision;
 use crate::{
     gpu::Gpu,
     mesh::Mesh,
@@ -84,6 +95,7 @@ struct Core {
     ro: bool,
     source: Source,
     gate: Mutex<()>,
+    history: Mutex<history::Journal>,
     log: Mutex<VecDeque<String>>,
     gpu: crate::gpu::Shared,
     job: Mutex<Value>,
@@ -125,6 +137,7 @@ impl Host {
             ro,
             source,
             gate: Mutex::new(()),
+            history: Default::default(),
             log: Default::default(),
             gpu,
             job: Mutex::new(json!({"job":0,"state":"idle"})),
@@ -301,48 +314,22 @@ impl Host {
                 return reply(json!({"presets":project::PRESETS,
                 "examples":crate::gallery::ITEMS.map(|e|json!({"id":e.id,"title":e.title,"features":e.note,"focus":e.focus,"layer":e.layer}))}));
             }
-            "workspace_list" => {
-                let mut names = Vec::new();
-                for item in fs::read_dir(&self.0.root).map_err(err)?.flatten() {
-                    if !item.file_type().is_ok_and(|t| t.is_file()) {
-                        continue;
-                    }
-                    let path = item.path();
-                    let ext = path
-                        .extension()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_ascii_lowercase();
-                    if matches!(
-                        ext.as_str(),
-                        "json"
-                            | "obj"
-                            | "glb"
-                            | "abc"
-                            | "png"
-                            | "webp"
-                            | "jpg"
-                            | "jpeg"
-                            | "gif"
-                            | "pal"
-                            | "shp"
-                            | "apng"
-                            | "vdb"
-                    ) {
-                        names.push(item.file_name().to_string_lossy().to_string());
-                        if names.len() > 500 {
-                            break;
-                        }
-                    }
-                }
-                let more = names.len() > 500;
-                names.truncate(500);
-                names.sort();
-                return reply(json!({"files":names,"truncated":more}));
-            }
+            "workspace_list" => return storage::workspace_list(self, a),
             "session_info" => {
+                let ro = self.0.ro;
+                let job = self.0.job.lock().unwrap();
                 return reply(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"read_only":self.0.ro,"live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap()}),
+                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"2.0","read_only":ro,
+                    "live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap(),
+                    "tools":spec::tool_count(ro),"job":{"job":job["job"],"state":job["state"],"task":job["task"],"progress":job["progress"]},
+                    "workspace":"relative paths, zero-based inclusive frame intervals, new output names",
+                    "workflows":if ro{json!(["project_get","parameter_list","module_search","preview_animation","reference_profile","analyze_quality","scene_preview","review_get","export_validate"])}
+                    else{json!(["project_snapshot → project_patch → project_diff → project_restore",
+                        "module_search → module_preview → module_insert","creative_info → semantic_set / procedural_check → procedural_apply",
+                        "reference_profile → optimize_parameters → render_status",
+                        "generate_variants → review_get → review_submit → refine_candidate → candidate_apply",
+                        "render_estimate → render_queue → queue_status → render_resume",
+                        "preview_animation → analyze_quality → scene_preview → project_save → render_animation → export_validate"])}}),
                 );
             }
             "render_status" | "render_cancel" => {
@@ -363,7 +350,62 @@ impl Host {
             .try_lock()
             .map_err(|_| "Busy, retry after current operation")?;
         let before = self.view()?;
+        let editing = history::is_edit(n) && a["dry_run"] != true;
+        let guarded = a["if_revision"].as_str();
+        let revision = if editing || guarded.is_some() || n == "project_get" {
+            storage::fingerprint(&before.p)?
+        } else {
+            String::new()
+        };
+        if guarded.is_some_and(|id| id != revision) {
+            return Err(format!(
+                "Stale project revision. Current {revision}. Read project_get and reconcile changes."
+            ));
+        }
         let mut v = before.clone();
+        let (mut out, image) = self.execute(n, a, &mut v)?;
+        if n == "project_get" {
+            out["revision"] = json!(revision);
+            out["change_number"] = json!(self.0.history.lock().unwrap().number);
+        } else if editing {
+            let historic = matches!(n, "undo" | "redo");
+            let mut after = if historic {
+                String::new()
+            } else {
+                storage::fingerprint(&v.p)?
+            };
+            self.commit(before, v, n)?;
+            if historic {
+                after = storage::fingerprint(&self.view()?.p)?;
+            }
+            let mut journal = self.0.history.lock().unwrap();
+            if after != revision {
+                journal.record(n, &revision, &after, a);
+            }
+            out["revision"] = json!(after);
+            out["change_number"] = json!(journal.number);
+        }
+        Ok((out, image))
+    }
+
+    // Apply to a private view. A transaction can execute many allowed edits
+    // without exposing intermediate states to the live editor or undo stack.
+    fn execute(&self, n: &str, a: &Value, v: &mut View) -> Res<Response> {
+        if history::TOOLS.iter().any(|t| t.0 == n) {
+            return history::dispatch(self, n, a, v);
+        }
+        if candidates::TOOLS.iter().any(|t| t.0 == n) {
+            return candidates::dispatch(self, n, a, v);
+        }
+        if library::TOOLS.iter().any(|t| t.0 == n) {
+            return library::dispatch(self, n, a, v);
+        }
+        if queue::TOOLS.iter().any(|t| t.0 == n) {
+            return queue::dispatch(self, n, a, &v.p);
+        }
+        if motion::TOOLS.iter().any(|t| t.0 == n) {
+            return motion::dispatch(self, n, a, &v.p);
+        }
         let p = &mut v.p;
         let f = int(a, "frame", v.frame);
         if !matches!(n, "timeline_set" | "keyframe_set" | "keyframe_delete") && f >= p.frames {
@@ -375,7 +417,18 @@ impl Host {
             p.stack.unlocked(0)?;
         }
         match n {
-            "render_queue" | "render_vdb" | "render_tracks" => return self.render(n, a, p.clone()),
+            _ if vision::TOOLS.iter().any(|t| t.0 == n) => {
+                return vision::dispatch(self, n, a, p, f);
+            }
+            _ if cache_api::TOOLS.iter().any(|t| t.0 == n) => {
+                return cache_api::dispatch(self, n, a, p, f);
+            }
+            _ if creative::TOOLS.iter().any(|t| t.0 == n) => {
+                (out, png) = creative::dispatch(self, n, a, p, f)?;
+                v.frame = v.frame.clamp(p.first, p.last);
+            }
+            "render_queue" => return queue::dispatch(self, n, a, p),
+            "render_vdb" | "render_tracks" => return self.render(n, a, p.clone()),
             _ if studio_api::TOOLS.iter().any(|t| t.0 == n) => {
                 (out, png) = self.studio(n, a, p, f)?;
                 if matches!(n, "layer_list" | "layer_get" | "preview_variants") {
@@ -391,6 +444,22 @@ impl Host {
                 v.frame = v.frame.clamp(p.first, p.last);
             }
             "project_get" => {
+                if a["compact"] == true {
+                    let stack = studio_api::summary(p);
+                    let counts = spec::PARAMS
+                        .iter()
+                        .zip(&p.curves)
+                        .filter(|(_, t)| !t.keys().is_empty())
+                        .map(|(k, t)| (k.to_string(), t.keys().len()))
+                        .collect::<std::collections::BTreeMap<_, _>>();
+                    return reply(
+                        json!({"frame":v.frame,"preset_name":project::PRESETS[p.preset],
+                        "project":{"preset":p.preset,"frames":p.frames,"first":p.first,"last":p.last,"fps":p.fps,"grid":p.grid,
+                            "size":p.size,"seed":p.seed,"faces":p.scene.faces,"view":p.scene.view,"mesh_count":p.scene.all().count(),
+                            "curve_key_counts":counts,"layers":stack["layers"],"graph_enabled":p.stack.graph.enabled,
+                            "visible":p.visible()}}),
+                    );
+                }
                 let slots=p.scene.all().enumerate().map(|(i,c)|json!({"slot":i,"name":c.mesh.name,"enabled":c.enabled,"role":c.role,"base":c.base,"keys":c.keys})).collect::<Vec<_>>();
                 p.scene.others.clear();
                 let mesh = p.scene.collider.take().map(|c| {
@@ -429,22 +498,26 @@ impl Host {
                 );
             }
             "parameter_list" => {
-                return reply(spec::parameters(studio_api::effect_mut(
-                    p,
-                    field(a, "layer", 0)?,
-                )?));
+                let mut fields =
+                    spec::parameters(studio_api::effect_mut(p, field(a, "layer", 0)?)?);
+                let names: Vec<String> = field(a, "names", vec![])?;
+                if let Some(k) = names.iter().find(|k| fields.get(*k).is_none()) {
+                    return Err(format!("Unknown parameter {k}"));
+                }
+                let prefix = a["prefix"].as_str().unwrap_or_default();
+                fields.as_object_mut().unwrap().retain(|k, v| {
+                    k.starts_with(prefix)
+                        && (names.is_empty() || names.contains(k))
+                        && (a["changed"] != true || v["value"] != v["default"])
+                });
+                return reply(fields);
             }
             "project_save" => {
-                use std::io::Write;
                 let dest = self.path(a, true, &["json"])?;
-                let data = serde_json::to_vec(p).map_err(err)?;
-                if data.len() > 268435456 {
-                    return Err("Project exceeds 256 MiB".into());
-                }
-                fs::File::create_new(&dest)
-                    .and_then(|mut w| w.write_all(&data))
-                    .map_err(err)?;
-                return reply(json!({"saved":a["path"],"bytes":data.len()}));
+                let bytes = storage::new_json(&dest, p)?;
+                return reply(
+                    json!({"saved":a["path"],"bytes":bytes,"revision":storage::fingerprint(p)?}),
+                );
             }
             "project_create" => {
                 if let Some(id) = a["example"].as_str() {
@@ -627,7 +700,6 @@ impl Host {
                 }
             }
         }
-        self.commit(before, v, n)?;
         Ok((out, png))
     }
 }

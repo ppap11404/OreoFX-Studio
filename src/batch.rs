@@ -170,6 +170,26 @@ pub fn render(
     format: Format,
     progress: impl FnMut(usize, usize) -> bool,
 ) -> Result<(PathBuf, bool)> {
+    render_with(
+        gpu,
+        p,
+        folder,
+        label,
+        format,
+        progress,
+        &mut |q, i, w, active| gpu.frame_checked(q, i, w, active),
+    )
+}
+
+pub(crate) fn render_with(
+    gpu: &Gpu,
+    p: &Project,
+    folder: &Path,
+    label: &str,
+    format: Format,
+    progress: impl FnMut(usize, usize) -> bool,
+    frame: &mut output::FrameReader<'_>,
+) -> Result<(PathBuf, bool)> {
     if !p.valid() || !p.visible() {
         return Err("请检查工程参数，并开启至少一个可见图层".into());
     }
@@ -186,7 +206,7 @@ pub fn render(
             Format::Animation => "animation.png".to_owned(),
         }
     });
-    match output::render(gpu, p, &dest, format, progress) {
+    match output::render_with(gpu, p, &dest, format, progress, frame) {
         Ok(clipped) => Ok((dest, clipped)),
         Err(e) => {
             // output::render cleans up its own partial files. Remove the

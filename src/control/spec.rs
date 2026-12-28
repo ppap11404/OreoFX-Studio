@@ -269,7 +269,13 @@ fn schema(t: &str) -> Value {
         "s" => json!({"type":"string","minLength":1}),
         "b" => json!({"type":"boolean"}),
         "obj" => json!({"type":"object"}),
+        "objects" => json!({"type":"array","items":schema("obj"),"minItems":1,"maxItems":128}),
+        "strings" => json!({"type":"array","items":schema("s"),"minItems":1,"maxItems":128}),
+        "numbers" => json!({"type":"array","items":schema("n"),"minItems":1,"maxItems":128}),
         "handles" => json!({"type":"array","items":schema("n"),"minItems":4,"maxItems":4}),
+        "rgb" => {
+            json!({"type":"array","items":{"type":"integer","minimum":0,"maximum":255},"minItems":3,"maxItems":3})
+        }
         "xyz" => json!({"type":"array","items":schema("n"),"minItems":3,"maxItems":3}),
         "frames" => json!({"type":"array","items":schema("i"),"minItems":1,"maxItems":32}),
         "keys" => {
@@ -310,8 +316,8 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "project_get",
         true,
-        "Read current project, named curves, mesh clips and playhead without geometry.",
-        "",
+        "Read current project, revision, named curves, mesh clips and playhead. compact=true returns key counts and layer summaries for large scenes.",
+        "compact:b",
     ),
     (
         "preset_list",
@@ -342,8 +348,8 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "parameter_list",
         true,
-        "Get parameter IDs, Chinese names, ranges, preset defaults and current values, optionally from an effect layer.",
-        "layer:i",
+        "Get parameter IDs, Chinese names, ranges, preset defaults and current values from an effect layer. Filter with names, prefix or changed=true to reduce context.",
+        "layer:i names:strings prefix:s changed:b",
     ),
     (
         "parameter_set",
@@ -427,20 +433,20 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "preview_frame",
         true,
-        "Return one transparent PNG and bounds. Width 64..1024 in multiples of 8. draft uses grid 128.",
-        "frame:i width:i draft:b layer:i",
+        "Return one transparent PNG and bounds. Optional background RGB flattens only the preview. Width 64..1024 in multiples of 8. draft uses grid 128.",
+        "frame:i width:i draft:b layer:i background:rgb",
     ),
     (
         "preview_sheet",
         true,
-        "Return PNG contact sheet and metrics in frame order. Up to 32 frames.",
-        "frames:frames columns:i width:i draft:b layer:i",
+        "Return PNG contact sheet and metrics in frame order. Optional background RGB flattens only the preview. Up to 32 frames.",
+        "frames:frames columns:i width:i draft:b layer:i background:rgb",
     ),
     (
         "preview_directions",
         true,
         "Inspect all directions side by side at one frame, keeping world light fixed.",
-        "directions:dir frame:i columns:i width:i draft:b layer:i",
+        "directions:dir frame:i columns:i width:i draft:b layer:i background:rgb",
     ),
     (
         "analyze_animation",
@@ -499,30 +505,75 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "workspace_list",
         true,
-        "List supported project, reference and mesh filenames in the workspace root (up to 500).",
-        "",
+        "List supported assets and subfolders under a workspace directory. Files are workspace-relative. Page via start, count (1..500) and filter by query.",
+        "directory:s start:i count:i query:s",
     ),
     (
         "session_info",
         true,
-        "Read session mode, permissions, activity and version.",
+        "Read AI interface version, available workflows, progress, workspace policy and recent activity.",
         "",
     ),
 ];
-pub fn tools(ro: bool) -> Vec<Value> {
-    TOOLS.iter().chain(super::reference_api::TOOLS.iter()).chain(super::studio_api::TOOLS.iter()).filter(|(_,r,_,_)|!ro||*r).map(|(n,r,d,args)|json!({"name":n,"description":d,"inputSchema":input(args),"annotations":{"readOnlyHint":r,"destructiveHint":!*r,"openWorldHint":false}})).collect()
+type Entry = (&'static str, bool, &'static str, &'static str);
+
+fn catalog() -> impl Iterator<Item = &'static Entry> {
+    [
+        TOOLS,
+        super::reference_api::TOOLS,
+        super::studio_api::TOOLS,
+        super::history::TOOLS,
+        super::library::TOOLS,
+        super::candidates::TOOLS,
+        super::motion::TOOLS,
+        super::queue::TOOLS,
+        super::creative::TOOLS,
+        super::vision::TOOLS,
+        super::cache_api::TOOLS,
+    ]
+    .into_iter()
+    .flatten()
 }
+
+fn arguments((name, ro, _, fields): &Entry) -> Value {
+    let mut value = input(fields);
+    if !ro
+        && !matches!(
+            *name,
+            "render_cancel" | "experience_write" | "review_submit" | "render_resume"
+        )
+    {
+        value["properties"]["if_revision"] = json!({"type":"string","minLength":1,
+            "description":"Optional project revision from project_get. Reject stale edits before execution."});
+    }
+    value
+}
+
+pub(super) fn tool_count(ro: bool) -> usize {
+    catalog().filter(|(_, r, _, _)| !ro || *r).count()
+}
+pub fn tools(ro: bool) -> Vec<Value> {
+    catalog()
+        .filter(|(_, r, _, _)| !ro || *r)
+        .map(|entry| {
+            let (n, r, d, _) = *entry;
+            let mut schema=arguments(entry);
+            let optional_output=r&&schema["properties"].get("out").is_some();
+            if ro&&optional_output{schema["properties"].as_object_mut().unwrap().remove("out");}
+            let read_only=r&&(!optional_output||ro);
+            let destructive=matches!(n,"experience_write"|"cache_manage"|"render_cancel");
+            json!({"name":n,"description":d,"inputSchema":schema,
+            "annotations":{"readOnlyHint":read_only,"destructiveHint":destructive,"openWorldHint":false}})
+        })
+        .collect()
+}
+
 pub fn validate(n: &str, v: &Value, ro: bool) -> Res<()> {
-    let (_, r, _, args) = TOOLS
-        .iter()
-        .chain(super::reference_api::TOOLS.iter())
-        .chain(super::studio_api::TOOLS.iter())
-        .find(|x| x.0 == n)
-        .ok_or("Unknown tool")?;
-    if ro && !r {
+    let entry = catalog().find(|x| x.0 == n).ok_or("Unknown tool")?;
+    if ro && !entry.1 {
         return Err("Read-only session".into());
     }
-    check(v, &input(args), n)
+    check(v, &arguments(entry), n)
 }
 fn check(v: &Value, s: &Value, k: &str) -> Res<()> {
     let ok = match s["type"].as_str().unwrap() {
