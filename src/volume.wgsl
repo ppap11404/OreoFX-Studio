@@ -6,6 +6,7 @@ struct Settings {
     wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f, vapor:vec4f,
     fuel:vec4f, circulation:vec4f, center:vec4f, breeze:vec4f, axis:vec4f,
     horizontal:vec4f, vertical:vec4f, eye:vec4f, sun:vec4f,
+    solver:vec4f, relief:vec4f,
     jets:array<vec4f,36>, procedural:array<vec4f,PROC_WORDS>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
@@ -35,6 +36,7 @@ struct Settings {
 @group(0) @binding(23) var<storage,read_write> profileOut:array<vec4u>;
 @group(0) @binding(24) var<storage,read_write> coarseFlow:array<vec4f>;
 const N=GRID_SIZE;
+override HIGH_ORDER:bool=false;
 // Read projected velocities in world units per frame. Filter over each
 // coarse cell so individual vortices can entrain particles outside dense smoke.
 @compute @workgroup_size(4,4,4)
@@ -163,6 +165,7 @@ fn roll(q:vec3f)->vec3f{
     return vec3f(dy.z-dz.y,dz.x-dx.z,dx.y-dy.x);
 }
 // PROCEDURAL_VOLUME
+// SOLVER_VOLUME
 @compute @workgroup_size(4,4,4)
 fn advect(@builtin(global_invocation_id) gid:vec3u){
     let ij=vec3i(gid);
@@ -174,36 +177,57 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     let p=uv*2.-1.;
     var vel=vec3f(0);var dye=vec4f(0);
     var path=vec3f(0);var reaction=0.;
+    var deficit=0.;
+    let advanced=HIGH_ORDER;
     let curlPower=shoulder(u.motion.y*u.accents.y,1.8,2.4);
     if t>0.{
         let v0=textureLoad(field,ij,0).xyz;
-        let mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
-        let foot=select(uv-mid*0.5,uv,wallBetween(uv,uv-mid*0.5));
-        vel=textureLoad(transported,ij,0).xyz;
-        dye=textureLoad(predicted,ij,0);
+        var mid=vec3f(0.);
+        var foot=uv;
+        if advanced {
+            foot=trajectory(uv,v0,-0.5);
+            mid=(uv-foot)*2.;
+            let parcel=textureSampleLevel(transported,filt,foot,0.);
+            vel=parcel.xyz;
+            deficit=saturate(parcel.w)*exp(-0.012*u.solver.w);
+            dye=textureSampleLevel(predicted,filt,foot,0.);
+        } else {
+            mid=textureSampleLevel(field,filt,uv-v0*0.25,0.).xyz;
+            foot=select(uv-mid*0.5,uv,wallBetween(uv,uv-mid*0.5));
+            vel=textureLoad(transported,ij,0).xyz;
+            dye=textureLoad(predicted,ij,0);
+        }
         if dye.x>0.001 {
             let prev=textureSampleLevel(history,filt,foot,0.);
             reaction=prev.w*0.73;
             let lo=vec3i(floor(foot*f32(N)-0.5));
             var mn=vec4f(10.);var mx=vec4f(0);
-            var vmin=vel;var vmax=vel;
+            var vmin=select(vel,vec3f(10.),advanced);
+            var vmax=select(vel,vec3f(-10.),advanced);
+            var lowDebt=1.;var highDebt=0.;
             for(var j=0;j<8;j++){
                 let a=lo+vec3i(j&1,(j>>1u)&1,(j>>2u)&1);
                 let val=textureLoad(ink,clamp(a,vec3i(0),vec3i(N-1)),0);
                 mn=min(mn,val);mx=max(mx,val);
-                let flow=v(a);
-                vmin=min(vmin,flow);vmax=max(vmax,flow);
+                let flow=textureLoad(field,clamp(a,vec3i(0),vec3i(N-1)),0);
+                vmin=min(vmin,flow.xyz);vmax=max(vmax,flow.xyz);
+                lowDebt=min(lowDebt,flow.w);highDebt=max(highDebt,flow.w);
             }
-            let forth=textureSampleLevel(field,filt,uv+v0*0.25,0.).xyz;
-            let returned=textureSampleLevel(predicted,filt,uv+forth*0.5,0.);
-            let original=textureLoad(ink,ij,0);
-            let error=original-returned;
-            let limiter=1.-0.58*smoothstep(0.04,0.13,length(v0));
-            dye=clamp(dye+0.46*limiter*error,mn,mx);
-            // Limit the corrected velocity to its departure stencil. This preserves
-            // circulation under the rising caps without overshooting at thin edges.
-            let back=textureSampleLevel(transported,filt,uv+forth*0.5,0.).xyz;
-            vel=clamp(vel+0.39*limiter*(v0-back),vmin,vmax);
+            if advanced {
+                dye=clamp(dye,mn,mx);
+                vel=clamp(vel,vmin,vmax);
+                deficit=clamp(deficit,lowDebt,highDebt);
+            } else {
+                let forth=textureSampleLevel(field,filt,uv+v0*0.25,0.).xyz;
+                let returned=textureSampleLevel(predicted,filt,uv+forth*0.5,0.);
+                let original=textureLoad(ink,ij,0);
+                let error=original-returned;
+                let limiter=1.-0.58*smoothstep(0.04,0.13,length(v0));
+                dye=clamp(dye+0.46*limiter*error,mn,mx);
+                // Limit the corrected velocity to its departure stencil.
+                let back=textureSampleLevel(transported,filt,uv+forth*0.5,0.).xyz;
+                vel=clamp(vel+0.39*limiter*(v0-back),vmin,vmax);
+            }
             // Preserve the material path in a rolling core. Relax it faster
             // on a stretched sheet before the packed history reaches its limit.
             let strain=smoothstep(0.025,0.13,length(vmax-vmin));
@@ -234,6 +258,9 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             let outward=normal/max(0.13,length(normal));
             let slip=cross(cross(outward,thermal/max(0.14,length(thermal))),outward);
             let entrain=min(1.,length(slip)+strain*0.34)*buoyancy;
+            if advanced && u.solver.z>0. {
+                vel+=cascade(uv,domain,outward,small,shear)*curlPower*u.solver.z;
+            }
             vel+=slip*curlPower*(0.0019+0.0028*entrain);
             let cap=vec3f(outward.x*max(0.,outward.y),-0.31*dot(outward.xz,outward.xz),outward.z*max(0.,outward.y));
             vel+=curlPower*0.0032*cap*mixZone;
@@ -241,9 +268,25 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             let hotZone=smoothstep(0.05,0.39,dye.y);
             // A hot shell with access to air burns ahead of sheltered fuel.
             // Exhausted pockets cool slowly and shed dark soot as oxygen drops.
-            let air=clamp(u.circulation.w*(0.71+0.49*exposed+0.18*entrain)/(1.+0.19*max(0.,dye.x-0.65)),0.,1.8);
+            var air=clamp(u.circulation.w*(0.71+0.49*exposed+0.18*entrain)/(1.+0.19*max(0.,dye.x-0.65)),0.,1.8);
             let rate=u.fuel.z*hotZone*(0.043+0.152*exposed+0.057*min(1.,marker));
-            let consume=dye.z*min(0.92,air*rate);
+            var consume=dye.z*min(0.92,air*rate);
+            if advanced {
+                // Deficit=0 means fresh air. Advection transports old exhaust.
+                // Corrugated outer sheets entrain more air than trapped cores.
+                let refill=0.016+0.23*exposed+0.12*entrain+0.16*(highDebt-lowDebt);
+                deficit*=exp(-refill*u.solver.w);
+                let available=u.circulation.w*(1.-deficit);
+                air=min(1.8,available*(0.75+0.54*exposed+0.18*entrain)/(1.+0.16*max(0.,dye.x-0.65)));
+                // Integrate a first-order fuel reaction, limiting by local
+                // oxygen mass even for the largest allowed artist gain.
+                let ignition=smoothstep(0.04,0.52,dye.y+reaction*0.22);
+                let reactionRate=rate*air*(0.84+0.36*ignition);
+                consume=min(available*0.78,dye.z*(1.-exp(-reactionRate)));
+                deficit=saturate(deficit+consume/(0.78*max(0.0001,u.circulation.w)));
+                dye.x+=consume*deficit*0.13;
+                dye.y+=consume*(0.15*ignition+0.24*exposed);
+            }
             let plume=min(0.08,0.019*u.circulation.x*consume);
             vel+=outward*plume*(0.38+shear*0.62);
             dye.x+=consume*max(0.,1.-air)*0.19;
@@ -359,7 +402,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
     let mask=edge(p)*smoothstep(-0.54,-0.39,p.y)*mix(fringe,1.,smoothstep(0.015,0.36,dye.y));
     textureStore(historyOut,ij,vec4f(path,reaction)*mask);
     vel*=min(1.,0.21/max(length(vel),0.0001));
-    textureStore(flowOut,ij,vec4f(slide(ij,vel)*mask,0.));
+    textureStore(flowOut,ij,vec4f(slide(ij,vel)*mask,deficit*mask));
     textureStore(inkOut,ij,dye*mask);
 }
 const X=vec3i(1,0,0);const Y=vec3i(0,1,0);const Z=vec3i(0,0,1);
@@ -386,7 +429,8 @@ fn jacobi(@builtin(global_invocation_id) id:vec3u){
 fn project(@builtin(global_invocation_id) id:vec3u){
     let p=vec3i(id);
     let grad=0.5*vec3f(boundary(p,X)-boundary(p,-X),boundary(p,Y)-boundary(p,-Y),boundary(p,Z)-boundary(p,-Z));
-    textureStore(flowOut,p,vec4f(slide(p,v(p)-grad),0.));
+    let parcel=textureLoad(field,p,0);
+    textureStore(flowOut,p,vec4f(slide(p,parcel.xyz-grad),parcel.w));
 }
 fn sampleInk(p:vec3f)->vec4f{
     let f=textureSampleLevel(ink,filt,p*0.5+0.5,0.);
@@ -486,9 +530,31 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let fading=u.arcOptions.z>0. && clock.y>0.;
     var freeWave=vec4f(0.);
     var waveTransmission=vec2f(1.);
-    var dist=1.72-stepSize*stepOffset;
+    let firstSample=1.72-stepSize*stepOffset;
+    var dist=firstSample;
+    let advanced=HIGH_ORDER;
+    let lattice=advanced && frontCount==0 && u.arcOptions.z<=0. && (u.flame.w>0. || u.ash.w>0.);
+    var cursor=0;
+    var nextBrick=0;
+    var lastSample=-1.72;
+    if lattice {
+        // Intersect the local cube. Keep the original jitter phase even
+        // for axis-parallel cameras and a layer viewed from its back.
+        let denom=select(vec3f(1e-8),eye,abs(eye)>vec3f(1e-8));
+        let a=(-1.-start)/denom;
+        let b=(1.-start)/denom;
+        let hi=max(a,b);
+        let lo=min(a,b);
+        let enter=min(hi.x,min(hi.y,hi.z));
+        lastSample=max(-1.72,max(lo.x,max(lo.y,lo.z)));
+        cursor=max(0,i32(floor((firstSample-max(-1.72,enter))/stepSize)));
+    }
     loop{
-        if dist< -1.72 || (alpha>0.998 && !(fading && frontCount>0 && freeWave.a<0.998)) {break;}
+        if lattice {
+            dist=firstSample-stepSize*f32(cursor);
+            cursor++;
+        }
+        if dist<lastSample || (alpha>0.998 && !(fading && frontCount>0 && freeWave.a<0.998)) {break;}
         let p=start+eye*dist;
         dist-=stepSize;
         if any(abs(p)>vec3f(1.)){continue;}
@@ -537,8 +603,19 @@ fn render(@builtin(global_invocation_id) id:vec3u){
             }
             continue;
         }
+        if lattice && u.relief.z>0. && cursor>=nextBrick {
+            let skip=emptySteps(p,eye,stepSize);
+            if skip>0 {
+                cursor+=skip-1;
+                continue;
+            }
+            nextBrick=cursor-skip;
+        }
         let m=sampleInk(p);
-        if m.x<0.00025 {dist-=min(safeStep,0.008);continue;}
+        if m.x<0.00025 {
+            if !lattice {dist-=min(safeStep,0.008);}
+            continue;
+        }
         let trail=vec2f(m.z-0.32*m.y,m.w-0.48*m.x)*d;
         let carried=trail/(0.16+m.x);
         let flow=textureSampleLevel(history,filt,p*0.5+0.5,0.);
@@ -566,7 +643,10 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let lace=vec4f(0.5)+(grains(laceUV)-0.5)*response.y;
         let cooling=1.-smoothstep(0.06,0.38,m.y+flow.w*0.47);
         let loc=p+(warp*0.091+fold*0.045+(fine*0.025+(micro.xyz-0.5)*0.010)*(1.-0.34*cooling))*d;
-        let s=sampleInk(loc);
+        var s=sampleInk(loc);
+        if advanced && u.relief.y>0. {
+            s=reconstruct(loc,s,footprint);
+        }
         let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.31,0.43,0.19,0.07));
         let turbulence=dot(vec4f(fold.x,fine.x,micro.z-0.5,lace.y-0.5),vec4f(0.33,0.28,0.23,0.16));
         let silkUV=g*8.87+(lace.xyz-0.5)*0.22;
@@ -616,7 +696,22 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         // Integrate incident illumination over a broader spatial scale than
         // the eroded material surface. Tiny folds cast local shade separately.
         let lightingPoint=mix(loc,p+warp*0.055*d,0.51);
-        let lit=shade(lightingPoint,sun,mix(s.x,m.x,0.45));
+        var lit=vec3f(0.);
+        var bounceArc=0.;
+        if advanced {
+            let cache=textureSampleLevel(indirect,filt,lightingPoint*0.5+0.5,0.);
+            let near=sampleInk(lightingPoint+sun*0.024);
+            let penumbra=exp(-u.ash.w*u.pyro.z*near.x*0.41);
+            let direct=cache.x*(0.78+0.22*penumbra);
+            // Forward scattering is strongest for a backlit column.
+            let phase=1.+0.24*u.relief.x*max(0.,dot(-eye,sun));
+            lit=vec3f(direct*phase,cache.y,cache.z*u.axis.w);
+            if arcing {
+                bounceArc=max(0.,textureSampleLevel(indirect,filt,p*0.5+0.5,0.).w);
+            }
+        } else {
+            lit=shade(lightingPoint,sun,mix(s.x,m.x,0.45));
+        }
         let lobe=grains(f+sun*0.034).w;
         let grainside=grains(g+sun*0.032).w;
         let faces=clamp((b.w-lobe)*2.4+(c.w-grainside)*1.15,-0.6,0.6);
@@ -641,7 +736,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let ambient=(sky+0.70*sunlit+0.30*edgeLight)*u.look.x*smokeLight*occlusion;
         let hotSide=(lightBack.y+lightFront.y)*0.5;
         let inner=(0.43*s.y+0.77*lit.z+0.12*hotSide)*heatScale*heatLife;
-        let emberGlow=pow(min(1.,inner),2.34)*0.191*shoulder(u.detail.y,1.6,2.);
+        let emberGlow=pow(min(1.,inner),2.34)*0.191*shoulder(u.detail.y,1.6,2.)*(1.+0.22*u.relief.x);
         let lightTint=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.06,0.81,inner));
         let soot=u.ash.xyz*u.ash.xyz*ambient*ambient+lightTint*lightTint*emberGlow;
         let hot=ramp(heat)*(0.10+shoulder(heat*heat*0.70,1.25,1.12));
@@ -665,6 +760,9 @@ fn render(@builtin(global_invocation_id) id:vec3u){
                 let tint=u.arcTint.rgb*u.arcTint.rgb;
                 let cool=tint+vec3f(0.18*light*light);
                 rgb+=a*(smoke*21./ext)*cool*(light*light*4.2*u.arcTint.w);
+                if bounceArc>0. {
+                    rgb+=a*(smoke*21./ext)*tint*(bounceArc*1.86*u.arcTint.w);
+                }
             }
         }
     }

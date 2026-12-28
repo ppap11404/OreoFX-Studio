@@ -384,6 +384,43 @@ impl Collider {
         self.keys.len() > 1 || self.mesh.clips[self.clip].frames.len() > 1
     }
 }
+/// Uniform surface sampling. Only the current animated mesh sample is held.
+/// Pose changes do not change the area distribution (uniform scale).
+#[derive(Default)]
+pub(crate) struct SurfaceSampler<'a> {
+    last: Option<&'a Geometry>,
+    cdf: Vec<f64>,
+}
+impl<'a> SurfaceSampler<'a> {
+    pub(crate) fn sample(
+        &mut self,
+        geometry: &'a Geometry,
+        mut random: impl FnMut() -> f32,
+    ) -> Option<(usize, [Vec3; 3], Vec3)> {
+        let triangle =
+            |idx: usize| geometry.faces[idx].map(|v| Vec3::from(geometry.vertices[v as usize]));
+        if self.last.is_none_or(|g| !std::ptr::eq(g, geometry)) {
+            self.last = Some(geometry);
+            self.cdf.clear();
+            let mut total = 0.;
+            for i in 0..geometry.faces.len() {
+                let [a, b, c] = triangle(i);
+                total += (b - a).as_dvec3().cross((c - a).as_dvec3()).length();
+                self.cdf.push(total);
+            }
+        }
+        let area = *self.cdf.last()?;
+        if area <= 0. || !area.is_finite() {
+            return None;
+        }
+        let pick = area * f64::from(random());
+        let idx = self.cdf.partition_point(|&area| area <= pick);
+        let a = random().sqrt();
+        let b = random();
+        Some((idx, triangle(idx), Vec3::new(1. - a, a * (1. - b), a * b)))
+    }
+}
+
 /// Packed occupancy, voxel centers at integer coordinates. The first word enables
 /// the shader's fast path for an empty domain.
 pub struct Mask {
@@ -614,5 +651,42 @@ impl Mask {
                 }
             }
         }
+    }
+}
+
+// Segment contact in the mesh occupancy volume, not a visibility ray from
+// the explosion centre. Use the incoming normal if a cell is fully interior.
+impl Mask {
+    pub(crate) fn liquid_contact(&self, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
+        if self.words[0] & 1 == 0 {
+            return None;
+        }
+        let n = self.n as i32;
+        let occupied = |q: glam::IVec3| -> bool {
+            if q.min_element() < 0 || q.max_element() >= n {
+                return false;
+            }
+            self.get((q.x + n * (q.y + n * q.z)) as usize)
+        };
+        let delta = b - a;
+        let steps = (delta.abs().max_element() * self.n as f32)
+            .ceil()
+            .clamp(1., 256.) as usize;
+        for j in 1..=steps {
+            let t = j as f32 / steps as f32;
+            let q = ((a + delta * t + 1.) * (0.5 * n as f32)).floor().as_ivec3();
+            if occupied(q) {
+                let mut normal = Vec3::ZERO;
+                for axis in [glam::IVec3::X, glam::IVec3::Y, glam::IVec3::Z] {
+                    normal += axis.as_vec3()
+                        * ((occupied(q - axis) as i32 - occupied(q + axis) as i32) as f32);
+                }
+                if normal.length_squared() < 0.1 || normal.dot(delta) >= -0.00001 {
+                    normal = -delta;
+                }
+                return Some(((j - 1) as f32 / steps as f32, normal.normalize_or_zero()));
+            }
+        }
+        None
     }
 }

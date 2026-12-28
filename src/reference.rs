@@ -129,7 +129,7 @@ impl Clip {
 }
 
 /// Resample in premultiplied space so transparent RGB cannot bleed into edges.
-fn resize(mut image: RgbaImage, side: u32) -> RgbaImage {
+pub(crate) fn resize(mut image: RgbaImage, side: u32) -> RgbaImage {
     let (w, h) = image.dimensions();
     let longest = w.max(h);
     if longest == side {

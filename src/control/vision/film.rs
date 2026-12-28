@@ -99,9 +99,7 @@ impl Film {
             let count = m.last + 1 - m.first;
             ("direction set", [m.size; 2], count, 0, count - 1, count / 2)
         } else if let Some(set) = &assets {
-            let clip = Clip::load(set.inputs[0].clone(), opts, |_, _| {
-                !h.0.closed.load(Relaxed)
-            })?;
+            let clip = Clip::load(set.inputs[0].clone(), opts, |_, _| h.inspecting())?;
             if a.get("fps").is_none() {
                 times.extend(clip.samples.iter().map(|s| s.duration_ms));
             }
@@ -269,7 +267,7 @@ impl Film {
             }
             Ok(())
         };
-        let active = || !h.0.closed.load(Relaxed);
+        let active = || h.inspecting();
         if let Some(set) = &self.assets {
             for (v, &d) in self.views.iter().enumerate() {
                 let clip = Clip::inspect(

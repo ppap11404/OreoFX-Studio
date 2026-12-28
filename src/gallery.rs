@@ -24,11 +24,14 @@ macro_rules! example {
         }
     };
 }
-pub const ITEMS: [Example; 4] = [
+pub const ITEMS: [Example; 7] = [
     example!("EmberDrift", "多源爆燃", "共享喷流 · 余烬", 14, 0),
     example!("CrownStorm", "雷暴蘑菇云", "白烟 · 云内电弧", 33, 0),
     example!("ChronoGate", "超时空穹顶", "侵蚀遮罩 · 节点", 35, 0),
     example!("Vortex", "离子漩涡", "粒子 · 无缝循环", 9, 4),
+    example!("Splash", "水面爆炸", "水柱 · 水冠 · 回浪", 18, 1),
+    example!("Underwater", "水下爆炸", "气腔 · 上浮 · 破面", 32, 1),
+    example!("Stream", "液体喷射", "变压水束 · 落点", 37, 1),
 ];
 impl Example {
     pub fn project(&self) -> Result<Project, String> {

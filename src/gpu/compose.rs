@@ -250,6 +250,7 @@ impl Gpu {
             stack.active(&l.strip)
                 && match &l.content {
                     Content::Particles(e) => e.occlusion > 0.,
+                    Content::Liquid(_) => true,
                     Content::Effect(e) => {
                         e.shading.show_sparks || e.electric.enabled || e.orb.enabled
                     }
@@ -316,12 +317,16 @@ impl Gpu {
                     Content::Effect(e) => {
                         e.shading.show_fire || e.shading.show_smoke || e.fx.vapor && e.fx.wave
                     }
-                    Content::Particles(_) => false,
+                    Content::Particles(_) | Content::Liquid(_) => false,
                 };
                 if volume != is_volume {
                     continue;
                 }
                 let mut pixels = match &l.content {
+                    Content::Liquid(e) => self
+                        .liquids
+                        .borrow_mut()
+                        .render(e, &camera, s, t, pose, width, &field, active)?,
                     Content::Particles(e) => {
                         let mut pixels = vec![0; size];
                         let mut cam = camera.clone();

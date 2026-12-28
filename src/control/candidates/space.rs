@@ -79,6 +79,7 @@ impl Context {
                     json!({"radius":e.radius,"density":e.density,"heat":e.heat,"fuel":e.fuel,"swirl":e.swirl,"turbulence":e.turbulence,"velocity":e.velocity}),
                     p.layer_source_length(id),
                 ),
+                Content::Liquid(e) => (Value::Null, json!(e), p.layer_source_length(id)),
                 Content::Vdb(_) => (Value::Null, Value::Null, p.layer_source_length(id)),
             }
         };
@@ -175,6 +176,13 @@ impl Context {
                 .ok_or_else(|| format!("Unavailable search axis {name}"))?;
             let jet = self.source.get("velocity").is_some();
             let (lo, hi) = match name {
+                _ if self.source.get("cells").is_some() => {
+                    let (_, _, min, max, _) = crate::liquid::CONTROLS
+                        .iter()
+                        .find(|q| q.0 == name)
+                        .ok_or_else(|| format!("Unsupported liquid axis {name}"))?;
+                    (*min as f64, *max as f64)
+                }
                 "count" => (0., 60000.),
                 "duration" => (0., project::MAX_FRAMES as f64),
                 "life" => (1., 240.),
@@ -223,6 +231,7 @@ fn effect(p: &Project, id: u32) -> Option<&Project> {
 fn source_axis(p: &mut Project, id: u32, k: &str, v: f32) -> Res<()> {
     let l = p.stack.layer_mut(id).ok_or("Unknown source")?;
     match &mut l.content {
+        Content::Liquid(q) => *q.channel(k).ok_or("Unknown liquid axis")? = v,
         Content::Particles(q) => match k {
             "count" => q.count = v as u32,
             "duration" => q.duration = v as u32,
@@ -302,7 +311,17 @@ fn defaults(
         if !layout.is_empty() {
             return layout.into_iter().map(str::to_owned).collect();
         }
-        return if ctx.source.get("velocity").is_some() {
+        return if ctx.source.get("cells").is_some() {
+            vec![
+                "speed",
+                "spread",
+                "turbulence",
+                "tension",
+                "foam",
+                "glint",
+                "mist",
+            ]
+        } else if ctx.source.get("velocity").is_some() {
             vec![
                 "radius",
                 "density",

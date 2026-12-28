@@ -2,11 +2,15 @@
 
 """Run with Python and Pillow after oreofx-studio.exe --test."""
 import json
+import sys
 from pathlib import Path
 from PIL import Image, ImageChops
 
-base = Path("test-output")
-assert json.loads((base / "FX_01.json").read_bytes()) == json.loads(Path("src/orange.json").read_bytes())
+base = Path(sys.argv[1]) if len(sys.argv)>1 else Path("test-output")
+orange = json.loads(Path("src/orange.json").read_bytes())
+orange['curves'].extend([[] for _ in range(97-len(orange['curves']))])
+orange['fluid'].update(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True)
+assert json.loads((base / "FX_01.json").read_bytes()) == orange
 sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
 assert len(list(sequence.glob("*.png"))) == 6
 for k in range(6):
@@ -77,7 +81,7 @@ with Image.open(base / "long.png") as anim, Image.open(base / "rewind.png") as r
     assert anim.getbbox() is None
 print("Late burst and rewind match original 320-frame animation")
 variants = set()
-for n in [128,192,256,320,384]:
+for n in [128,192,256,320,384,512]:
     with Image.open(base/f"grid-{n}.png") as anim:
         assert anim.n_frames == 48 and anim.size == (384,384)
         anim.seek(9)
@@ -85,5 +89,5 @@ for n in [128,192,256,320,384]:
         variants.add(anim.tobytes())
         anim.seek(47)
         assert not anim.getbbox()
-assert len(variants)==5
-print("All five grids produce unique output and exact seek results.")
+assert len(variants)==6
+print("All six grids produce unique output and exact seek results.")

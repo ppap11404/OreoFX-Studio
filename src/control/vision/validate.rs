@@ -122,14 +122,13 @@ fn with_source<T>(
     allow_extra: bool,
     process: impl FnOnce(&mut dyn FnMut(usize) -> Res<Option<RgbaImage>>) -> Res<T>,
 ) -> Res<T> {
-    let closed = &h.0.closed;
     std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::sync_channel(0);
         let worker = s.spawn(move || {
             let result = Clip::inspect(
                 source,
                 opts,
-                |_, _| !closed.load(Relaxed),
+                |_, _| h.inspecting(),
                 |i, _, _, img| {
                     if i >= offset {
                         tx.send(Ok(img.clone()))
@@ -176,7 +175,7 @@ fn with_project<T>(
     }
     let mut lock = h.preview_gpu()?;
     let g = graphics::gpu(&h.0.gpu, &mut lock, p)?;
-    let active = || !h.0.closed.load(Relaxed);
+    let active = || h.inspecting();
     g.prepare(p, offset);
     for i in 0..offset {
         g.frame_checked(p, i, 0, active)?;
@@ -259,7 +258,7 @@ impl Checker<'_> {
         let clip = Clip::inspect(
             input,
             opts,
-            |_, _| !self.h.0.closed.load(Relaxed),
+            |_, _| self.h.inspecting(),
             |i, _, stats, img| {
                 *remaining = remaining
                     .checked_sub(u64::from(img.width()) * u64::from(img.height()))

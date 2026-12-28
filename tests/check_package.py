@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v3.0.0-win64"
+name = "OreoFX-Studio-v4.0.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -39,7 +39,18 @@ for stem, frames, added in (("EmberDrift", 76, 6), ("CrownStorm", 91, 4), ("Chro
     if stem == "ChronoGate":
         assert p["stack"]["graph"]["enabled"]
     assert (root / "Examples" / (stem + ".json")).read_bytes() == (Path("examples") / (stem + ".json")).read_bytes()
-for doc in ("STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB", "CACHE", "CREATIVE", "VISION", "AI"):
+assert not (root / "OreoFX-Game.local.json").exists()
+assert (root / "tools/oreo-game-test/Test-OreoFXWater.ps1").is_file()
+for stem, length in (("Splash",74),("Underwater",85),("Stream",89)):
+    raw=(root/"Examples"/f"{stem}.json").read_bytes()
+    assert raw==(Path("examples")/f"{stem}.json").read_bytes()
+    p=json.loads(raw)
+    assert p["frames"]==length and p["size"]==768 and p["fps"]==30
+    assert "Liquid" in p["stack"]["layers"][0]["content"]
+jet=json.loads((root/"Examples/JetMist.json").read_bytes())
+assert jet["stack"]["events"]["generated"][0]["at"]==21 and jet["size"]==512
+assert jet["stack"]["layers"][0]["content"]["Liquid"]["source"]["mesh"]=="travel.glb"
+for doc in ("STUDIO4", "LIQUID", "FITTING", "GAME_TEST", "SOLVER", "STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB", "CACHE", "CREATIVE", "VISION", "AI"):
     assert (root / "docs" / (doc + ".md")).stat().st_size > 700
 exe = root / "OreoFX-MCP.exe"
 
@@ -52,12 +63,23 @@ def cli(*args):
 config = cli("--config")["mcpServers"]["oreofx"]
 assert Path(config["command"]).samefile(exe)
 assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
-assert len(cli("--tools")) == 91
-assert len(cli("--tools", "--read-only")) == 34
+assert len(cli("--tools")) == 108
+assert len(cli("--tools", "--read-only")) == 41
 for relative in ["Skills/oreofx-studio", "examples/scripts", "examples/Studio3", "MCP/examples"]:
     for item in Path(relative).rglob("*"):
         if item.is_file():
             assert (root / item).read_bytes() == item.read_bytes(), item
+water=cli("--batch", "MCP/examples/studio4.json")
+assert water[4]["total"] == 3
+assert water[7]["plan"]["generated"][0]["at"] == water[6]["samples"][-1]["breakout"]
+assert water[9]["completed"] == 6
+assert water[-1]["complete"] and water[-1]["valid"]
+assert water[-2]["stages"]["validate"]["comparison"]["changed_pixels"] == 0
+sample=root / "MCP/examples/Water-Delivery"
+assert Image.open(sample/"Underwater.png").n_frames==85
+assert Image.open(sample/"Scene.png").n_frames==85
+assert (sample.parent/"Water-Review.png").is_file()
+print("Water, review, linked breakout and verified delivery PASS", flush=True)
 ai = cli("--batch", "MCP/examples/ai.json")
 assert ai[-1]["valid"], ai[-1].get("issues")
 assert ai[-1]["comparison"]["changed_pixels"] == 0
@@ -73,8 +95,19 @@ assert all(v["max_lost_alpha"] == 0 for v in show[-1]["scenes"])
 examples = root / "MCP/examples"
 assert Image.open(examples / "cannon-preview.apng").n_frames == 20
 assert Image.open(examples / "cannon-scene.apng").n_frames == 20
+def canonical_fields(obj):
+    if isinstance(obj, list):
+        return [canonical_fields(x) for x in obj]
+    if not isinstance(obj,dict):
+        return obj
+    if "shading" in obj and isinstance(obj.get("curves"),list):
+        obj["curves"].extend([[] for _ in range(97-len(obj["curves"]))])
+        extras=dict(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True)
+        obj["fluid"]={**extras,**obj["fluid"]}
+    return {key:canonical_fields(value) for key,value in obj.items()}
+
 for p in (root / "Examples/Studio3").glob("*.json"):
-    assert json.loads(p.read_bytes()) == json.loads((examples / (p.stem + "-editable.json")).read_bytes())
+    assert canonical_fields(json.loads(p.read_bytes())) == json.loads((examples / (p.stem + "-editable.json")).read_bytes()),p
 print("Five embedded projects and eight-direction muzzle sequence PASS", flush=True)
 for demo in ("orange", "directions", "shp", "layers"):
     steps = cli("--batch", f"MCP/examples/{demo}.json")
@@ -89,3 +122,4 @@ assert (folder / "smoke-sprite/FX.shp").stat().st_size > 8 + 49 * 24
 print("Archive, hashes, config and examples PASS", flush=True)
 subprocess.run(["node", "tests/mcp.mjs", str(exe)], check=True, timeout=540)
 subprocess.run(["python", "tests/check_shp.py"], check=True, timeout=30)
+subprocess.run(["python", "tests/jet_impact.py", str(exe)], check=True, timeout=300)

@@ -238,6 +238,26 @@ fn timing(
 
 impl Editor {
     pub(in crate::editor) fn studio_properties(&mut self, ui: &mut Ui) {
+        if let Some(hold) = &self.p.stack.hold {
+            let mut release = false;
+            ui.collapsing(format!("已保护 {} 个区域", hold.regions.len()), |ui| {
+                for r in &hold.regions {
+                    let label = match r.channel {
+                        crate::preserve::Channel::Pixels => "完整画面",
+                        crate::preserve::Channel::Alpha => "透明度",
+                        crate::preserve::Channel::Color => "颜色",
+                        crate::preserve::Channel::Smoke => "烟雾",
+                        crate::preserve::Channel::Fire => "亮焰",
+                    };
+                    ui.label(format!("F{}–{}  {label}", r.first, r.last))
+                        .on_hover_text(format!("范围 {:?}  羽化 {:.0}%", r.rect, r.feather * 100.));
+                }
+                release = ui.button("解除区域保护").clicked();
+            });
+            if release {
+                self.p.stack.hold = None;
+            }
+        }
         let id = self.studio.active;
         let output = self.playhead;
         let head = self.p.pose_head(id, output);
@@ -245,7 +265,7 @@ impl Editor {
         let source = self.p.layer_source_length(id);
         let kind = self.p.stack.layer(id).map(|l| &l.content);
         let jet = matches!(kind, Some(Content::Jet(_)));
-        let particle = matches!(kind, Some(Content::Particles(_)));
+        let particle = matches!(kind, Some(Content::Particles(_) | Content::Liquid(_)));
         let Some(strip) = self.p.stack.get(id) else {
             return;
         };
@@ -458,6 +478,19 @@ impl Editor {
                     note(ui, "请在主效果开启流体烟火并关闭解析蘑菇云。");
                 }
             }
+            Some(Content::Liquid(e)) => {
+                if let Some(frame) = crate::liquid::edit(ui, e, local, source, &self.p.scene)
+                    && let Some(at) = self.p.layer_output_head(
+                        self.p.stack.get(id).unwrap(),
+                        source,
+                        frame,
+                        self.playhead,
+                    )
+                {
+                    self.playing = false;
+                    self.seek(at);
+                }
+            }
             Some(Content::Particles(e)) => {
                 if let Some(frame) = crate::particles::edit(ui, e, &mut self.status, local, source)
                     && let Some(at) = self.p.layer_output_head(
@@ -623,6 +656,18 @@ pub(in crate::editor) fn fluid_knobs(
         ($ui:expr,$i:expr,$label:literal,$field:ident,$min:expr,$max:expr) => {
             controls.slider($ui, $i, $label, &mut v.$field, d.$field, $min, $max)
         };
+    }
+    ui.checkbox(&mut v.advanced, "高阶流体求解")
+        .on_hover_text("更少输运耗散，多尺度涡量、氧气消耗和多次光散射。启用后会重新计算。");
+    if v.advanced {
+        ui.collapsing("精度、涡量和散射", |ui| {
+            channel!(ui, 92, "平流修正", transport, 0., 1.);
+            channel!(ui, 93, "涡量级联", cascade, 0., 2.);
+            channel!(ui, 94, "氧气混合", mixing, 0., 2.);
+            channel!(ui, 95, "多次散射", scattering, 0., 2.);
+            channel!(ui, 96, "细节重建", reconstruction, 0., 2.);
+            ui.checkbox(&mut v.sparse, "渲染时跳过空区");
+        });
     }
     ui.collapsing("燃烧、空气与冷却", |ui| {
         channel!(ui, 74, "燃料", fuel, 0., 6.);

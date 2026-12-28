@@ -1,4 +1,4 @@
 interface:
   display_name: "Oreo FX Studio"
-  short_description: "按参考制作特效，比较多个候选并验收透明动画与多面素材"
-  default_prompt: "用 $oreofx-studio 做两版短促的八面炮口火焰，固定光照，检查挂点和淡出，选一版另存工程、透明 APNG 和场景预演。"
+  short_description: "制作水体与烟火特效，按参考调参、审阅并验收透明动画和多面素材"
+  default_prompt: "用 $oreofx-studio 做一套水下爆炸，让白色水雾在气腔破面时喷出，查看两版动态后选片，交付工程和透明 APNG。"

@@ -21,7 +21,7 @@ fn can_vary(p: &Project, only: Option<u32>) -> bool {
                 && match l.content {
                     Content::Jet(_) => primary,
                     Content::Vdb(_) => false,
-                    Content::Effect(_) | Content::Particles(_) => true,
+                    Content::Effect(_) | Content::Particles(_) | Content::Liquid(_) => true,
                 }
         });
     }
@@ -30,7 +30,10 @@ fn can_vary(p: &Project, only: Option<u32>) -> bool {
             || p.stack.layers.iter().any(|l| {
                 !l.strip.locked
                     && p.stack.active(&l.strip)
-                    && matches!(l.content, Content::Effect(_) | Content::Particles(_))
+                    && matches!(
+                        l.content,
+                        Content::Effect(_) | Content::Particles(_) | Content::Liquid(_)
+                    )
             }))
 }
 

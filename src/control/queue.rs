@@ -2,7 +2,7 @@
 //! A queue is an immutable plan plus append-only completion receipts. Failed,
 //! interrupted or edited input is rendered to a fresh path on the next run.
 use super::*;
-mod checkpoint;
+pub(super) mod checkpoint;
 pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "render_resume",
@@ -43,7 +43,7 @@ pub(super) fn launch(
     info["path"] = path.clone();
     info["started_ms"] = json!((storage::stamp() / 1_000_000) as u64);
     h.0.cancel.store(false, Relaxed);
-    let host = h.clone();
+    let host = Host(h.0.clone(), RequestScope::BackgroundJob);
     std::thread::Builder::new()
         .name(format!("oreofx-job-{id}"))
         .spawn(move || {

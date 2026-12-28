@@ -13,10 +13,11 @@ mod film;
 mod manifest;
 mod metrics;
 mod profile;
+pub(super) use profile::describe_with;
 mod quality;
 mod report;
 mod scene;
-mod terrain;
+pub(super) mod terrain;
 #[cfg(test)]
 mod tests;
 mod validate;
@@ -98,7 +99,16 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, p: &Project, f: usize) -> R
 
 /// Caller supplies ascending samples, not necessarily a complete clip.
 pub(super) fn assess(frames: &[(usize, RgbaImage)], looping: bool) -> Res<Value> {
-    let mut scan = report::Scan::new(4);
+    assess_threshold(frames, looping, 4)
+}
+
+/// Fit a draft against the same opacity cutoff used on the reference.
+pub(super) fn assess_threshold(
+    frames: &[(usize, RgbaImage)],
+    looping: bool,
+    threshold: u8,
+) -> Res<Value> {
+    let mut scan = report::Scan::new(threshold);
     for (n, frame) in frames {
         scan.push(*n, frame, None)?;
     }

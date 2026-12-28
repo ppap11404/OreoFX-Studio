@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // npm install --prefix test-output/node-client --ignore-scripts @modelcontextprotocol/sdk@1
+import {runV4} from './mcp_v4.mjs';
 import {runV3} from './mcp_v3.mjs';
 import {Client} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import {StdioClientTransport} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
@@ -18,7 +19,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'3.0.0'});
+client=new Client({name:'OreoFXTests',version:'4.0.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -42,13 +43,13 @@ throw Error('render timeout')
 try{
 const names=await connect(new StdioClientTransport({command:exe,args:['--stdio','--root',root]}));
 const {presets,examples}=await call('preset_list');
-assert.deepEqual(examples.map(e=>e.id),['EmberDrift','CrownStorm','ChronoGate','Vortex']);
+assert.deepEqual(examples.map(e=>e.id),['EmberDrift','CrownStorm','ChronoGate','Vortex','Splash','Underwater','Stream']);
 for(const e of examples){
  const first=await call('project_create',{example:e.id});
  assert.equal(first.frame,e.focus);
  const sample=await call('project_get');
  assert.equal(sample.frame,e.focus);
- assert(sample.project.stack.layers.length>=3);
+ assert(sample.project.stack.layers.length>=(e.id==='Stream'?1:3));
  assert((await call('layer_list')).layers.some(l=>l.id===e.layer));
 }
 await call('project_create',{preset:0,example:'Vortex'},true);
@@ -96,7 +97,8 @@ await call('reference_match',{path:'orb-layers/orb',scale:false,center:false,int
 await call('project_open',{path:'FX_01.json'});
 await call('project_create',{preset:1});
 await call('simulation_set',{grid:128,seed:418});
-assert.equal(Object.keys(await call('parameter_list')).length,107);
+assert.equal(Object.keys(await call('parameter_list')).length,114);
+assert.equal((await call('parameter_list'))['fluid.advanced'].type,'boolean');
 assert.equal((await call('parameter_list'))['shading.mushroom'].type,'boolean');
 assert.equal((await call('parameter_set',{values:{'shading.mist_tail':30}})).frames,126);
 await call('parameter_set',{values:{'shading.mist_tail':20480}},true);
@@ -268,13 +270,16 @@ const batch=await emit('render_queue',{path:'queued',projects:['multi-project.js
 assert.equal(batch.results.length,2);
 for(const r of batch.results)assert(fs.existsSync(path.join(root,'queued',r.path)));
 await runV3({call,emit,root,client,invoked});
-assert.equal(names.length,91);
+await runV4({call,emit,root,client,invoked});
+assert.equal(names.length,108);
 assert.deepEqual(names.filter(k=>!invoked.has(k)),[]);
 }finally{await client?.close()}
 const proc=spawn(exe,['--http','0','--root',root,'--read-only'],{stdio:['ignore','pipe','inherit']});
 try{
 const {url}=JSON.parse((await once(proc.stdout,'data'))[0].toString());
 const names=await connect(new StreamableHTTPClientTransport(new URL(url)));
+assert.equal(names.length,41);
+assert(!names.includes('effect_deliver')&&!names.includes('effect_game_test'));
 assert(!names.includes('project_save'));
 assert((await call('session_info')).read_only);
 await call('parameter_set',{values:{fire:2}},true);

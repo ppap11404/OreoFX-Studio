@@ -288,6 +288,7 @@ impl Jet {
 pub enum Content {
     Effect(Box<Project>),
     Particles(Box<Emitter>),
+    Liquid(Box<crate::liquid::Liquid>),
     // Injectors contribute to the shared base solver, including its persistent velocity.
     Jet(Jet),
     Vdb(Clip),
@@ -310,6 +311,7 @@ impl Layer {
             Content::Jet(j) if j.field.is_some() => "场",
             Content::Jet(_) => "发射",
             Content::Particles(_) => "粒子",
+            Content::Liquid(e) => e.kind.label(),
         }
     }
     pub fn solver(&self) -> bool {
@@ -319,8 +321,9 @@ impl Layer {
         self.strip.id != 0
             && self.strip.valid()
             && match &self.content {
-                Content::Effect(p) => p.stack.simple() && p.scene.empty() && p.valid(),
+                Content::Effect(p) => p.stack.independent_effect() && p.scene.empty() && p.valid(),
                 Content::Particles(e) => e.valid(),
+                Content::Liquid(e) => e.valid(),
                 Content::Jet(j) => j.valid(),
                 Content::Vdb(v) => v.valid(),
             }
@@ -338,8 +341,29 @@ pub struct Stack {
     pub apng_loop: bool,
     pub post: crate::post::Post,
     pub graph: crate::graph::Graph,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<crate::preserve::Hold>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<Box<crate::cues::Recipe>>,
 }
 impl Stack {
+    // An independent solver can take its own animated injectors with it.
+    // Keep the composition graph one level deep, even for imported projects.
+    fn independent_effect(&self) -> bool {
+        self.simple()
+            || (!self.layers.is_empty()
+                && self.layers.len() <= MAX_JETS
+                && self
+                    .layers
+                    .iter()
+                    .all(|l| matches!(l.content, Content::Jet(_)))
+                && *self
+                    == Self {
+                        layers: self.layers.clone(),
+                        apng_loop: self.apng_loop,
+                        ..Self::default()
+                    })
+    }
     pub fn simple(&self) -> bool {
         self.layers.is_empty()
             && *self
@@ -351,6 +375,7 @@ impl Stack {
     pub fn valid(&self) -> bool {
         let mut ids = BTreeSet::new();
         self.layers.len() <= MAX_LAYERS
+            && self.events.as_ref().is_none_or(|q| q.valid())
             && self.base.id == 0
             && self.base.valid()
             && (self.draft == 0 || GRIDS.contains(&self.draft))
@@ -426,7 +451,19 @@ impl Stack {
             .filter(|l| matches!(l.content, Content::Jet(_)))
     }
     pub fn next_id(&self) -> u32 {
-        (1..=u32::MAX).find(|id| self.get(*id).is_none()).unwrap()
+        // A removed source or generated track may still be referenced in
+        // the recipe. Never silently follow a new track with a recycled ID.
+        (1..=u32::MAX)
+            .find(|id| {
+                self.get(*id).is_none()
+                    && self.events.as_ref().is_none_or(|p| {
+                        !p.generated
+                            .iter()
+                            .any(|f| f.layer == *id || f.source == Some(*id))
+                            && !p.events.iter().any(|e| e.layer == Some(*id))
+                    })
+            })
+            .unwrap()
     }
     pub fn insert(&mut self, mut layer: Layer) -> Result<u32, String> {
         let id = self.next_id();
@@ -484,6 +521,8 @@ impl Stack {
             .is_some_and(|l| matches!(l.content, Content::Jet(_)));
         // An isolated layer needs its own source alpha. In particular an
         // Erase mask would otherwise erase an already transparent backdrop.
+        self.hold = None;
+        self.events = None;
         self.get_mut(id).unwrap().blend = Blend::Normal;
         if fire {
             self.base.blend = Blend::Normal;
@@ -502,7 +541,7 @@ impl Stack {
         Ok(())
     }
 }
-pub const KINDS: [(&str, &str); 12] = [
+pub const KINDS: [(&str, &str); 15] = [
     ("volume", "独立烟火"),
     ("jet", "共享发射源"),
     ("smoke", "浓烟"),
@@ -515,6 +554,9 @@ pub const KINDS: [(&str, &str); 12] = [
     ("vapor", "腾空白烟"),
     ("electric", "电流"),
     ("orb", "超时空球"),
+    ("splash", "水面爆炸"),
+    ("underwater", "水下爆炸"),
+    ("water_jet", "液体喷射"),
 ];
 impl Project {
     pub fn solver(&self) -> bool {
@@ -573,6 +615,9 @@ impl Project {
         };
         let content = match kind {
             "jet" => Content::Jet(Jet::default()),
+            "splash" | "underwater" | "water_jet" => Content::Liquid(Box::new(
+                crate::liquid::Liquid::new(crate::liquid::Kind::parse(kind).unwrap()),
+            )),
             "particles" | "flow" | "swirl" | "trail" => Content::Particles(Box::new(match kind {
                 "flow" => Emitter::smoke(),
                 "swirl" => Emitter::swirl(),
@@ -620,7 +665,9 @@ impl Project {
             if !self.stack.active(&l.strip) || !l.strip.covers(t, self.frames) {
                 continue;
             }
-            let Content::Jet(j) = &l.content else { continue };
+            let Content::Jet(j) = &l.content else {
+                continue;
+            };
             if j.field.is_some() {
                 continue;
             }
@@ -694,13 +741,19 @@ impl Project {
             if s.locked {
                 continue;
             }
-            if matches!(layer.content, Content::Particles(_)) && s.source_frames.is_none() {
+            if matches!(layer.content, Content::Particles(_) | Content::Liquid(_))
+                && s.source_frames.is_none()
+            {
                 s.source_frames = Some(s.length(from + 1).max(1));
             }
             if !matches!(layer.content, Content::Jet(_)) {
                 s.speed = (s.speed * ratio).min(10.);
             }
             change(s);
+        }
+        if let Some(mut recipe) = q.stack.events.take() {
+            recipe.retime(self, &q, frame)?;
+            q.stack.events = Some(recipe);
         }
         if !q.valid() {
             return Err("重排后的时间轴超出范围，请减小缩放比例".into());

@@ -3,6 +3,10 @@ mod cache_api;
 mod candidates;
 mod commands;
 mod creative;
+mod delivery;
+mod direction;
+mod fitting;
+mod game_test;
 mod graphics;
 mod history;
 mod library;
@@ -102,9 +106,20 @@ struct Core {
     cancel: AtomicBool,
     closed: AtomicBool,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestScope {
+    Client,
+    BackgroundJob,
+}
 #[derive(Clone)]
-struct Host(Arc<Core>);
+struct Host(Arc<Core>, RequestScope);
 impl Host {
+    // A job shares the client's GPU and workspace. Its cancellation flag must
+    // never terminate a different, synchronous inspector on that connection.
+    fn inspecting(&self) -> bool {
+        !self.0.closed.load(Relaxed)
+            && (self.1 == RequestScope::Client || !self.0.cancel.load(Relaxed))
+    }
     fn new(
         root: &Path,
         ro: bool,
@@ -132,18 +147,21 @@ impl Host {
                 redo: vec![],
             }))),
         };
-        Ok(Self(Arc::new(Core {
-            root: root.canonicalize().map_err(err)?,
-            ro,
-            source,
-            gate: Mutex::new(()),
-            history: Default::default(),
-            log: Default::default(),
-            gpu,
-            job: Mutex::new(json!({"job":0,"state":"idle"})),
-            cancel: false.into(),
-            closed: false.into(),
-        })))
+        Ok(Self(
+            Arc::new(Core {
+                root: root.canonicalize().map_err(err)?,
+                ro,
+                source,
+                gate: Mutex::new(()),
+                history: Default::default(),
+                log: Default::default(),
+                gpu,
+                job: Mutex::new(json!({"job":0,"state":"idle"})),
+                cancel: false.into(),
+                closed: false.into(),
+            }),
+            RequestScope::Client,
+        ))
     }
     fn path(&self, v: &Value, write: bool, ext: &[&str]) -> Res<PathBuf> {
         let path = v["path"].as_str().ok_or("Expected path")?;
@@ -315,16 +333,21 @@ impl Host {
                 "examples":crate::gallery::ITEMS.map(|e|json!({"id":e.id,"title":e.title,"features":e.note,"focus":e.focus,"layer":e.layer}))}));
             }
             "workspace_list" => return storage::workspace_list(self, a),
+            "game_test_info" => return game_test::dispatch(self, n, a),
+            "effect_status" => return delivery::status(self, a),
             "session_info" => {
                 let ro = self.0.ro;
                 let job = self.0.job.lock().unwrap();
                 return reply(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"2.0","read_only":ro,
+                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"3.0","read_only":ro,
                     "live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap(),
                     "tools":spec::tool_count(ro),"job":{"job":job["job"],"state":job["state"],"task":job["task"],"progress":job["progress"]},
                     "workspace":"relative paths, zero-based inclusive frame intervals, new output names",
                     "workflows":if ro{json!(["project_get","parameter_list","module_search","preview_animation","reference_profile","analyze_quality","scene_preview","review_get","export_validate"])}
-                    else{json!(["project_snapshot → project_patch → project_diff → project_restore",
+                    else{json!(["effect_create → event_apply → effect_improve → effect_review → effect_decide → effect_revision",
+                        "reference_decompose → effect_match → effect_combine → effect_revision",
+                        "effect_deliver → render_status → effect_status → effect_game_test",
+                        "project_snapshot → project_patch → project_diff → project_restore",
                         "module_search → module_preview → module_insert","creative_info → semantic_set / procedural_check → procedural_apply",
                         "reference_profile → optimize_parameters → render_status",
                         "generate_variants → review_get → review_submit → refine_candidate → candidate_apply",
@@ -391,6 +414,25 @@ impl Host {
     // Apply to a private view. A transaction can execute many allowed edits
     // without exposing intermediate states to the live editor or undo stack.
     fn execute(&self, n: &str, a: &Value, v: &mut View) -> Res<Response> {
+        if delivery::TOOLS.iter().any(|t| t.0 == n) {
+            return delivery::dispatch(self, n, a, v);
+        }
+        if direction::TOOLS.iter().any(|t| t.0 == n) {
+            return direction::dispatch(self, n, a, v);
+        }
+        if n == "effect_game_test" {
+            return game_test::dispatch(self, n, a);
+        }
+        if fitting::TOOLS.iter().any(|t| t.0 == n) {
+            let r = fitting::dispatch(self, n, a, &mut v.p, v.frame)?;
+            if n == "effect_match" {
+                if !v.p.valid() {
+                    return Err("Invalid fitted project".into());
+                }
+                v.frame = int(&r.0, "focus_frame", v.frame).clamp(v.p.first, v.p.last);
+            }
+            return Ok(r);
+        }
         if history::TOOLS.iter().any(|t| t.0 == n) {
             return history::dispatch(self, n, a, v);
         }

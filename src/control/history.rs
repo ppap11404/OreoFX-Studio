@@ -45,6 +45,11 @@ pub(super) fn is_edit(n: &str) -> bool {
                 | "redo"
                 | "simulation_reset"
                 | "reference_match"
+                | "effect_match"
+                | "effect_create"
+                | "effect_revision"
+                | "effect_combine"
+                | "event_apply"
                 | "auto_fit"
                 | "project_restore"
                 | "project_patch"
@@ -279,6 +284,12 @@ fn describe(p: &Project) -> Res<Value> {
     result["scene_id"] = json!(fingerprint(&p.scene)?);
     result["post"] = json!(p.stack.post);
     result["graph"] = json!(p.stack.graph);
+    if let Some(q) = &p.stack.events {
+        result["events"] = json!(q);
+    }
+    if let Some(h) = &p.stack.hold {
+        result["held"] = json!({"baseline":fingerprint(&*h.baseline)?,"regions":h.regions});
+    }
     result["playback"] = json!({"backwards":p.stack.backwards,"loop_blend":p.stack.loop_blend,
         "draft":p.stack.draft,"apng_loop":p.stack.apng_loop});
     result["order"] = json!(p.stack.iter().map(|s| s.id).collect::<Vec<_>>());

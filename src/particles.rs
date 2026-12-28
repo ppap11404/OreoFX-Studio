@@ -391,3 +391,50 @@ impl Style {
 
 #[cfg(test)]
 mod tests;
+
+/// First actual contact of an independently simulated debris emitter. Read
+/// exactly the same world positions, velocities and bounce plane as draw().
+pub(crate) fn ground_contact(
+    e: &Emitter,
+    p: &crate::project::Project,
+    s: &crate::layers::Strip,
+    active: &mut dyn FnMut() -> bool,
+) -> Result<(usize, [f32; 3]), String> {
+    if e.flow != 0. || e.bounce <= 0. {
+        return Err(
+            "Ground trigger needs a ballistic emitter with bounce and no gas advection".into(),
+        );
+    }
+    let mut camera = p.clone();
+    camera.seed = s.seed;
+    camera.frames = p.layer_source_length(s.id);
+    let field = crate::field::Field::default();
+    let limit = s.last(p.frames);
+    for at in s.start..=limit {
+        if !active() {
+            return Err("Cancelled".into());
+        }
+        let i = s.source_time(at, camera.frames);
+        let timeline = automation::Timeline::new(e, i, camera.frames);
+        let mut hit = None;
+        motion::visit(
+            e,
+            &camera,
+            i,
+            s.start,
+            s.pose_at(s.local(at)).particle_model(),
+            &field,
+            &timeline,
+            timeline.births(),
+            |d| {
+                if let Some(point) = d.path.last().filter(|p| p.y <= -0.384999) {
+                    hit.get_or_insert(point.to_array());
+                }
+            },
+        );
+        if let Some(pos) = hit {
+            return Ok((at, pos));
+        }
+    }
+    Err("No debris hit the ground inside the layer duration".into())
+}

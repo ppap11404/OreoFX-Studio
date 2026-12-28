@@ -8,6 +8,59 @@ mod catalog;
 mod experience;
 mod insert;
 
+pub(super) fn combine_part(
+    mut scene: Project,
+    ids: Vec<u32>,
+    title: String,
+    a: &Value,
+    v: &mut View,
+) -> Res<Value> {
+    let focus = scene.first;
+    // A shared injector is solver input, not a separate image. Keep it in
+    // the source clock and never leak it into the destination's base solver.
+    let mut jets = Vec::new();
+    if ids.contains(&0) {
+        for l in scene.stack.injectors() {
+            if ids.contains(&l.strip.id) {
+                return Err(
+                    "Choose the base alone. Its active injectors are included automatically."
+                        .into(),
+                );
+            }
+            if scene.stack.active(&l.strip) {
+                let mut input = l.clone();
+                input.strip.solo = false;
+                jets.push(input);
+            }
+        }
+        scene
+            .stack
+            .layers
+            .retain(|l| !matches!(l.content, Content::Jet(_)));
+    }
+    let pack = Pack::build(
+        "project".into(),
+        title,
+        vec![],
+        String::new(),
+        scene,
+        ids,
+        focus,
+        false,
+    )?;
+    let mut result = insert::apply(pack, a, v)?.0;
+    if !jets.is_empty() {
+        let id: u32 = read(&result["remap"]["0"])?;
+        let l = v.p.stack.layer_mut(id).ok_or("Missing imported solver")?;
+        let Content::Effect(effect) = &mut l.content else {
+            return Err("Expected an independent solver".into());
+        };
+        result["embedded_injectors"] = json!(jets.len());
+        effect.stack.layers = jets;
+    }
+    Ok(result)
+}
+
 pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "module_search",
@@ -148,6 +201,18 @@ impl Pack {
             }
             scene.stack.layers.retain(|l| layers.contains(&l.strip.id));
             for layer in &scene.stack.layers {
+                if let Content::Liquid(e) = &layer.content
+                    && (e.source.is_some()
+                        || e.collision
+                            && scene
+                                .scene
+                                .enabled()
+                                .any(|c| c.role != crate::mesh::Role::Emit))
+                {
+                    return Err(
+                        "Save the whole scene to keep liquid mesh sources and collisions".into(),
+                    );
+                }
                 if let Content::Particles(emitter) = &layer.content {
                     if emitter.shape == crate::particles::Shape::Mesh {
                         return Err("Save the whole scene to keep the particle emitter mesh".into());
@@ -175,6 +240,8 @@ impl Pack {
             scene.scene.collider = None;
             scene.scene.others.clear();
             scene.stack.graph = Default::default();
+            scene.stack.hold = None;
+            scene.stack.events = None;
             scene.stack.post = Default::default();
             scene.stack.backwards = false;
             scene.stack.loop_blend = 0;

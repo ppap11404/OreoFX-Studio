@@ -11,7 +11,13 @@ type Res<T> = Result<T, String>;
 pub(crate) const SCHEMA: &str = "OreoFX.gallery.1";
 pub(crate) const FILE: &str = "gallery.json";
 pub(crate) const ACTIONS: [&str; 5] = ["select", "keep", "reject", "adjust", "note"];
-pub(crate) const ADJUSTMENTS: [(&str, &str); 10] = [
+pub(crate) const ADJUSTMENTS: [(&str, &str); 16] = [
+    ("more_foam", "泡沫更多"),
+    ("less_foam", "泡沫更少"),
+    ("more_spray", "水滴更碎"),
+    ("less_spray", "水流更连贯"),
+    ("more_ripples", "加强涟漪"),
+    ("less_ripples", "减弱涟漪"),
     ("more_smoke", "烟更浓"),
     ("less_smoke", "烟更薄"),
     ("brighter", "更亮"),

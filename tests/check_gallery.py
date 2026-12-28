@@ -13,6 +13,9 @@ GALLERY = {
     "CrownStorm": (768, 91, 33),
     "ChronoGate": (768, 85, 35),
     "Vortex": (512, 72, 9),
+    "Splash": (768, 74, 18),
+    "Underwater": (768, 85, 32),
+    "Stream": (768, 89, 37),
 }
 
 

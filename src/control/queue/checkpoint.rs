@@ -6,14 +6,14 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 
 const MAGIC: &[u8] = b"OreoFX/3 RGBA\0";
-pub(super) struct Cache {
+pub(in crate::control) struct Cache {
     root: Option<PathBuf>,
     source: String,
     reused: usize,
     owned: Vec<PathBuf>,
 }
 impl Cache {
-    pub(super) fn new(
+    pub(in crate::control) fn new(
         h: &Host,
         folder: &Path,
         index: usize,
@@ -37,10 +37,10 @@ impl Cache {
             owned: vec![],
         })
     }
-    pub(super) fn reused(&self) -> usize {
+    pub(in crate::control) fn reused(&self) -> usize {
         self.reused
     }
-    pub(super) fn clean(self) {
+    pub(in crate::control) fn clean(self) {
         // Only remove files that this run wrote or read and verified.
         for file in self.owned {
             let _ = fs::remove_file(file);
@@ -49,7 +49,7 @@ impl Cache {
             let _ = fs::remove_dir(root);
         }
     }
-    pub(super) fn read(
+    pub(in crate::control) fn read(
         &mut self,
         gpu: &Gpu,
         p: &Project,
@@ -139,7 +139,7 @@ fn load(file: &Path, w: u32, key: &str) -> Res<Vec<u8>> {
 
 // The receipt covers each file, its relative name and length, even for a
 // multi-direction sequence. Never follow links when validating old output.
-pub(super) fn digest(path: &Path, mut active: impl FnMut() -> bool) -> Res<String> {
+pub(in crate::control) fn digest(path: &Path, mut active: impl FnMut() -> bool) -> Res<String> {
     fn visit(
         path: &Path,
         root: &Path,

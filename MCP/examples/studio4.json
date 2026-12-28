@@ -1,0 +1,131 @@
+[
+  {
+    "name": "session_info",
+    "arguments": {}
+  },
+  {
+    "name": "project_get",
+    "arguments": {
+      "compact": true
+    }
+  },
+  {
+    "name": "parameter_list",
+    "arguments": {
+      "names": [
+        "seed",
+        "shading.sun",
+        "fluid.transport"
+      ]
+    }
+  },
+  {
+    "name": "effect_info",
+    "arguments": {
+      "min_interface": "3.0"
+    }
+  },
+  {
+    "name": "module_search",
+    "arguments": {
+      "tags": [
+        "studio4"
+      ]
+    }
+  },
+  {
+    "name": "effect_create",
+    "arguments": {
+      "family": "underwater",
+      "seed": 712693,
+      "size": 256
+    }
+  },
+  {
+    "name": "liquid_info",
+    "arguments": {
+      "layer": 1,
+      "frames": [
+        0,
+        8,
+        14,
+        22,
+        32,
+        44,
+        76,
+        84
+      ]
+    }
+  },
+  {
+    "name": "event_apply",
+    "arguments": {
+      "template": "breach",
+      "layer": 1
+    }
+  },
+  {
+    "name": "event_inspect",
+    "arguments": {}
+  },
+  {
+    "name": "effect_improve",
+    "arguments": {
+      "path": "Water-Choices",
+      "layer": 1,
+      "count": 3,
+      "rounds": 2,
+      "width": 128,
+      "samples": 7,
+      "keep": 2,
+      "terrains": [
+        "water",
+        "night"
+      ],
+      "continuous": true,
+      "bounds": {
+        "glint": [
+          0.86,
+          1.5
+        ],
+        "foam": [
+          0.5,
+          1.3
+        ]
+      }
+    }
+  },
+  {
+    "name": "effect_review",
+    "arguments": {
+      "path": "Water-Choices",
+      "samples": 5
+    },
+    "out": "Water-Review.png"
+  },
+  {
+    "name": "effect_deliver",
+    "arguments": {
+      "path": "Water-Delivery",
+      "name": "Underwater",
+      "scene": {
+        "width": 280,
+        "height": 238,
+        "scale": 0.7,
+        "columns": 2,
+        "backgrounds": [
+          "water",
+          "night"
+        ]
+      },
+      "compare": true
+    }
+  },
+  {
+    "name": "effect_status",
+    "arguments": {
+      "path": "Water-Delivery",
+      "verify": true
+    }
+  }
+]

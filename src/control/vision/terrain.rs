@@ -125,7 +125,7 @@ fn dirt(p: Pt, kind: &str) -> Rgb {
     }
 }
 
-pub(super) fn ground(
+pub(in crate::control) fn ground(
     kind: &str,
     w: u32,
     h: u32,

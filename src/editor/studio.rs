@@ -13,6 +13,7 @@ use std::sync::{
     mpsc::{self, Receiver},
 };
 
+mod events;
 mod inspector;
 mod tracks;
 pub(super) use inspector::fluid_knobs;
@@ -37,6 +38,7 @@ pub(super) struct Tools {
     pub(super) only: bool,
     pub(super) post: bool,
     pub(super) examples: bool,
+    pub(super) water: bool,
     // Opt-in lives only in this editor and is never restored with a project.
     pub(super) reuse_scene: bool,
     follow_list: Option<(u32, usize, usize)>,
@@ -46,6 +48,7 @@ pub(super) struct Tools {
     cursor_import: bool,
     import: Option<Import>,
     change_length: Option<usize>,
+    events: events::Panel,
     drag: Option<tracks::Drag>,
     zoom: f32,
     scroll: usize,
@@ -53,6 +56,9 @@ pub(super) struct Tools {
     pub(super) view: usize,
 }
 impl Tools {
+    pub(super) fn show_events(&mut self) {
+        self.events.open = true;
+    }
     pub(super) fn cancel_drag(&mut self) {
         self.drag = None;
     }
@@ -60,6 +66,15 @@ impl Tools {
         let show = !p.stack.layers.is_empty() || std::env::args().any(|v| v == "--layers");
         Self {
             layers: show,
+            active: if p.stack.base.enabled {
+                0
+            } else {
+                p.stack
+                    .layers
+                    .iter()
+                    .find(|l| l.strip.enabled)
+                    .map_or(0, |l| l.strip.id)
+            },
             tracks: show,
             zoom: 1.,
             ..Self::default()
@@ -159,6 +174,11 @@ impl Editor {
     fn add_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("＋ 添加", |ui| {
             ui.set_min_width(155.);
+            if ui.button("事件联动…").clicked() {
+                self.studio.show_events();
+                ui.close();
+            }
+            ui.separator();
             ui.menu_button("独立效果", |ui| {
                 for (idx, name) in PRESETS.iter().enumerate() {
                     if ui.button(*name).clicked() {
@@ -169,7 +189,7 @@ impl Editor {
                 }
             });
             for (k, (kind, label)) in KINDS.iter().enumerate().skip(1) {
-                if k == 4 || k == 8 {
+                if k == 4 || k == 8 || k == 12 {
                     ui.separator();
                 }
                 let b = ui.button(*label);
@@ -216,13 +236,14 @@ impl Editor {
             self.studio.follow_list = None;
             self.preset_header(ui);
             ScrollArea::vertical()
-                .id_salt(("presets-scroll", self.studio.examples))
+                .id_salt(("presets-scroll", self.studio.examples, self.studio.water))
                 .show(ui, |ui| self.presets(ui));
             return;
         }
         ui.add_space(3.);
         ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding.x = 4.;
+            ui.spacing_mut().button_padding.x = 2.;
+            ui.spacing_mut().item_spacing.x = 3.;
             if ui
                 .small_button("全显")
                 .on_hover_text("启用所有层并退出独显")
@@ -240,6 +261,13 @@ impl Editor {
                 for l in &mut self.p.stack.layers {
                     l.strip.solo = false;
                 }
+            }
+            if ui
+                .small_button("事件")
+                .on_hover_text("编排事件，自动计算破面和撞击时刻")
+                .clicked()
+            {
+                self.studio.show_events();
             }
             if ui.small_button("轨道").clicked() {
                 self.curve.open = false;
@@ -504,6 +532,7 @@ impl Editor {
     }
     pub(super) fn studio_windows(&mut self, ctx: &Context) {
         use std::sync::mpsc::TryRecvError;
+        self.events_window(ctx);
         if self.studio.vdb_settings {
             Window::new("OpenVDB 环境")
                 .open(&mut self.studio.vdb_settings)

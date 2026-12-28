@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     field::Field,
-    mesh::{Geometry, ORIGIN},
+    mesh::{ORIGIN, SurfaceSampler as Surface},
     project::Project,
 };
 use glam::{Mat4, Vec3};
@@ -33,39 +33,6 @@ impl Stream {
         let d = self.direction(y);
         let tangent = normal.any_orthonormal_vector();
         normal * y + tangent * d.x + normal.cross(tangent) * d.z
-    }
-}
-
-/// Uniform surface sampling. Only the current animated mesh sample is held.
-/// Pose changes do not change the area distribution (uniform scale).
-#[derive(Default)]
-struct Surface<'a> {
-    last: Option<&'a Geometry>,
-    cdf: Vec<f64>,
-}
-impl<'a> Surface<'a> {
-    fn sample(&mut self, geometry: &'a Geometry, rng: &mut Stream) -> Option<([Vec3; 3], Vec3)> {
-        let triangle =
-            |idx: usize| geometry.faces[idx].map(|v| Vec3::from(geometry.vertices[v as usize]));
-        if self.last.is_none_or(|g| !std::ptr::eq(g, geometry)) {
-            self.last = Some(geometry);
-            self.cdf.clear();
-            let mut total = 0.;
-            for i in 0..geometry.faces.len() {
-                let [a, b, c] = triangle(i);
-                total += (b - a).as_dvec3().cross((c - a).as_dvec3()).length();
-                self.cdf.push(total);
-            }
-        }
-        let area = *self.cdf.last()?;
-        if area <= 0. || !area.is_finite() {
-            return None;
-        }
-        let pick = area * f64::from(rng.next());
-        let idx = self.cdf.partition_point(|&area| area <= pick);
-        let a = rng.next().sqrt();
-        let b = rng.next();
-        Some((triangle(idx), Vec3::new(1. - a, a * (1. - b), a * b)))
     }
 }
 
@@ -154,7 +121,7 @@ fn spawn<'a>(
                 return None;
             }
             let data = object.geometry(b.first, camera.fps);
-            let (face, t) = surface.sample(data, rng)?;
+            let (_, face, t) = surface.sample(data, || rng.next())?;
             let transform = pose.transform();
             let [a, v, c] = face.map(|vertex| transform(vertex.to_array()) - Vec3::from(ORIGIN));
             let n = (v - a).cross(c - a).try_normalize()?;

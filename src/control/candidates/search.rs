@@ -115,7 +115,11 @@ impl Plan {
             version: env!("CARGO_PKG_VERSION").into(),
             run: storage::fresh_id("gallery"),
             title,
-            task: n.to_owned(),
+            task: if a.get("visual").is_some() {
+                "effect_improve".into()
+            } else {
+                n.to_owned()
+            },
             state: "running".into(),
             base_revision,
             fps: p.fps,
@@ -132,7 +136,7 @@ impl Plan {
                 "space":space.description(),"objective":objective.brief(),"origin":ancestry,"grid":p.grid,"size":p.size,
                 "poster":a["poster"],"target":a["targets"],"constraints":a["constraints"],"looping":looping,"count":count,"rounds":rounds,
                 "verify":verify,"continuous":continuous,"measure_layer":isolate,"keep":keep,"draft":draft,"budget_seconds":budget,"direction":p.scene.view,
-                "note":"Sampled review. Check final exports and all directions separately."
+                "visual":a["visual"],"note":"Review the sampled images and check full exports separately."
             }),
             message: "准备渲染".into(),
             elapsed_ms: 0,
@@ -248,12 +252,26 @@ impl Plan {
                         } else {
                             self.count + slot + attempt
                         };
-                        let Ok((q, values)) = self
+                        let Ok((mut q, values)) = self
                             .space
                             .propose(&self.base, parent, round, index, seed_index)
                         else {
                             continue;
                         };
+                        // If a variation changes a trigger source, re-evaluate its
+                        // dependents. Never overwrite tracks the artist adjusted.
+                        if let Some(mut events) = q.stack.events.as_deref().cloned() {
+                            let id =
+                                self.group.brief["visual"]["layer"].as_u64().unwrap_or(0) as u32;
+                            if events.generated.iter().any(|g| g.source == Some(id))
+                                && events.modified(&q).is_empty()
+                                && events
+                                    .bake(&mut q, false, false, &mut || queue::active(h))
+                                    .is_err()
+                            {
+                                continue;
+                            }
+                        }
                         let mark = storage::fingerprint(&q)?;
                         if !seen.contains(&mark) {
                             picked = Some((q, values));
@@ -292,6 +310,17 @@ impl Plan {
                 .fold(best, f64::max);
             self.group.trend.push(best);
             self.group.publish(dir)?;
+            if self.group.brief["visual"]["stop_score"]
+                .as_f64()
+                .is_some_and(|s| best >= s)
+                && self
+                    .group
+                    .cards
+                    .iter()
+                    .any(|c| c.passed && c.stats["all_met"] == true)
+            {
+                break;
+            }
         }
         if self.group.cards.len() == 1 && self.count > 1 {
             return Err("No distinct valid variants. Check the selected parameters, their bounds and any locks.".into());
@@ -361,9 +390,10 @@ impl Plan {
                 (frames, report)
             };
         drop(slot);
-        let grade = self
+        let mut grade = self
             .objective
             .grade(&report, &c.values, self.space.within(&c.values));
+        visual::inspect(&g.brief["visual"], &frames, &mut grade, &mut report)?;
         let poster = int(&g.brief, "poster", poster_frame(&report, g.frames[0]));
         let hero = &frames
             .iter()

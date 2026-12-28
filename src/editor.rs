@@ -448,6 +448,14 @@ impl Editor {
                 me.studio.layers = false;
                 me.studio.examples = true;
             }
+            if has("--water") {
+                me.studio.layers = false;
+                me.studio.examples = true;
+                me.studio.water = true;
+            }
+            if has("--events") {
+                me.studio.show_events();
+            }
             if has("--post") {
                 me.studio.post = true;
             }
@@ -713,6 +721,12 @@ impl Editor {
             self.status = format!("已打开工程  {}", file.display());
         } else {
             self.studio.examples = true;
+            self.studio.water = self
+                .p
+                .stack
+                .layers
+                .iter()
+                .any(|l| matches!(&l.content, crate::layers::Content::Liquid(_)));
             self.focus_layer(layer);
             self.seek(focus);
             self.status = "已打开分层示例副本  ·  Ctrl + S 另存工程，T 展开或收起轨道".into();
@@ -776,7 +790,7 @@ impl Editor {
                     .selected_text(format!("模拟 {}³", self.p.grid))
                     .show_ui(ui, |ui| {
                         for (grid, name) in
-                            GRIDS.into_iter().zip(["草稿", "标准", "精细", "超精细", "高精度"])
+                            GRIDS.into_iter().zip(["草稿", "标准", "精细", "超精细", "高精度", "极高显存"])
                         {
                             if ui
                                 .selectable_value(
@@ -1710,10 +1724,22 @@ impl Editor {
                 ui.label(RichText::new("OREO").size(21.).strong());
                 ui.label(RichText::new("FX").size(21.).color(HOT).strong());
                 if ui.available_width() > 1000. {
-                    ui.label(RichText::new("STUDIO   /   3.0.0").size(13.).color(MUTED));
+                    ui.label(
+                        RichText::new(concat!("STUDIO   /   ", env!("CARGO_PKG_VERSION")))
+                            .size(13.)
+                            .color(MUTED),
+                    );
                     ui.add_space(18.);
                 } else {
-                    ui.label(RichText::new("3.0").size(13.).color(MUTED));
+                    ui.label(
+                        RichText::new(concat!(
+                            env!("CARGO_PKG_VERSION_MAJOR"),
+                            ".",
+                            env!("CARGO_PKG_VERSION_MINOR")
+                        ))
+                        .size(13.)
+                        .color(MUTED),
+                    );
                     ui.add_space(4.);
                 }
                 if self.review.open {
@@ -1861,6 +1887,14 @@ impl Editor {
                 .resizable(false)
                 .frame(frame())
                 .show(root, |ui| {
+                    // Keep an oversized value or long asset name in one row
+                    // from moving the entire inspector under the canvas.
+                    let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    let mut body = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(area)
+                            .layout(Layout::top_down(Align::Min)),
+                    );
                     ScrollArea::vertical()
                         .id_salt((
                             "props-scroll",
@@ -1868,7 +1902,7 @@ impl Editor {
                             self.studio.active,
                             self.studio.view,
                         ))
-                        .show(ui, |ui| {
+                        .show(&mut body, |ui| {
                             ui.push_id(("properties", self.studio.active), |ui| {
                                 self.studio_properties(ui)
                             });
@@ -2610,6 +2644,68 @@ mod gallery_test {
                     && visible.iter().any(|r| r.center().y > 385.),
                 "layer {id} {label} missing from a compact list {visible:?}"
             );
+        }
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn liquid_inspector_fits_both_sides_of_a_compact_window() {
+        let ctx = Context::default();
+        let mut editor = Editor::new(
+            &ctx,
+            None,
+            crate::liquid::project("jet", 489).unwrap(),
+            None,
+        );
+        for name in ["splash", "underwater", "jet"] {
+            let p = crate::liquid::project(name, 489).unwrap();
+            editor.replace_project(p, None, 8, 1);
+            editor.studio.layers = true;
+            editor.focus_layer(1);
+            for (w, h) in [(980., 600.), (1280., 850.)] {
+                let mut text = Vec::new();
+                for _ in 0..3 {
+                    let raw = RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                        ..Default::default()
+                    };
+                    let pass = ctx.run_ui(raw, |ui| editor.layout(ui));
+                    text.clear();
+                    for it in pass.shapes {
+                        if let epaint::Shape::Text(t) = it.shape {
+                            let r = Rect::from_min_size(t.pos, t.galley.size());
+                            if it.clip_rect.contains(r.center()) {
+                                text.push((t.galley.text().to_owned(), r));
+                            }
+                        }
+                    }
+                }
+                for (key, lo, hi) in [
+                    ("轨道", 0., 192.),
+                    ("事件", 0., 192.),
+                    ("内容", w - 316., w),
+                    ("后期", w - 316., w),
+                    ("复位", 192., w - 316.),
+                ] {
+                    let matches: Vec<_> = text.iter().filter(|(s, _)| s == key).collect();
+                    assert!(
+                        matches
+                            .iter()
+                            .any(|(_, r)| r.left() >= lo - 1. && r.right() <= hi + 1.),
+                        "{name} at {w}: {key} {matches:?}"
+                    );
+                }
+                if h > 700. {
+                    assert!(
+                        text.iter()
+                            .any(|(s, r)| s == "喷出速度" && r.left() > w - 316.)
+                    );
+                    for (s, r) in &text {
+                        if s == "↺" && r.center().x > w - 316. {
+                            assert!(r.right() < w - 2., "{name}: {r:?}")
+                        }
+                    }
+                }
+            }
         }
     }
     #[test]

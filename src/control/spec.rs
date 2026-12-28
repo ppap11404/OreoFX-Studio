@@ -93,8 +93,13 @@ pub const PARAMS: [&str; crate::animation::NAMES.len()] = [
     "fluid.bounce",
     "fluid.penumbra",
     "fluid.oxygen",
+    "fluid.transport",
+    "fluid.cascade",
+    "fluid.mixing",
+    "fluid.scattering",
+    "fluid.reconstruction",
 ];
-pub const EXTRA: [&str; 15] = [
+pub const EXTRA: [&str; 17] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -110,6 +115,8 @@ pub const EXTRA: [&str; 15] = [
     "fx.vapor",
     "orb.enabled",
     "fluid.jets_only",
+    "fluid.advanced",
+    "fluid.sparse",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -213,6 +220,11 @@ pub fn parameters(p: &Project) -> Value {
         (0., 5.),
         (0., 4.),
         (0., 5.),
+        (0., 1.),
+        (0., 2.),
+        (0., 2.),
+        (0., 2.),
+        (0., 2.),
     ];
     let more: [&str; EXTRA.len()] = [
         "随机种子",
@@ -230,6 +242,8 @@ pub fn parameters(p: &Project) -> Value {
         "白烟冲击波",
         "启用穹顶",
         "只用共享发射源",
+        "高级流体求解",
+        "跳过空区",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
@@ -258,7 +272,7 @@ pub fn parameters(p: &Project) -> Value {
             .get(i)
             .copied()
             .unwrap_or_else(|| more[i - PARAMS.len()]);
-        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1"|"fluid.jets_only")}});
+        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1"|"fluid.jets_only"|"fluid.advanced")}});
     }
     map
 }
@@ -530,6 +544,10 @@ fn catalog() -> impl Iterator<Item = &'static Entry> {
         super::creative::TOOLS,
         super::vision::TOOLS,
         super::cache_api::TOOLS,
+        super::fitting::TOOLS,
+        super::direction::TOOLS,
+        super::delivery::TOOLS,
+        super::game_test::TOOLS,
     ]
     .into_iter()
     .flatten()

@@ -120,7 +120,10 @@ pub(super) fn apply(pack: Pack, a: &Value, v: &mut View) -> Res<Response> {
         strip.solo = false;
         strip.enabled = true;
         if strip.source_frames.is_none()
-            && matches!(&layer.content, Content::Jet(_) | Content::Particles(_))
+            && matches!(
+                &layer.content,
+                Content::Jet(_) | Content::Particles(_) | Content::Liquid(_)
+            )
         {
             strip.source_frames = Some(scene.layer_source_length(old_id))
         }

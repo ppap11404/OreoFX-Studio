@@ -11,6 +11,7 @@ mod control;
 pub use control::cli;
 mod animation;
 mod batch;
+mod cues;
 mod editor;
 mod electric;
 mod field;
@@ -21,11 +22,13 @@ mod graph;
 mod ground;
 mod icon;
 mod layers;
+mod liquid;
 mod mesh;
 mod orb;
 mod output;
 mod particles;
 mod post;
+mod preserve;
 mod procedural;
 mod project;
 mod reference;
@@ -127,7 +130,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  3.0.0",
+        "Oreo FX Studio  ·  4.0.0",
         opts,
         Box::new(move |cc| {
             let mut app = editor::Editor::launch(&cc.egui_ctx, shot, explicit);

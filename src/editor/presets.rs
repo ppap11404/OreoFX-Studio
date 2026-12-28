@@ -44,9 +44,24 @@ impl Editor {
     pub(super) fn preset_header(&mut self, ui: &mut Ui) {
         ui.add_space(5.);
         ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding = vec2(7., 3.);
-            ui.selectable_value(&mut self.studio.examples, false, "主效果");
-            ui.selectable_value(&mut self.studio.examples, true, "分层示例");
+            ui.spacing_mut().button_padding = vec2(5., 3.);
+            ui.spacing_mut().item_spacing.x = 4.;
+            for (text, examples, water) in [
+                ("主效果", false, false),
+                ("分层", true, false),
+                ("液体", true, true),
+            ] {
+                if ui
+                    .selectable_label(
+                        self.studio.examples == examples && self.studio.water == water,
+                        text,
+                    )
+                    .clicked()
+                {
+                    self.studio.examples = examples;
+                    self.studio.water = water;
+                }
+            }
         });
         if self.studio.examples || self.p.stack.base.locked {
             return;
@@ -146,6 +161,9 @@ impl Editor {
     pub(super) fn presets(&mut self, ui: &mut Ui) {
         if self.studio.examples {
             for (index, e) in crate::gallery::ITEMS.iter().enumerate() {
+                if matches!(e.id, "Splash" | "Underwater" | "Stream") != self.studio.water {
+                    continue;
+                }
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 77.), Sense::click());
                 let pen = ui.painter_at(r);

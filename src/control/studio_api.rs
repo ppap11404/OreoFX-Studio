@@ -24,7 +24,7 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "layer_add",
         false,
-        "Append a layer. Volume accepts preset index 0..6. Optional strip object holds name, timing and pose. Optional values are emitter properties, jet controls or named effect parameters. Returns its stable ID.",
+        "Append a layer. Volume accepts preset index 0..6. Optional strip object holds name, timing and pose. Optional values are emitter properties, jet controls, liquid controls (splash, underwater, water_jet), or named effect parameters. Returns its stable ID.",
         "kind:kind! preset:i strip:obj values:obj",
     ),
     (
@@ -122,7 +122,7 @@ pub(super) fn summary(p: &Project) -> Value {
     let st = &p.stack;
     let layers=st.iter().enumerate().map(|(pos,s)|{
         let (kind,desc)=st.layer(s.id).map_or(("base","主效果"),|l|{
-            let k=match &l.content{Content::Particles(_)=>"particles",Content::Jet(_)=>"jet",Content::Effect(_)=>"effect",Content::Vdb(_)=>"vdb"};
+            let k=match &l.content{Content::Liquid(_)=>"liquid",Content::Particles(_)=>"particles",Content::Jet(_)=>"jet",Content::Effect(_)=>"effect",Content::Vdb(_)=>"vdb"};
             (k,l.kind())
         });
         json!({"index":pos,"id":s.id,"name":s.name,"kind":kind,"description":desc,
@@ -131,7 +131,7 @@ pub(super) fn summary(p: &Project) -> Value {
           "blend":s.blend,"speed":s.speed,"reverse":s.reverse,"repeat":s.repeat,"key_count":s.keys.len(),"seed":if s.id==0{p.seed}else{s.seed}})
     }).collect::<Vec<_>>();
     json!({"layers":layers,"limit":crate::layers::MAX_LAYERS,"draft_grid":st.draft,"backwards":st.backwards,
-      "loop_blend":st.loop_blend,"apng_loop":st.apng_loop,"post":st.post,"graph":st.graph,
+      "loop_blend":st.loop_blend,"apng_loop":st.apng_loop,"post":st.post,"graph":st.graph,"events":st.events.as_ref().map(|r|&r.generated),"held":st.hold.as_ref().map(|s|&s.regions),
       "add_kinds":crate::layers::KINDS.map(|(k,_)|k)})
 }
 fn patch<T: serde::Serialize + serde::de::DeserializeOwned>(
@@ -174,6 +174,12 @@ pub(super) fn detail(p: &Project, id: u32) -> Res<Value> {
             Content::Vdb(v) => {
                 info["kind"] = json!("vdb");
                 info["volume"] = json!({"name":v.name,"grid":v.grid,"frames":v.len(),"bytes":v.encoded_size(),"studio":v.native()});
+                e = None;
+            }
+            Content::Liquid(l) => {
+                info["kind"] = json!("liquid");
+                info["values"] = json!(l);
+                info["controls"]=json!(crate::liquid::CONTROLS.iter().map(|(key,title,lo,hi,physics)|json!({"name":key,"label":title,"min":lo,"max":hi,"physics":physics})).collect::<Vec<_>>());
                 e = None;
             }
             Content::Particles(em) => {
@@ -298,6 +304,14 @@ fn update(p: &mut Project, id: u32, a: &Value) -> Res<()> {
             if has_values {
                 patch_effect(e, v)?;
                 l.strip.seed = e.seed;
+            }
+        }
+        Content::Liquid(e) => {
+            if let Some(n) = frames {
+                l.strip.source_frames = Some(n);
+            }
+            if has_values {
+                patch(e.as_mut(), v)?;
             }
         }
         Content::Particles(e) => {

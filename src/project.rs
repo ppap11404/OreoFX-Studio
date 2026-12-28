@@ -5,9 +5,13 @@ use serde::{Deserialize, Serialize};
 
 pub const BRANCHES: usize = 28;
 pub const STAGE_WORDS: usize = 1 + 3 * BRANCHES;
-pub const UNIFORM_WORDS: usize =
-    15 + 3 * STAGE_WORDS + 9 + 3 * crate::layers::MAX_JETS + crate::procedural::WORDS;
-pub const GRIDS: [u32; 5] = [128, 192, 256, 320, 384];
+pub const UNIFORM_WORDS: usize = 15
+    + 3 * STAGE_WORDS
+    + 9
+    + 3 * crate::layers::MAX_JETS
+    + crate::procedural::WORDS
+    + crate::fluid::SOLVER_WORDS;
+pub const GRIDS: [u32; 6] = [128, 192, 256, 320, 384, 512];
 pub const DEFAULT_GRID: u32 = 256;
 fn legacy_grid() -> u32 {
     192
@@ -114,7 +118,7 @@ pub struct Project {
     pub electric: crate::electric::Electric,
     #[serde(default)]
     pub orb: crate::orb::Orb,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::animation::read_tracks")]
     pub curves: Curves,
     #[serde(default)]
     pub shading: Shading,
@@ -383,6 +387,15 @@ impl Project {
     }
     pub fn resize(&mut self, n: usize) {
         let n = n.clamp(8, MAX_FRAMES);
+        if let Some(hold) = &mut self.stack.hold {
+            hold.regions.retain(|r| r.first < n);
+            for r in &mut hold.regions {
+                r.last = r.last.min(n - 1);
+            }
+            if hold.regions.is_empty() {
+                self.stack.hold = None;
+            }
+        }
         if self.last == self.frames - 1 || self.last >= n {
             self.last = n - 1;
         }
@@ -437,6 +450,11 @@ impl Project {
     pub fn valid(&self) -> bool {
         self.version == 8
             && self.stack.valid()
+            && self
+                .stack
+                .hold
+                .as_ref()
+                .is_none_or(|h| h.valid(self.frames))
             && self.stack.loop_blend <= self.frames / 2
             && self.fluid.valid()
             && self.pan.abs() <= 2.5

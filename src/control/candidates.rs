@@ -9,11 +9,30 @@ mod compare;
 mod search;
 mod space;
 mod targets;
+mod visual;
 
 macro_rules! search_fields {
     ($extra:literal)=>{concat!("path:s! title:s count:i rounds:i keep:i verify:i seed:i strength:n vary_seed:b style:s layer:i bounds:obj locks:strings targets:obj constraints:obj reference:s features:strings reference_scale:n reference_clock:s palette:s sequence:b frames:frames samples:i poster:i width:i draft:b looping:b continuous:b measure_layer:b budget_seconds:n ",$extra)}
 }
 pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
+    (
+        "effect_improve",
+        false,
+        "Run an autonomous multi-round visual search on the current project or from a reviewed candidate. Scores continuity and readability on simulated terrains. Accepts terrain names water, snow, night, grass, city or sand. Includes the original and reports failures. Poll render_status, then call effect_review and view its image. The project stays unchanged.",
+        search_fields!("from:s id:s tags:strings terrains:strings min_visibility:n stop_score:n"),
+    ),
+    (
+        "effect_review",
+        true,
+        "Compare baseline and alternatives at matching times on actual-size simulated terrain thumbnails. Returns image, visual metrics, diagnostic reasons and a proposed follow-up. The caller makes artistic judgments. Supply ids or use ranked choices. animation=true for GIF motion or add format=apng for lossless animation.",
+        "path:s! ids:strings terrains:strings animation:b format:s samples:i image:b",
+    ),
+    (
+        "effect_decide",
+        false,
+        "Record the visual reviewer's accept, reject, keep or revise decision, reason and adjustment tags. Include observed concerns and frame numbers. Returns a guarded next action. Never replaces the open project.",
+        "path:s! id:s! decision:s! reason:s! tags:strings against:s next:s",
+    ),
     (
         "generate_variants",
         false,
@@ -89,6 +108,9 @@ fn feedback(p: &mut Project, a: &Value, tags: &[String]) -> Res<()> {
     let mut speed = 1.;
     let mut light = 1.;
     for tag in tags {
+        if visual::liquid_adjust(p, id, tag)? {
+            continue;
+        }
         match tag.as_str() {
             "more_smoke" => values["smoke_weight"] = json!(0.23),
             "less_smoke" => values["smoke_weight"] = json!(-0.23),
@@ -127,6 +149,17 @@ fn feedback(p: &mut Project, a: &Value, tags: &[String]) -> Res<()> {
 
 pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Response> {
     match n {
+        "effect_improve" => {
+            let args = visual::setup(h, v, a)?;
+            let n = if args.get("from").is_some() {
+                "refine_candidate"
+            } else {
+                "generate_variants"
+            };
+            dispatch(h, n, &args, v)
+        }
+        "effect_review" => visual::review(h, a),
+        "effect_decide" => visual::decide(h, a),
         "generate_variants" | "optimize_parameters" | "refine_candidate" => {
             let mut base_revision = storage::fingerprint(&v.p)?;
             let mut ancestry = Value::Null;

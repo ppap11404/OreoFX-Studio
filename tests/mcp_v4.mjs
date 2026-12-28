@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive the same public interface a remote artist uses. The live Oreo probe
+// is opt-in and runs separately in the fixed, muted Solo installation.
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import path from 'node:path';
+
+export async function runV4({call,emit,client,invoked,root}) {
+    const session=await call('session_info');
+    assert.equal(session.version,'4.0.0');
+    assert.equal(session.ai_interface,'3.0');
+    await call('project_get',{compact:true});
+    const schema=await call('parameter_list',{names:['seed','shading.sun','fluid.transport']});
+    assert(JSON.stringify(schema).includes('fluid.transport'));
+    const info=await call('effect_info',{min_interface:'3.0'});
+    assert(info.limits.grids.includes(512));
+    await call('effect_info',{min_interface:'3.1'},true);
+    for (const mesh of ['wall.obj','travel.glb','deform.abc']) {
+        await call('effect_create',{family:'jet',size:256,seed:2025});
+        await call('mesh_import',{path:mesh,role:'Emit'});
+        await call('mesh_transform',{scale:0.12,offset:[-0.52,0.24,0]});
+        await call('layer_update',{id:1,values:{source:{mesh,normals:false,inherit:0.35}}});
+        const check=await call('liquid_info',{frames:[0,4,10,16]});
+        assert(check.mesh_source.ready);
+        assert(check.samples.every(x=>x.particles>20 && x.height>0 && Number.isFinite(x.height)));
+        await call('preview_sheet',{frames:[0,4,10,16],width:128},false,'nozzle-'+mesh.split('.')[1]);
+        await call('mesh_set_role',{role:'Solid'});
+        const dry=await call('liquid_info',{frames:[0,4]});
+        assert(!dry.mesh_source.ready && dry.samples.every(x=>x.particles===0));
+        await call('mesh_remove');
+    }
+    await call('effect_create',{family:'underwater',size:256,seed:712693});
+    const water=await call('liquid_info',{frames:[0,8,20,36,84]});
+    assert.equal(water.samples.length,5);
+    assert(Number.isInteger(water.samples[4].breakout));
+    const plan=await call('event_apply',{template:'breach',layer:1});
+    assert.equal(plan.plan.generated[0].at,water.samples[4].breakout);
+    assert.deepEqual((await call('event_inspect')).modified,[]);
+    const state=await call('project_get',{compact:true});
+    const ids=plan.plan.generated.map(t=>t.layer);
+    const dry=await call('event_apply',{power:0.65,dry_run:true});
+    assert.deepEqual(dry.plan.generated.map(t=>t.layer),ids);
+    await call('event_apply',{events:[{id:'a',after:'b'},{id:'b',after:'a'}]},true);
+    await call('effect_revision',{operations:[{name:'parameter_set',arguments:{values:{'shading.sun':9}}}],locks:['sun']},true);
+    assert.equal((await call('project_get',{compact:true})).revision,state.revision);
+    const region={first:2,last:4,rect:[0.25,0.32,0.45,0.42]};
+    const edit={operations:[{name:'layer_update',arguments:{id:1,values:{bubbles:0.2,opacity:0.45}}}],
+        regions:[region],locks:['timing','camera','sun','curves'],if_revision:state.revision};
+    await call('effect_revision',{...edit,policy:'verify'},true);
+    const revision=await call('effect_revision',{...edit,checks:[{...region,width:128}]});
+    assert.equal(revision.checks[0].max_error,0);
+    await call('effect_revision',{...edit,dry_run:true},true);
+    await call('project_save',{path:'v4-hold.json'});
+    await call('effect_revision',{release:true});
+    assert.equal((await call('undo')).revision,revision.revision);
+    await call('project_open',{path:'v4-hold.json'});
+    assert.equal((await call('project_get')).revision,revision.revision);
+    await call('effect_create',{family:'jet',size:256,seed:9});
+    await call('effect_combine',{parts:[{path:'v4-hold.json',layers:[1],position:[0.1,0,0],scale:0.67}]});
+    assert.equal((await call('layer_list')).layers.length,3);
+    await call('undo');
+    const original=await call('project_get',{compact:true});
+    const options={path:'water-choice',layer:1,count:3,rounds:2,width:96,samples:6,keep:2,terrains:['water','night'],continuous:true,bounds:{glint:[0.7,1.5],foam:[0.5,1]}};
+    const g=await emit('effect_improve',options);
+    assert.equal(g.completed,6);
+    const ids2=[...new Set(['v001',...g.top])];
+    const sheet=await call('effect_review',{path:g.path,ids:ids2,samples:4},false,'water-view');
+    assert.equal(sheet.observations[0].measurements.diagnosed_frames,89);
+    assert(sheet.observations.every(c=>c.measurements.visual.levels.length===2));
+    const gif=await client.callTool({name:'effect_review',arguments:{path:g.path,animation:true,ids:[g.top[0]]}});
+    const bytes=Buffer.from(gif.content.find(b=>b.type==='image').data,'base64');
+    assert.equal(bytes.toString('ascii',0,4),'GIF8');
+    const apng=await client.callTool({name:'effect_review',arguments:{path:g.path,animation:true,ids:[g.top[0]],format:'apng'}});
+    const clip=Buffer.from(apng.content.find(c=>c.type==='image').data,'base64');
+    assert(clip.includes(Buffer.from('acTL'))&&clip.includes(Buffer.from('fdAT')));
+    await call('effect_review',{path:g.path,animation:true,format:'video'},true);
+    const choice=await call('effect_decide',{path:g.path,id:g.top[0],decision:'revise',reason:'F40 加强落水点的泡沫',tags:['more_foam']});
+    assert.deepEqual(choice.next.arguments.tags,['more_foam']);
+    await emit('effect_improve',{...choice.next.arguments,count:2,rounds:1,width:96,continuous:false});
+    assert.equal((await call('effect_status',{path:g.path})).feedback[0].id,g.top[0]);
+    assert.equal((await call('project_get',{compact:true})).revision,original.revision);
+    const d=await emit('effect_deliver',{path:'water-final',name:'Stream',compare:true,shp:true,scene:{width:240,height:216,scale:0.72,backgrounds:['water']}});
+    assert(d.valid,JSON.stringify(d.stages));
+    assert.equal(d.stages.validate.comparison.changed_pixels,0);
+    assert.equal(fs.statSync(path.join(root,'water-final',d.files.shp,'FX.pal')).size,768);
+    const complete=await call('effect_status',{path:d.path,verify:true});
+    assert(complete.valid&&complete.complete);
+    const rerun=await emit('effect_resume',{path:d.path});
+    assert.equal(rerun.reused.length,5);
+    const file=path.join(root,d.path,d.files.scene);
+    fs.appendFileSync(file,'altered');
+    assert.deepEqual((await call('effect_status',{path:d.path,verify:true})).pending,['scene']);
+    const fixed=await emit('effect_resume',{path:d.path});
+    assert(fixed.valid&&fixed.files.scene!==d.files.scene&&fixed.files.render===d.files.render);
+    assert(fs.readFileSync(file).subarray(-7).equals(Buffer.from('altered')));
+    const source={path:'water-final/Stream.png',features:['timing','bounds']};
+    const parts=await call('reference_decompose',source);
+    assert.equal(parts.frame_count,89);
+    assert(!parts.colors);
+    const match=await call('effect_match',{...source,mode:'adapt',fit_iterations:0,dry_run:true});
+    assert.equal(match.mode,'adapt');
+    assert.equal((await call('project_get',{compact:true})).revision,original.revision);
+    await call('effect_deliver',{path:'bad-route',scene:{out:'other.apng'}},true);
+    await call('effect_resume',{path:'../outside'},true);
+    await call('effect_game_test',{path:'missing.png',out:'solo-invalid',exe:'elsewhere.exe'},true);
+    const game=await call('game_test_info');
+    assert.equal(typeof game.available,'boolean');
+    // Do not start a game as part of a general regression test.
+    const denied=await client.callTool({name:'effect_game_test',arguments:{path:'../not-an-asset.png',out:'solo-invalid'}});
+    assert(denied.isError);invoked.add('effect_game_test');
+    assert(!fs.existsSync(path.join(root,'solo-invalid')));
+}

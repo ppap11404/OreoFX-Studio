@@ -22,6 +22,20 @@ pub fn cli() {
     }
 }
 fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
+    let mut inferred;
+    let a = if n == "effect_review"
+        && a["animation"] == true
+        && a.get("format").is_none()
+        && out.is_some_and(|path| {
+            path.to_ascii_lowercase().ends_with(".apng")
+                || path.to_ascii_lowercase().ends_with(".png")
+        }) {
+        inferred = a.clone();
+        inferred["format"] = json!("apng");
+        &inferred
+    } else {
+        a
+    };
     let (mut result, image) = h.call(n, a)?;
     if let Some(data) = image {
         let gif = motion::is_gif(&data);
@@ -53,7 +67,14 @@ fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
         && (n.starts_with("render_")
             || matches!(
                 n,
-                "optimize_parameters" | "generate_variants" | "refine_candidate" | "cache_manage"
+                "optimize_parameters"
+                    | "generate_variants"
+                    | "refine_candidate"
+                    | "cache_manage"
+                    | "effect_game_test"
+                    | "effect_improve"
+                    | "effect_deliver"
+                    | "effect_resume"
             ))
     {
         while result["state"] == "running" {
@@ -83,7 +104,15 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     let base = home.join("AI-Workspace");
     let input = matches!(mode, "--preview" | "--render" | "--analyze" | "--batch");
     let file = if input {
-        Some(std::path::absolute(args.get(1).ok_or("Specify JSON input")?).map_err(err)?)
+        let raw = Path::new(args.get(1).ok_or("Specify JSON input")?);
+        // All tool paths use the workspace. Accept the same convention for
+        // the CLI input while still allowing an explicit path within root.
+        let joined = option("--root").map(|s| Path::new(s).join(raw));
+        let chosen = joined
+            .as_deref()
+            .filter(|p| raw.is_relative() && p.is_file())
+            .unwrap_or(raw);
+        Some(std::path::absolute(chosen).map_err(err)?)
     } else {
         None
     };
@@ -107,7 +136,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     }
     if mode == "--help" {
         println!(
-            "Oreo FX Studio 3.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+            "Oreo FX Studio 4.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
         );
         return Ok(());
     }
@@ -155,6 +184,37 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             let path = h.path(&json!({"path":file}), false, &["json"])?;
             let steps: Vec<Value> =
                 serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(err)?;
+            // Catch a bad review suffix before generating a gallery. Earlier
+            // completed steps must not be lost to a predictable output error.
+            for (i, s) in steps.iter().enumerate() {
+                let name = s["name"].as_str().ok_or("Expected step.name")?;
+                if name == "effect_review"
+                    && s["arguments"]["image"] != false
+                    && let Some(out) = s["out"].as_str()
+                {
+                    let ext = Path::new(out)
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    let ok = match (
+                        s["arguments"]["animation"] == true,
+                        s["arguments"]["format"].as_str(),
+                    ) {
+                        (false, None | Some("png")) => ext == "png",
+                        (true, None) => matches!(ext.as_str(), "gif" | "png" | "apng"),
+                        (true, Some("gif")) => ext == "gif",
+                        (true, Some("apng")) => matches!(ext.as_str(), "png" | "apng"),
+                        _ => false,
+                    };
+                    if !ok {
+                        return Err(format!(
+                            "Step {} (effect_review): use .png for a sheet, or matching .gif / .apng for an animation",
+                            i + 1
+                        ));
+                    }
+                }
+            }
             let mut results = vec![];
             for (i, s) in steps.iter().enumerate() {
                 let name = s["name"].as_str().ok_or("Expected step.name")?;

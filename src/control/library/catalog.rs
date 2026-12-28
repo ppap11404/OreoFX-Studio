@@ -19,6 +19,60 @@ macro_rules! item {
 }
 pub(super) const BUILTINS: &[Builtin] = &[
     item!(
+        "scene-splash",
+        "水面爆炸",
+        "scene studio4 liquid splash water",
+        "74 帧水柱和回落余浪。",
+        "Splash",
+        [],
+        18
+    ),
+    item!(
+        "scene-underwater",
+        "水下爆炸",
+        "scene studio4 liquid underwater bubble",
+        "85 帧气腔上浮，达到水面时触发白雾与涟漪。",
+        "Underwater",
+        [],
+        32
+    ),
+    item!(
+        "scene-stream",
+        "液体喷射",
+        "scene studio4 liquid stream jet water",
+        "89 帧变压水束和连续落点水花。",
+        "Stream",
+        [],
+        37
+    ),
+    item!(
+        "water-column",
+        "水柱",
+        "liquid splash water",
+        "只添加水柱和回落水面。",
+        "Splash",
+        [1],
+        18
+    ),
+    item!(
+        "water-cavity",
+        "水下气腔",
+        "liquid bubble underwater",
+        "气腔与水面模拟层，可另加破面联动。",
+        "Underwater",
+        [1],
+        32
+    ),
+    item!(
+        "water-jet",
+        "喷射水束",
+        "liquid stream jet",
+        "带喷口速度曲线的水束。",
+        "Stream",
+        [1],
+        37
+    ),
+    item!(
         "vapor7",
         "腾空白烟 · 7 帧",
         "wave white shock smoke",

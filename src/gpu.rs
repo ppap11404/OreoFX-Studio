@@ -3,6 +3,7 @@
 pub(crate) mod cache;
 mod compose;
 mod exchange;
+mod solver;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -25,6 +26,7 @@ use wgpu::*;
 // Even size preserves the solver's ping-pong parity on wrap.
 pub fn cache_slots(grid: u32) -> usize {
     match grid {
+        512 => 2,
         384 => 6,
         320 => 12,
         256 => 32,
@@ -56,11 +58,15 @@ fn peak_children(p: &Project) -> usize {
         .filter(active)
         .map(|s| (s.strip.start, s.strip.last(p.frames)))
         .collect::<Vec<_>>();
-    spans
+    let local = spans
         .iter()
         .map(|(t, _)| spans.iter().filter(|(a, b)| a <= t && t <= b).count())
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    p.stack
+        .hold
+        .as_ref()
+        .map_or(local, |h| local.max(peak_children(&h.baseline)))
 }
 pub fn estimate(p: &Project, grid: u32) -> f32 {
     let peak = peak_children(p);
@@ -159,15 +165,21 @@ pub struct Gpu {
     coarse: Buffer,
     coarse_pass: Kernel,
     field: RefCell<Field>,
+    liquids: RefCell<crate::liquid::Pool>,
     children: RefCell<HashMap<u32, Box<Gpu>>>,
     recent: RefCell<Recent>,
     predict: [Kernel; 2],
-    adv: [Kernel; 2],
+    rk_predict: [Kernel; 2],
+    correct: [Kernel; 2],
+    adv: [[Kernel; 2]; 2],
     div: Kernel,
     jac: [Kernel; 2],
     project: Kernel,
     capture: Vec<Kernel>,
-    render: Vec<Kernel>,
+    gather: Vec<Kernel>,
+    incident: Kernel,
+    diffuse: Kernel,
+    render: Vec<[Kernel; 2]>,
     blur: Kernel,
     composite: Kernel,
     cache: cache::Cache,
@@ -222,13 +234,10 @@ impl Gpu {
         let info = adapter.get_info();
         let name = format!("{} · {:?}", info.name, info.backend);
         let (device, queue) = {
-            let needed = u64::from(grid).pow(3) * 4;
-            let mut limits = Limits::default();
-            if needed > adapter.limits().max_storage_buffer_binding_size {
-                return Err(format!("显卡不支持 {grid}³ 的存储缓冲，请降低模拟精度"));
+            let limits = solver::limits(grid, &adapter.limits())?;
+            if grid >= 512 {
+                solver::large_grid(grid, pending, cache::budget::probe(&info))?;
             }
-            limits.max_storage_buffer_binding_size =
-                limits.max_storage_buffer_binding_size.max(needed);
             pollster::block_on(adapter.request_device(&DeviceDescriptor {
                 required_limits: limits,
                 ..Default::default()
@@ -315,6 +324,7 @@ impl Gpu {
             label: Some("Volume"),
             source: ShaderSource::Wgsl(
                 include_str!("volume.wgsl")
+                    .replace("// SOLVER_VOLUME", include_str!("gpu/solver.wgsl"))
                     .replace("// CROWN_VOLUME", include_str!("crown.wgsl"))
                     .replace("// VAPOR_VOLUME", include_str!("vapor.wgsl"))
                     .replace("// PROCEDURAL_VOLUME", include_str!("procedural.wgsl"))
@@ -413,15 +423,33 @@ impl Gpu {
         let predicted = flow();
         let transported = flow();
         let volume_noise = tex(128, TextureFormat::Rgba8Unorm);
-        let kernel = |name: &str, entries: &[(u32, BindingResource)]| {
-            let pipe = device.create_compute_pipeline(&ComputePipelineDescriptor {
-                label: Some(name),
-                layout: None,
-                module: &module,
-                entry_point: Some(name),
-                compilation_options: Default::default(),
-                cache: None,
-            });
+        // These three quarter-resolution fields together cost 3/8 byte per
+        // source voxel. With the pressure, velocity, dye, trajectory and mask
+        // this totals 77.5 B/voxel (78 reserved by cache::budget).
+        let medium = tex(grid / 4, TextureFormat::Rgba16Float);
+        let rays = tex(grid / 4, TextureFormat::Rgba16Float);
+        let irradiance = tex(grid / 4, TextureFormat::Rgba16Float);
+        // Every cached slot binds a different pair of textures but executes
+        // identical code. Reuse the pipeline and its inferred group layout.
+        let pipelines = RefCell::new(HashMap::new());
+        let variant = |name: &'static str, advanced: bool, entries: &[(u32, BindingResource)]| {
+            let pipe = pipelines
+                .borrow_mut()
+                .entry((name, advanced))
+                .or_insert_with(|| {
+                    device.create_compute_pipeline(&ComputePipelineDescriptor {
+                        label: Some(name),
+                        layout: None,
+                        module: &module,
+                        entry_point: Some(name),
+                        compilation_options: PipelineCompilationOptions {
+                            constants: if advanced { &[("HIGH_ORDER", 1.)] } else { &[] },
+                            ..Default::default()
+                        },
+                        cache: None,
+                    })
+                })
+                .clone();
             let group = device.create_bind_group(&BindGroupDescriptor {
                 label: Some(name),
                 layout: &pipe.get_bind_group_layout(0),
@@ -435,6 +463,8 @@ impl Gpu {
             });
             Kernel { pipe, group }
         };
+        let kernel =
+            |name: &'static str, entries: &[(u32, BindingResource)]| variant(name, false, entries);
         use BindingResource::{Sampler as S, TextureView as T};
         let init = kernel("bake", &[(9, T(&volume_noise))]);
         let mut init_cmd = device.create_command_encoder(&Default::default());
@@ -453,25 +483,59 @@ impl Gpu {
                 ],
             )
         });
-        let adv = [0, 1].map(|i| {
+        // Use the next history and temporary velocity textures before they
+        // become outputs. This BFECC leg needs no new dense 3D allocations.
+        let rk_predict = [0, 1].map(|i| {
             kernel(
-                "advect",
+                "rkPredict",
                 &[
                     (20, obstacles.as_entire_binding()),
-                    (0, uniform.as_entire_binding()),
                     (1, S(&sampler)),
                     (2, T(&vel)),
                     (3, T(&inks[i])),
+                    (5, T(&history[1 - i])),
                     (4, T(&tmp)),
-                    (5, T(&inks[1 - i])),
-                    (14, T(&predicted)),
-                    (16, T(&transported)),
-                    (17, T(&history[i])),
-                    (18, T(&history[1 - i])),
-                    (10, T(&volume_noise)),
-                    (11, S(&repeat)),
                 ],
             )
+        });
+        let correct = [0, 1].map(|i| {
+            kernel(
+                "correct",
+                &[
+                    (0, uniform.as_entire_binding()),
+                    (20, obstacles.as_entire_binding()),
+                    (1, S(&sampler)),
+                    (2, T(&vel)),
+                    (3, T(&inks[i])),
+                    (14, T(&history[1 - i])),
+                    (16, T(&tmp)),
+                    (5, T(&predicted)),
+                    (4, T(&transported)),
+                ],
+            )
+        });
+        let adv = [0, 1].map(|i| {
+            [false, true].map(|high| {
+                variant(
+                    "advect",
+                    high,
+                    &[
+                        (20, obstacles.as_entire_binding()),
+                        (0, uniform.as_entire_binding()),
+                        (1, S(&sampler)),
+                        (2, T(&vel)),
+                        (3, T(&inks[i])),
+                        (4, T(&tmp)),
+                        (5, T(&inks[1 - i])),
+                        (14, T(&predicted)),
+                        (16, T(&transported)),
+                        (17, T(&history[i])),
+                        (18, T(&history[1 - i])),
+                        (10, T(&volume_noise)),
+                        (11, S(&repeat)),
+                    ],
+                )
+            })
         });
         let div = kernel(
             "divergence",
@@ -513,6 +577,27 @@ impl Gpu {
         );
         let mut snapshots = Vec::new();
         let mut capture = Vec::new();
+        let mut gather = Vec::new();
+        let incident = kernel(
+            "incident",
+            &[
+                (0, uniform.as_entire_binding()),
+                (1, S(&sampler)),
+                (25, T(&medium)),
+                (22, T(&glow_volume)),
+                (4, T(&rays)),
+            ],
+        );
+        let diffuse = kernel(
+            "diffuse",
+            &[
+                (0, uniform.as_entire_binding()),
+                (1, S(&sampler)),
+                (25, T(&medium)),
+                (26, T(&rays)),
+                (4, T(&irradiance)),
+            ],
+        );
         let mut render = Vec::new();
         for i in 0..slots + usize::from(reserve_vdb) {
             let pair = [
@@ -533,22 +618,35 @@ impl Gpu {
                     ],
                 ));
             }
-            render.push(kernel(
-                "render",
+            gather.push(kernel(
+                "gather",
                 &[
-                    (0, uniform.as_entire_binding()),
                     (1, S(&sampler)),
                     (3, T(&sample)),
                     (17, T(&motion)),
-                    (10, T(&volume_noise)),
-                    (11, S(&repeat)),
-                    (12, lighting.as_entire_binding()),
-                    (8, output.as_entire_binding()),
-                    (21, strands.as_entire_binding()),
-                    (22, T(&glow_volume)),
-                    (23, profiles.as_entire_binding()),
+                    (4, T(&medium)),
                 ],
             ));
+            render.push([false, true].map(|high| {
+                variant(
+                    "render",
+                    high,
+                    &[
+                        (0, uniform.as_entire_binding()),
+                        (1, S(&sampler)),
+                        (3, T(&sample)),
+                        (17, T(&motion)),
+                        (10, T(&volume_noise)),
+                        (11, S(&repeat)),
+                        (12, lighting.as_entire_binding()),
+                        (8, output.as_entire_binding()),
+                        (21, strands.as_entire_binding()),
+                        (22, T(&glow_volume)),
+                        (23, profiles.as_entire_binding()),
+                        (27, T(&irradiance)),
+                    ],
+                )
+            }));
         }
         let blur = kernel(
             "blur_x",
@@ -586,14 +684,20 @@ impl Gpu {
             coarse_pass,
             uploaded: RefCell::default(),
             field: RefCell::default(),
+            liquids: RefCell::default(),
             children: RefCell::default(),
             recent: RefCell::default(),
             predict,
+            rk_predict,
+            correct,
             adv,
             div,
             jac,
             project,
             capture,
+            gather,
+            incident,
+            diffuse,
             render,
             blur,
             composite,
@@ -672,6 +776,29 @@ impl Gpu {
         }
         if width > 1024 || width % 8 != 0 {
             return Err("画面边长必须是 8 的倍数且不超过 1024".into());
+        }
+        if let Some(hold) = &p.stack.hold
+            && width > 0
+            && hold.any(i)
+        {
+            let mut baseline = (*hold.baseline).clone();
+            // Resolve at the requested precision/view. The baseline's material,
+            // transform tracks, seed, shutter and compositing remain immutable.
+            baseline.grid = p.grid;
+            baseline.scene.faces = p.scene.faces;
+            baseline.scene.view = p.scene.view;
+            baseline.scene.reverse = p.scene.reverse;
+            let old =
+                self.frame_checked(&baseline, i, width, &mut active as &mut dyn FnMut() -> bool)?;
+            if hold.full(i) {
+                return Ok(old);
+            }
+            let mut edited = p.clone();
+            edited.stack.hold = None;
+            let mut new =
+                self.frame_checked(&edited, i, width, &mut active as &mut dyn FnMut() -> bool)?;
+            hold.combine(i, width, &old, &mut new);
+            return Ok(new);
         }
         if !p.stack.simple() {
             return self.composed(p, i, width, &mut active);
@@ -796,15 +923,21 @@ impl Gpu {
         if advance {
             let g = self.grid / 4;
             if i > 0 {
-                self.predict[i % 2].dispatch(&mut e, g, g);
+                if sample.fluid.advanced {
+                    self.rk_predict[i % 2].dispatch(&mut e, g, g);
+                    self.correct[i % 2].dispatch(&mut e, g, g);
+                } else {
+                    self.predict[i % 2].dispatch(&mut e, g, g);
+                }
             }
-            self.adv[i % 2].dispatch(&mut e, g, g);
+            self.adv[i % 2][usize::from(sample.fluid.advanced)].dispatch(&mut e, g, g);
             self.div.dispatch(&mut e, g, g);
             for j in 0..match self.grid {
                 128 => 12,
                 192 => 16,
                 256 => 20,
                 320 => 24,
+                512 => 36,
                 _ => 28,
             } {
                 self.jac[j % 2].dispatch(&mut e, g, g);
@@ -856,7 +989,14 @@ impl Gpu {
             } else {
                 i % slots
             };
-            self.render[index].dispatch(&mut e, width / 8, 1);
+            let high = mode != Mode::Analytic && sample.fluid.advanced;
+            if high {
+                let b = self.grid / 16;
+                self.gather[index].dispatch(&mut e, b, b);
+                self.incident.dispatch(&mut e, b, b);
+                self.diffuse.dispatch(&mut e, b, b);
+            }
+            self.render[index][usize::from(high)].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
             self.composite.dispatch(&mut e, width / 8, 1);
             e.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, transfer);
@@ -872,12 +1012,14 @@ impl Gpu {
             if advance {
                 self.recorded(p, i, &uniforms, active)?;
             }
-            if i % 12 == 11 {
+            // Avoid a long backlog of heavyweight submissions on a 512³ seek.
+            let sync = (i + 1).is_multiple_of(if self.grid >= 512 { 2 } else { 12 });
+            if sync {
                 self.device
                     .poll(PollType::wait_indefinitely())
                     .map_err(|e| e.to_string())?;
             }
-            self.timed(start, width, advance, i % 12 == 11, false);
+            self.timed(start, width, advance, sync, false);
             return Ok(vec![]);
         }
         let mut bytes = self.read_map(&self.staging, transfer + optical + velocity)?;

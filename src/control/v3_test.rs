@@ -162,9 +162,20 @@ fn queue_resume_and_recover() {
 fn library_append_replace_and_scoped_preference() {
     let work = Temp::new();
     let h = Host::new(&work.0, false, None).unwrap();
-    let list = call(&h, "module_search", json!({}));
+    let list = call(&h, "module_search", json!({"count":64}));
     let cards = list["modules"].as_array().unwrap();
-    assert_eq!(cards.len(), 28);
+    assert_eq!(cards.len(), 34);
+    assert_eq!(
+        call(&h, "module_search", json!({"tags":["studio4"]}))["total"],
+        3
+    );
+    assert_eq!(
+        call(&h, "module_search", json!({"start":32}))["modules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(
         call(&h, "module_search", json!({"tags":["studio3"]}))["total"],
         5

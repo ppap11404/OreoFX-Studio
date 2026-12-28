@@ -4,6 +4,10 @@ use crate::{layers::Pose, project::Project};
 use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
+// The first vector belongs to the solver checkpoint identity. The second
+// belongs to relighting only. Both precede jets, so procedural stays last.
+pub const SOLVER_WORDS: usize = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fluid {
@@ -23,6 +27,13 @@ pub struct Fluid {
     pub bounce: f32,
     pub penumbra: f32,
     pub jets_only: bool,
+    pub advanced: bool,
+    pub transport: f32,
+    pub cascade: f32,
+    pub mixing: f32,
+    pub scattering: f32,
+    pub reconstruction: f32,
+    pub sparse: bool,
 }
 impl Default for Fluid {
     fn default() -> Self {
@@ -43,6 +54,13 @@ impl Default for Fluid {
             bounce: 1.,
             penumbra: 1.,
             jets_only: false,
+            advanced: false,
+            transport: 1.,
+            cascade: 1.,
+            mixing: 1.,
+            scattering: 1.,
+            reconstruction: 1.,
+            sparse: true,
         }
     }
 }
@@ -61,12 +79,44 @@ impl Fluid {
                 .iter()
                 .all(|v| (0.0..=5.).contains(v))
             && (0.0..=4.).contains(&self.penumbra)
+            && (0.0..=1.).contains(&self.transport)
+            && [
+                self.cascade,
+                self.mixing,
+                self.scattering,
+                self.reconstruction,
+            ]
+            .iter()
+            .all(|v| (0.0..=2.).contains(v))
     }
     pub fn simulation(mut self) -> Self {
         self.micro = 1.;
         self.bounce = 1.;
         self.penumbra = 1.;
+        self.scattering = 1.;
+        self.reconstruction = 1.;
+        self.sparse = true;
+        if !self.advanced {
+            self.transport = 1.;
+            self.cascade = 1.;
+            self.mixing = 1.;
+        }
         self
+    }
+    fn solver_words(self) -> [[f32; 4]; SOLVER_WORDS] {
+        if self.advanced {
+            [
+                [1., self.transport, self.cascade, self.mixing],
+                [
+                    self.scattering,
+                    self.reconstruction,
+                    self.sparse as u8 as f32,
+                    0.,
+                ],
+            ]
+        } else {
+            [[0.; 4]; SOLVER_WORDS]
+        }
     }
 }
 // All renderers use the same camera expressed in the layer's local space.
@@ -141,6 +191,7 @@ impl Project {
             [sun.x, sun.y, sun.z, self.view.imported as u8 as f32],
         ];
         words.extend(data);
+        words.extend(v.solver_words());
         words.extend(self.inject_words(frame));
         words.extend(crate::procedural::words(self, frame));
     }

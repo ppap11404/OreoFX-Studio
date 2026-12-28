@@ -14,6 +14,7 @@ pub(super) fn basis(grid: u32, adapter: &str) -> Key {
     h.update(grid.to_le_bytes());
     h.update(adapter.as_bytes());
     h.update(include_bytes!("../../volume.wgsl"));
+    h.update(include_bytes!("../solver.wgsl"));
     h.update(include_bytes!("../../procedural.wgsl"));
     h.finalize().into()
 }
@@ -55,7 +56,11 @@ impl Chain {
         channel(&mut h, &w[detail + 7][..3]);
         channel(&mut h, &w[detail + 8][..3]);
         let proc_at = w.len() - crate::procedural::WORDS;
-        words(&mut h, &w[detail + 13..proc_at]);
+        let solver = detail + 13;
+        channel(&mut h, &w[solver]); // RK transport, vorticity, oxygen mixing
+        // Changing the incident light, detail or empty space acceleration
+        // must not invalidate a single checkpoint.
+        words(&mut h, &w[solver + crate::fluid::SOLVER_WORDS..proc_at]);
         h.update([(w[proc_at][3] > 0.) as u8]);
         if w[proc_at][3] > 0. {
             words(&mut h, &w[proc_at..]);

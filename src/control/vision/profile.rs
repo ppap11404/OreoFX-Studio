@@ -237,6 +237,18 @@ fn events(rows: &[Measurement], times: &[f64]) -> Vec<Value> {
 }
 
 pub(super) fn describe(h: &Host, a: &Value, p: &Project) -> Res<Value> {
+    describe_with(h, a, p, |_, _, _, _| {})
+}
+
+/// Consumers of additional spatial measurements can observe each already
+/// validated, matte-corrected frame without decoding an animation twice.
+/// Saved profiles are measurements only and never resolve any nested paths.
+pub(in crate::control) fn describe_with(
+    h: &Host,
+    a: &Value,
+    p: &Project,
+    mut observe: impl FnMut(&[String], u8, Stats, &RgbaImage),
+) -> Res<Value> {
     let path = normal(&a["path"])?;
     if path
         .extension()
@@ -290,11 +302,16 @@ pub(super) fn describe(h: &Host, a: &Value, p: &Project) -> Res<Value> {
     let opts = options(a, p)?;
     let input = h.reference_input(a)?;
     let mut scan = report::Scan::new(opts.threshold);
+    let threshold = opts.threshold;
     let clip = Clip::inspect(
         input,
         opts,
         |_, _| !h.0.closed.load(Relaxed),
-        |i, _, stats, img| scan.push(i, img, Some(stats)),
+        |i, _, stats, img| {
+            scan.push(i, img, Some(stats))?;
+            observe(&features, threshold, stats, img);
+            Ok(())
+        },
     )?;
     let mut times = Vec::with_capacity(clip.samples.len());
     let mut elapsed = 0.;

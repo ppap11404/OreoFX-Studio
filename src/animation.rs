@@ -249,7 +249,7 @@ impl Track {
     }
 }
 pub const KEY_MAX: u16 = 1000;
-pub const NAMES: [&str; 92] = [
+pub const NAMES: [&str; 97] = [
     "火光",
     "烟量",
     "辉光",
@@ -342,14 +342,30 @@ pub const NAMES: [&str; 92] = [
     "内部散射",
     "软阴影",
     "氧气供应",
+    "平流修正",
+    "涡量级联",
+    "氧气混合",
+    "多次散射",
+    "细节重建",
 ];
 pub const SIM: usize = 14;
 pub type Curves = Vec<Track>;
+// Existing embedded scenes store just the channels known at capture.
+pub fn read_tracks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Curves, D::Error> {
+    let mut v = Curves::deserialize(d)?;
+    if v.len() == 92 {
+        v.resize_with(NAMES.len(), Track::default);
+    }
+    Ok(v)
+}
 pub fn tracks() -> Curves {
     vec![Track::default(); NAMES.len()]
 }
 pub fn simulation(i: usize) -> bool {
-    (SIM..20).contains(&i) || (32..=39).contains(&i) || (74..=87).contains(&i) || i == 91
+    (SIM..20).contains(&i)
+        || (32..=39).contains(&i)
+        || (74..=87).contains(&i)
+        || (91..=94).contains(&i)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -514,6 +530,11 @@ impl Project {
         v.bounce *= k(89);
         v.penumbra *= k(90);
         v.oxygen *= k(91);
+        v.transport = (v.transport * k(92)).clamp(0., 1.);
+        v.cascade = (v.cascade * k(93)).clamp(0., 2.);
+        v.mixing = (v.mixing * k(94)).clamp(0., 2.);
+        v.scattering = (v.scattering * k(95)).clamp(0., 2.);
+        v.reconstruction = (v.reconstruction * k(96)).clamp(0., 2.);
         p.decay *= k(32);
         p.fx.fan *= k(33);
         for n in 0..2 {

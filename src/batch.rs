@@ -28,8 +28,12 @@ pub fn anchor(p: &Project) -> Option<u32> {
         return Some(p.seed);
     }
     p.stack.layers.iter().find_map(|layer| {
-        (!layer.strip.locked && matches!(layer.content, Content::Particles(_) | Content::Effect(_)))
-            .then_some(layer.strip.seed)
+        (!layer.strip.locked
+            && matches!(
+                layer.content,
+                Content::Particles(_) | Content::Effect(_) | Content::Liquid(_)
+            ))
+        .then_some(layer.strip.seed)
     })
 }
 
@@ -63,7 +67,7 @@ pub fn seeded(p: &Project, seed: u32) -> Project {
         }
         match &mut layer.content {
             Content::Effect(effect) => shift(&mut effect.seed),
-            Content::Particles(_) => {}
+            Content::Particles(_) | Content::Liquid(_) => {}
             Content::Jet(_) | Content::Vdb(_) => continue,
         }
         shift(&mut layer.strip.seed);
