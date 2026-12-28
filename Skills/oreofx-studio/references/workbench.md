@@ -5,7 +5,7 @@
 ## GLB 查看与动作
 
 1. 目标为外观检查时调 `asset_import {"path":"Unit.glb","role":"model","new_scene":true}`。已有特效或人物时省略 `new_scene`。同名 `Unit.mask.png` 自动载入。模型可以含蒙皮。查看/装配、角色和物理解算分别使用 `role:model`、`role:actor` 和 `mesh_import`。`role:auto` 会将带蒙皮的 GLB 放在角色槽，仅带动画的 GLB 会套用到当前角色。
-2. `glb_inspect {"frame":0,"start":0,"count":128}` 取层级、节点编号、原尺寸、材质与动画。为避免重名，优先使用 `node:编号`。先 `glb_set {"values":{"clip":1},"match_length":true}` 再看动画，只有当前片段决定总时长才用 `match_length`。`clip:null` 回到静止姿态。
+2. `glb_inspect {"frame":0,"start":0,"count":128}` 取层级、节点编号、原尺寸、材质与动画。为避免重名，优先使用 `node:编号`。先 `glb_set {"values":{"clip":1},"match_length":true}` 再看动画，只有当前片段决定总时长才用 `match_length`。`clip:null` 回到静止姿态。核对 `asset_import` 返回的 `timeline` 和 `model.clips[].sample_rate`。连续烘焙的 GLB 按采样率恢复，不规则关键帧的 `sample_rate` 为空，默认按 30 fps 预览。带现有特效的工程用 `match_length:false` 保留时长和帧率。
 3. 用 `glb_compare` 同帧对照 `modes:["lit","albedo","normals","wire"]`，另可用 material、roughness、mask、emission。`teams` 传 2 至 4 个 RGB 验阵营色。`glb_set.values.team` 指定 RGB，`ramp` 可指定 16 色，`hidden`、`solo` 指定节点 ID。若有红色警戒模型的阵营色专项要求，可结合本地的 GLB 阵营色制作流程处理原始纹理和同名蒙版。
 4. `motion_library` 查询 35 个动作。`motion_apply {"clip":"Walk_forwards","in_place":true,"match_length":false}` 保留当前特效时钟。要单独创建人偶可传 `new_scene:true`。已有角色的自动重定向以目标骨架为准。`motion_apply` 的 `path` 接受外部 GLB 动作，`index` 选角色内置动画。先查可用骨名。检查手、脚、循环缝和人物是否离开中心。应用新片段会重置先前编辑。
 5. `motion_edit` 传 `values.keyframes`、`values.locks`、`edits`。骨骼角度为局部 XYZ 度数，IK 目标为模型空间，脚锁用 `side:"l"` 或 `"r"` 和 `from/to` 帧段。一般从 0 算帧，外部 `MotionDesk/commands1` 指令从 1 算帧。可导入 `MotionDesk/1` JSON。以下是一次动作编辑的入参。

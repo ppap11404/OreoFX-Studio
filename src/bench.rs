@@ -536,8 +536,8 @@ pub fn match_length(p: &mut Project) -> Res<()> {
         p.first = 0;
         p.last = n - 1;
     } else if let Some(v) = &s.model {
-        let n = v.len().max(2);
-        p.fps = 30;
+        p.fps = v.fps();
+        let n = v.len_at(p.fps).max(2);
         p.resize(n.max(8));
         p.first = 0;
         p.last = n - 1;

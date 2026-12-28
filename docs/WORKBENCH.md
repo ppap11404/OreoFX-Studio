@@ -49,6 +49,8 @@ Copy-Item -LiteralPath .\MCP\examples\workbench.json -Destination $work
 | 改动作 | `motion_edit` 可设置局部旋转关键帧、原地运动、首尾混合、骨架、足部锁定和 IK 目标。`values` 修改给定的字段，`edits` 在现有指令之后追加。切换片段时清除源动作编辑。 |
 | 导入其他素材 | `asset_import` 读取 Motion Desk 工程和指令。需要用网格阻挡流体或发射粒子时用 `mesh_import`。模型槽中的外观网格不自动变成物理碰撞体。 |
 
+GLB 以秒记录关键帧。单独打开逐帧烘焙的模型、角色或动作时，工作台会按采样间隔恢复整帧率。连续采样、时间戳均对齐的外部动画可从 12–300 fps 中识别。工作台导出的动画还会标记采样率，支持短片段与更低帧率。无法确定帧率的稀疏或不规则动画按时间戳在 30 fps 时间轴上预览。需要保持现有时间轴时用 Shift 拖入模型，或在 AI 导入时设置 `match_length:false`。成片动画的实际帧率以工程输出设置为准。
+
 普通工作台帧号从 0 开始，终帧包含在内。外部 `MotionDesk/commands1` 采用从 1 开始的指令帧号。`motion_edit.values.keyframes` 以骨名为键，帧对应局部 XYZ 度数。`locks` 传 `side` 为 `l` 或 `r` 的足锁区间。IK 目标用模型坐标。重定向后检查脚底、手腕、膝盖和循环接缝，特别是不同比例的骨架。未识别的骨链应回到原模型修正。
 
 ```json

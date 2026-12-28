@@ -279,11 +279,11 @@ impl Actor {
             _ => {
                 let (s, i) = self.clip()?;
                 let a = s.clips.get(i).ok_or("不存在的动作序号")?;
-                let len = (a.duration * 30.).round() as usize + 1;
+                let len = a.frames();
                 if len > 20480 {
                     return Err("动作超过 20480 帧".into());
                 }
-                Ok((len.max(2), 30))
+                Ok((len.max(2), a.fps()))
             }
         }
     }

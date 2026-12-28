@@ -53,6 +53,16 @@ export async function runWorkbench({call, client,invoked,root}){
  await call('glb_export',{path:'original.glb',mode:'source'});
  assert(fs.readFileSync(file('original.glb')).equals(fs.readFileSync(file('travel.glb'))));
  await call('project_save',{path:'stage.json'});
+ await call('timeline_set',{fps:32,frames:24,first:0,last:23});
+ for(const mode of ['model','assembly']){
+   const path='timed-'+mode+'.glb';
+   await call('glb_export',{path,mode});
+   const back=await call('asset_import',{path,new_scene:true,dry_run:true});
+   assert.deepEqual(back.timeline,{first:0,last:23,frames:24,fps:32});
+   if(mode==='model')assert.equal(back.model.clips[0].sample_rate,32);
+   else assert.equal(back.actor.fps,32);
+ }
+ console.log('Model and assembled skeleton retain all 24 frames at 32 fps PASS');
  await call('asset_import',{path:'with-prop.glb',new_scene:true,role:'model'});
  const merged=await call('glb_inspect',{count:200});
  const anchor=merged.nodes.find(n=>n.name==='Oreo_Mount');

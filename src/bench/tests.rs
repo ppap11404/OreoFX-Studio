@@ -313,3 +313,116 @@ fn motion_only_glb_uses_the_same_auto_detection_as_dragging() {
         );
     }
 }
+
+fn baked_triangle(rate: u16, count: usize) -> Vec<u8> {
+    let mut p = stage();
+    p.resize(24);
+    p.fps = rate;
+    p.last = count - 1;
+    p.stage_mut().model.as_mut().unwrap().settings.keys =
+        serde_json::from_value(json!({"0":{"0":{},"23":{"translation":[0.23,0,0]}}})).unwrap();
+    p.stage
+        .as_ref()
+        .unwrap()
+        .model
+        .as_ref()
+        .unwrap()
+        .glb(&p, "model")
+        .unwrap()
+}
+
+#[test]
+fn baked_glb_reopens_at_native_rate_and_loops_without_a_dropped_pose() {
+    for rate in [12, 24, 25, 30, 32, 48, 60, 120, 300] {
+        let data = baked_triangle(rate, 24);
+        let (mut doc, bin) = io::split(&data).unwrap();
+        assert_eq!(doc["animations"][0]["extras"]["oreoFps"], rate);
+        // Files made elsewhere have no Workbench metadata.
+        doc["animations"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("extras");
+        let raw = motion::export::finish(doc, bin.to_vec()).unwrap();
+        let m = model::Model::new(Source::embedded("baked.glb".into(), raw), None).unwrap();
+        let mut p = stage();
+        p.stage_mut().model = Some(m);
+        match_length(&mut p).unwrap();
+        assert_eq!((p.fps, p.frames, p.first, p.last), (rate, 24, 0, 23));
+        let s = p.stage.as_ref().unwrap();
+        let cam = Camera::new(0., 0., 384);
+        let node = |i, fps| s.markers(i, fps, &cam).unwrap()["node:body"].w_axis;
+        assert!(node(23, rate).distance(node(0, rate)) > 0.1);
+        assert!(node(24, rate).distance(node(0, rate)) < 1e-6);
+        assert!(node(47, rate).distance(node(23, rate)) < 1e-6);
+        if rate <= 120 {
+            assert!(node(48, rate * 2).distance(node(0, rate)) < 1e-6);
+            assert!(node(46, rate * 2).distance(node(23, rate)) < 1e-6);
+        }
+        if rate == 32 {
+            let view = s.model.as_ref().unwrap().info();
+            assert_eq!(view["fps"], 32);
+            assert_eq!(view["frames"], 24);
+            assert_eq!(view["frames_at_30"], 23);
+        }
+    }
+}
+
+#[test]
+fn glb_seconds_fallback_for_ambiguous_clips_and_inconsistent_metadata() {
+    let short = baked_triangle(8, 3);
+    let curve = io::load(&short, true).unwrap();
+    assert_eq!(curve.clips[0].sample_rate, Some(8));
+    let (mut doc, bin) = io::split(&short).unwrap();
+    doc["animations"][0]["extras"]["oreoFps"] = json!(120);
+    let masked = motion::export::finish(doc, bin.to_vec()).unwrap();
+    let curve = io::load(&masked, true).unwrap();
+    assert_eq!(curve.clips[0].sample_rate, None);
+    assert_eq!(curve.clips[0].fps(), 30);
+    let full = baked_triangle(32, 24);
+    let (doc, bin) = io::split(&full).unwrap();
+    let mut bin = bin.to_vec();
+    let idx = doc["animations"][0]["samplers"][0]["input"]
+        .as_u64()
+        .unwrap() as usize;
+    let view = doc["accessors"][idx]["bufferView"].as_u64().unwrap() as usize;
+    let ptr = doc["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+    bin[ptr + 4..ptr + 8].copy_from_slice(&0.022f32.to_le_bytes());
+    let irregular = motion::export::finish(doc, bin).unwrap();
+    let curve = io::load(&irregular, true).unwrap();
+    assert_eq!(curve.clips[0].sample_rate, None);
+    assert_eq!(curve.clips[0].fps(), 30);
+    assert!((curve.clips[0].sample(&curve.rig, 0.022)[0].p.x - 0.01).abs() < 1e-6);
+}
+
+#[test]
+fn assembled_and_external_skeletal_clips_keep_the_selected_time_base() {
+    let mut p = stage();
+    p.fps = 60;
+    p.first = 2;
+    p.last = 11;
+    let s = p.stage_mut();
+    s.actor = Some(Actor::default());
+    s.model.as_mut().unwrap().settings.attach_bone = Some("hand_r".into());
+    let s = p.stage.as_ref().unwrap();
+    let d = s.model.as_ref().unwrap().glb(&p, "assembly").unwrap();
+    let mut actor = Actor::default();
+    actor
+        .set_model(Source::embedded("held.glb".into(), d.clone()))
+        .unwrap();
+    actor.play(Clip::Embedded(0)).unwrap();
+    assert_eq!(actor.duration().unwrap(), (10, 60));
+    let output = actor.glb().unwrap();
+    let reopened = io::load(&output, true).unwrap();
+    assert_eq!(
+        (reopened.clips[0].fps(), reopened.clips[0].frames()),
+        (60, 10)
+    );
+    let mut guest = Actor::default();
+    guest
+        .play(Clip::External(
+            Arc::new(Source::embedded("moving.glb".into(), d)),
+            0,
+        ))
+        .unwrap();
+    assert_eq!(guest.duration().unwrap(), (10, 60));
+}

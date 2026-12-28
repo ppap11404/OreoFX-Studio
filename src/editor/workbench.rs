@@ -656,7 +656,7 @@ impl Editor {
         }
         ui.add_space(7.);
         ui.checkbox(&mut stage.shadow, "地面投影");
-        ui.weak("拖动旋转，右键拖动平移，双击复位。光源方向固定。");
+        ui.weak("右键平移 · 双击复位 · 固定光向");
         if prev != v.clip {
             if self.p.stage.as_ref().is_some_and(|s| s.actor.is_none())
                 && !self.p.stack.base.enabled

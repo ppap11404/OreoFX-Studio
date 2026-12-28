@@ -79,6 +79,8 @@ pub struct Channel {
 pub struct Animation {
     pub name: String,
     pub duration: f32,
+    /// Native frame interval for a uniformly baked clip, otherwise sample seconds.
+    pub sample_rate: Option<u16>,
     pub channels: Vec<Channel>,
 }
 #[derive(Clone, Debug)]
@@ -339,6 +341,7 @@ pub fn load(raw: &[u8], geometry: bool) -> Res<File> {
                 .map(String::from)
                 .unwrap_or_else(|| format!("Clip_{j}")),
             duration: 0.,
+            sample_rate: None,
             channels: vec![],
         };
         for a in anim["channels"].as_array().into_iter().flatten() {
@@ -384,6 +387,7 @@ pub fn load(raw: &[u8], geometry: bool) -> Res<File> {
             })
         }
         if !clip.channels.is_empty() {
+            clip.sample_rate = clip.baked_rate(anim["extras"]["oreoFps"].as_u64());
             clips.push(clip)
         }
     }
@@ -414,10 +418,49 @@ pub fn load(raw: &[u8], geometry: bool) -> Res<File> {
     Ok(File { rig, clips })
 }
 impl Animation {
+    // glTF stores key times in seconds. A pair of keys or a sparse curve
+    // cannot tell us the editor's frame rate. Require a complete uniform
+    // sampler and verify every channel before adopting an inferred clock.
+    fn baked_rate(&self, hint: Option<u64>) -> Option<u16> {
+        let times = &self.channels.iter().max_by_key(|c| c.times.len())?.times;
+        if times.len() < 2 || self.duration <= 0. {
+            return None;
+        }
+        let rate = ((times.len() - 1) as f64 / self.duration as f64).round() as u64;
+        if !(1..=300).contains(&rate) || (hint != Some(rate) && (times.len() < 4 || rate < 12)) {
+            return None;
+        }
+        let on_grid = |time: f32, frame: f64| {
+            (time as f64 * rate as f64 - frame).abs() <= (2e-4_f64).max(frame * f32::EPSILON as f64)
+        };
+        if !times.iter().enumerate().all(|(i, &t)| on_grid(t, i as f64))
+            || !self.channels.iter().all(|c| {
+                c.times
+                    .iter()
+                    .all(|&t| on_grid(t, (t as f64 * rate as f64).round()))
+            })
+        {
+            return None;
+        }
+        Some(rate as u16)
+    }
+    pub fn fps(&self) -> u16 {
+        self.sample_rate.unwrap_or(30)
+    }
+    pub fn frames(&self) -> usize {
+        (self.duration * f32::from(self.fps())).round() as usize + 1
+    }
     pub fn sample(&self, r: &Rig, time: f32) -> Vec<Pose> {
         let mut poses = r.rest.clone();
         for c in &self.channels {
-            let b = c.times.partition_point(|t| *t <= time);
+            // A glTF STEP key at the nominal frame must not slip a frame
+            // because division by fps rounded one ulp below the timestamp.
+            let edge = if c.hold {
+                time + 2. * f32::EPSILON * time
+            } else {
+                time
+            };
+            let b = c.times.partition_point(|t| *t <= edge);
             let a = b.saturating_sub(1);
             let b = b.min(c.times.len() - 1);
             let t = if a == b || c.hold {

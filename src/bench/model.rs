@@ -223,7 +223,13 @@ impl Model {
                 !k.is_empty() && k.len() <= 96 && *i < n && pt.iter().all(|v| v.abs() <= 1e6)
             })
     }
-    pub fn len(&self) -> usize {
+    pub fn fps(&self) -> u16 {
+        self.file()
+            .ok()
+            .and_then(|f| f.clips.get(self.settings.clip?))
+            .map_or(30, |c| c.fps())
+    }
+    pub fn len_at(&self, fps: u16) -> usize {
         let s = &self.settings;
         let n = self
             .file()
@@ -231,7 +237,8 @@ impl Model {
             .and_then(|f| f.clips.get(s.clip?))
             .map(|q| {
                 if s.transform.speed > 0. {
-                    (q.duration * 30. / s.transform.speed).round() as usize + 1 + s.transform.first
+                    ((q.duration * f32::from(fps) / s.transform.speed).round() as usize)
+                        .saturating_add(1 + s.transform.first)
                 } else {
                     1
                 }
@@ -250,7 +257,7 @@ impl Model {
         let (Ok(f), Ok(b)) = (self.file(), self.bounds()) else {
             return Value::Null;
         };
-        let clips=f.clips.iter().enumerate().map(|(i,c)|json!({"index":i,"name":c.name,"seconds":c.duration,"tracks":c.channels.len()})).collect::<Vec<_>>();
+        let clips=f.clips.iter().enumerate().map(|(i,c)|json!({"index":i,"name":c.name,"seconds":c.duration,"frames":c.frames(),"fps":c.fps(),"sample_rate":c.sample_rate,"tracks":c.channels.len()})).collect::<Vec<_>>();
         let mut view = self.settings.clone();
         view.keys.clear();
         json!({"name":self.source.name,"nodes":f.rig.names.len(),"meshes":f.rig.geometry.len(),"skinned":f.rig.skinned,
@@ -259,7 +266,7 @@ impl Model {
        "bounds":[b.lo.to_array(),b.hi.to_array()],"center":b.center.to_array(),"extent":b.size,
        "materials":f.rig.geometry.iter().map(|q|q.material.index).collect::<BTreeSet<_>>().len(),
        "mask":self.mask.as_ref().map(|q|&q.name),"settings":view,"key_count":self.settings.keys.values().map(BTreeMap::len).sum::<usize>(),
-       "frames_at_30":self.len(),"clips":clips})
+       "frames":self.len_at(self.fps()),"fps":self.fps(),"frames_at_30":self.len_at(30),"clips":clips})
     }
     fn resolve(&self, k: &str) -> Option<usize> {
         let f = self.file().ok()?;
@@ -304,12 +311,20 @@ impl Model {
         let s = &self.settings;
         let mut pose = if let Some(k) = s.clip {
             let a = f.clips.get(k).ok_or("GLB 动画编号不存在")?;
-            let time =
-                i.saturating_sub(s.transform.first) as f32 * s.transform.speed / fps.max(1) as f32;
-            let time = if s.transform.repeat {
-                time % (a.duration + 1. / 30.)
+            let time = if let Some(rate) = a.sample_rate {
+                // Wrap in sample units so the last pose is held exactly once.
+                let rate = f32::from(rate);
+                s.transform
+                    .time(i, a.frames(), rate / f32::from(fps.max(1)))
+                    / rate
             } else {
-                time
+                let t = i.saturating_sub(s.transform.first) as f32 * s.transform.speed
+                    / f32::from(fps.max(1));
+                if s.transform.repeat {
+                    t % (a.duration + 1. / 30.)
+                } else {
+                    t
+                }
             };
             a.sample(&f.rig, time.min(a.duration))
         } else {

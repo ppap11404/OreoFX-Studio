@@ -115,7 +115,8 @@ pub(in crate::bench) fn bake(
     if channels.is_empty() {
         doc.as_object_mut().unwrap().remove("animations");
     } else {
-        doc["animations"] = json!([{"name":name,"samplers":samplers,"channels":channels}]);
+        doc["animations"] =
+            json!([{"name":name,"extras":{"oreoFps":fps},"samplers":samplers,"channels":channels}]);
     }
     finish(doc, bin)
 }
