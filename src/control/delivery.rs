@@ -241,7 +241,7 @@ pub(super) fn status(h: &Host, a: &Value) -> Res<Response> {
     reply(out)
 }
 fn info(a: &Value) -> Res<Response> {
-    let current = (3u32, 0u32);
+    let current = (4u32, 0u32);
     if let Some(s) = a["min_interface"].as_str() {
         let (x, y) = s.split_once('.').unwrap_or((s, "0"));
         if (
@@ -255,8 +255,8 @@ fn info(a: &Value) -> Res<Response> {
         }
     }
     reply(
-        json!({"product":"Oreo FX Studio","version":env!("CARGO_PKG_VERSION"),"ai_interface":"3.0",
-        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery"],
+        json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"4.0",
+        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts"],
         "families":["splash","underwater","jet","explosion","smoke","vapor","muzzle","electric","chrono"],
         "limits":{"frames":project::MAX_FRAMES,"grids":project::GRIDS,"directions":[1,8,16,32],"drops":[128,48000],"surface_grid":[64,384],"liquid_substeps":[1,5]},
         "liquid_parameters":crate::liquid::CONTROLS,

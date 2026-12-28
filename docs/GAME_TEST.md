@@ -92,3 +92,23 @@ MCP 返回后台任务号。使用 `render_status` 轮询同一任务，必要�
 引擎固定从已配置的 `Oreo.exe` 路径启动。为满足 Oreo 的 Studio 对局保护，每次工作目录都在该测试实例的 `StudioOutput/Play-OreoFX-*` 下。仅写入自建地图、静音 INI、渲染用本地模组、固定脚本及本次提交的 APNG。音效、语音、音乐音量在启动前均为零。不会改动原始 `spawn.ini`、用户游戏配置、系统音量或防火墙。
 
 本机检测到同一程序已运行时拒绝启动。Studio 还用操作系统命名锁协调多个本地进程。每次启动独立限时 150 秒。取消、断开连接或超时只结束本次创建的子进程，退出后清理本次工作目录。若程序不支持该协议、回执缺失、实机图层哈希不符或脚本异常，请检查对应 `run-XX/engine.log` 和回执。没有可复核数据的任务不会标记为通过。
+
+## 动态单位和实机返修
+
+`motion` 可设为 `static`、`move`、`wake`、`turret`。移动、尾流和炮塔测试使用受控单位。`wake` 使用水面，`turret` 使用陆地。报告保留每个采样帧的位置、旋转或位移证据。`mount:"cell"` 可通过 `repeats` 和 `interval` 在相同位置错开最多三次触发，查看叠加后的可读性。`performance:true` 另做性能采集。`terrain` 可选 water、grass、snow、night。图集很大时先减小抽样数量和测试尺寸。
+
+自有单位可传 `unit_glb` 和 `model_size`，模型要包含 `body` 节点。可选同名阵营色蒙版。工具会用第二种模型尺寸验证实际几何变化，检查报告中的 `model_proof`。单位跟踪在游戏中使用单位挂点。炮管末端、手指或单独节点的对齐需再检查工作台的 `stage_info` 和八面预览。以下示范要求工作区里已有模型和动画。
+
+```json
+{
+  "path":"Spray.png","out":"MoveCheck",
+  "unit_glb":"Unit.glb","model_size":512,"motion":"move",
+  "terrain":"grass","frames":[12,47],"performance":false
+}
+```
+
+`effect_game_tune` 对当前单面工程做 1 至 4 轮真实启动、采样和修订。`min_delta` 设置期望画面变化，`width_cells` 可限制目标宽度。保留表现最好的可复核工程和 APNG，原工程不变。`valid` 表示证据满足验证条件，`met` 表示是否达到目标，`winner` 指向胜出的尝试。检查 `report`、起始和最终截图后再采用。游戏内亮度差和宽度无法判断构图、美感、闪烁是否合适。
+
+```json
+{"out":"SnowCheck","terrain":"snow","frames":[9,21],"size":256,"min_delta":22,"attempts":4}
+```

@@ -99,7 +99,7 @@ pub const PARAMS: [&str; crate::animation::NAMES.len()] = [
     "fluid.scattering",
     "fluid.reconstruction",
 ];
-pub const EXTRA: [&str; 17] = [
+pub const EXTRA: [&str; 21] = [
     "seed",
     "fx.wave",
     "fx.enabled.0",
@@ -117,6 +117,10 @@ pub const EXTRA: [&str; 17] = [
     "fluid.jets_only",
     "fluid.advanced",
     "fluid.sparse",
+    "fluid.refinement",
+    "fluid.chemistry",
+    "fluid.diffusion",
+    "fluid.soot",
 ];
 pub fn ptr(k: &str) -> String {
     format!("/{}", k.replace('.', "/"))
@@ -125,6 +129,9 @@ pub fn parameters(p: &Project) -> Value {
     let mut plain = p.clone();
     plain.scene = Default::default();
     plain.stack = Default::default();
+    plain.stage = None;
+    plain.exchange = None;
+    plain.environment = None;
     let now = json!(plain);
     let default = json!(Project::preset(p.preset));
     let bounds: [(f64, f64); PARAMS.len()] = [
@@ -244,6 +251,10 @@ pub fn parameters(p: &Project) -> Value {
         "只用共享发射源",
         "高级流体求解",
         "跳过空区",
+        "边缘局部细化",
+        "分步燃烧",
+        "温度扩散",
+        "缺氧生烟",
     ];
     let mut map = json!({});
     for (i, k) in PARAMS.iter().chain(EXTRA.iter()).enumerate() {
@@ -251,6 +262,9 @@ pub fn parameters(p: &Project) -> Value {
         let current = now.pointer(&path).unwrap();
         let range = match *k {
             "seed" => json!([0, 999999]),
+            "fluid.refinement" | "fluid.chemistry" | "fluid.diffusion" | "fluid.soot" => {
+                json!([0., 2.])
+            }
             "shading.mist_tail" => json!([0, project::MAX_FRAMES - p.frames + p.shading.mist_tail]),
             "fx.delay.0" => json!([3, p.fx.delay[1] - 1]),
             "fx.delay.1" => json!([p.fx.delay[0] + 1, p.frames - 2]),
@@ -272,7 +286,7 @@ pub fn parameters(p: &Project) -> Value {
             .get(i)
             .copied()
             .unwrap_or_else(|| more[i - PARAMS.len()]);
-        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1"|"fluid.jets_only"|"fluid.advanced")}});
+        map[*k] = json!({"label":name,"type":ty,"range":range,"default":default.pointer(&path),"value":current,"curve":i<PARAMS.len(),"simulation":if i<PARAMS.len(){crate::animation::simulation(i)}else{matches!(*k,"seed"|"fx.enabled.0"|"fx.enabled.1"|"fx.delay.0"|"fx.delay.1"|"fluid.jets_only"|"fluid.advanced"|"fluid.chemistry"|"fluid.diffusion"|"fluid.soot")}});
     }
     map
 }
@@ -283,6 +297,7 @@ fn schema(t: &str) -> Value {
         "s" => json!({"type":"string","minLength":1}),
         "b" => json!({"type":"boolean"}),
         "obj" => json!({"type":"object"}),
+        "teams" => json!({"type":"array","minItems":2,"maxItems":4,"items":schema("rgb")}),
         "objects" => json!({"type":"array","items":schema("obj"),"minItems":1,"maxItems":128}),
         "strings" => json!({"type":"array","items":schema("s"),"minItems":1,"maxItems":128}),
         "numbers" => json!({"type":"array","items":schema("n"),"minItems":1,"maxItems":128}),
@@ -548,6 +563,8 @@ fn catalog() -> impl Iterator<Item = &'static Entry> {
         super::direction::TOOLS,
         super::delivery::TOOLS,
         super::game_test::TOOLS,
+        super::workbench::TOOLS,
+        super::production::TOOLS,
     ]
     .into_iter()
     .flatten()
@@ -588,7 +605,7 @@ pub fn tools(ro: bool) -> Vec<Value> {
 
 pub fn validate(n: &str, v: &Value, ro: bool) -> Res<()> {
     let entry = catalog().find(|x| x.0 == n).ok_or("Unknown tool")?;
-    if ro && !entry.1 {
+    if ro && (!entry.1 || v.get("out").is_some()) {
         return Err("Read-only session".into());
     }
     check(v, &arguments(entry), n)

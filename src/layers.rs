@@ -572,6 +572,10 @@ impl Project {
     pub fn flat(&self) -> Self {
         let mut p = self.clone();
         p.stack = Stack::default();
+        p.exchange = None;
+        p.stage = None;
+        p.brief.clear();
+        p.finish = Default::default();
         p.scene = Default::default();
         p
     }

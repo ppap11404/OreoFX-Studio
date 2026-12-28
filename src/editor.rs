@@ -9,6 +9,7 @@ mod review_ui;
 mod scene;
 pub(crate) mod session;
 mod studio;
+pub(crate) mod workbench;
 use crate::{
     output::{self, Format},
     project::*,
@@ -264,6 +265,7 @@ use crate::sequence::Pack;
 mod ai;
 mod reference_ui;
 pub struct Editor {
+    desk: workbench::Desk,
     ai: ai::Panel,
     review: review_ui::Review,
     reference: reference_ui::Panel,
@@ -364,6 +366,7 @@ impl Editor {
             }
         });
         let mut me = Self {
+            desk: workbench::Desk::new(&p),
             loading: None,
             p: p.clone(),
             saved: p.clone(),
@@ -413,7 +416,7 @@ impl Editor {
             reused: 0,
             adapter: "正在连接显卡".into(),
             clip: false,
-            status: "拖动旋转特效，光源固定，滚轮缩放，双击复位".into(),
+            status: "拖动旋转，光源固定，滚轮缩放，双击复位".into(),
             progress: None,
             file: None,
             output: None,
@@ -599,7 +602,7 @@ impl Editor {
     fn save(&mut self) {
         self.playing = false;
         let mut dialog = rfd::FileDialog::new()
-            .add_filter("Oreo FX 工程", &["json"])
+            .add_filter("素材工程", &["json"])
             .set_file_name("OreoFX.json");
         if let Some(path) = &self.file {
             if let Some(dir) = path.parent() {
@@ -630,13 +633,22 @@ impl Editor {
         }
         self.playing = false;
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Oreo FX 工程", &["json"])
+            .add_filter("素材与工程", &["json", "glb"])
             .pick_file()
         {
             self.open_path(path);
         }
     }
     fn open_path(&mut self, path: PathBuf) {
+        if let Some(role) = workbench::drag_kind(&path) {
+            let before = self.p.clone();
+            self.use_asset(&path, role);
+            if before != self.p {
+                self.pending.get_or_insert(before);
+                self.refresh()
+            }
+            return;
+        }
         if path
             .file_name()
             .is_some_and(|s| s.eq_ignore_ascii_case(crate::review::FILE))
@@ -731,10 +743,25 @@ impl Editor {
             self.seek(focus);
             self.status = "已打开分层示例副本  ·  Ctrl + S 另存工程，T 展开或收起轨道".into();
         }
+        self.desk.page = workbench::Desk::page_for(&self.p);
+        self.desk.compare = 0;
+        if self.desk.page != 0 {
+            self.desk.detail = false
+        }
         self.file = path;
         self.refresh();
     }
     fn reset_view(&mut self) {
+        if self.p.stage.as_ref().is_some_and(|s| s.visual()) {
+            self.p.scene.view = 0;
+            self.p.yaw = 0.;
+            self.p.zoom = 1.;
+            self.p.elevation = 24.;
+            self.p.pan = 0.;
+            self.p.offset = 0.;
+            self.p.scene.pitch = 0.;
+            return;
+        }
         self.p.scene.view = 0;
         self.p.yaw = 0.;
         self.p.elevation = 30.;
@@ -1378,8 +1405,28 @@ impl Editor {
             .on_hover_cursor(CursorIcon::Grab);
         if response.dragged() {
             let d = response.drag_delta();
-            self.p.yaw = (self.p.yaw + d.x * 0.62).clamp(-900., 900.);
-            self.p.elevation = (self.p.elevation + d.y * 0.42).clamp(0., 450.);
+            let visual = self.p.stage.as_ref().is_some_and(|s| s.visual());
+            if visual
+                && (response.dragged_by(PointerButton::Secondary)
+                    || response.dragged_by(PointerButton::Middle)
+                    || ui.input(|i| i.modifiers.shift))
+            {
+                self.p.pan = (self.p.pan + d.x * 2. / dim.max(1.)).clamp(-2.5, 2.5);
+                self.p.offset = (self.p.offset + d.y * 2. / dim.max(1.)).clamp(-2.5, 2.5);
+            } else {
+                let yaw = self.p.yaw + d.x * 0.62;
+                let elevation = self.p.elevation + d.y * 0.42;
+                self.p.yaw = if visual {
+                    (yaw + 180.).rem_euclid(360.) - 180.
+                } else {
+                    yaw.clamp(-900., 900.)
+                };
+                self.p.elevation = if visual {
+                    elevation.rem_euclid(360.)
+                } else {
+                    elevation.clamp(0., 450.)
+                };
+            }
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -1444,7 +1491,9 @@ impl Editor {
         } else if count < self.p.frames {
             format!(
                 "{}   {count} / {total}",
-                if self.reused == self.p.frames {
+                if self.p.stage.as_ref().is_some_and(|s| s.visual()) {
+                    "预览"
+                } else if self.reused == self.p.frames {
                     "重绘"
                 } else {
                     "模拟"
@@ -1491,7 +1540,15 @@ impl Editor {
             }
             ui.checkbox(&mut self.repeat, "循环")
                 .on_hover_text("仅控制预览。导出的 APNG 可在「导出 → 图像」设为循环播放。");
-            self.timeline_modes(ui);
+            if self.desk.detail {
+                self.timeline_modes(ui)
+            } else {
+                ui.separator();
+                ui.weak(format!(
+                    "{} × {}    ·    {} fps",
+                    self.p.size, self.p.size, self.p.fps
+                ));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(format!(
@@ -1505,22 +1562,29 @@ impl Editor {
                 );
             });
         });
-        if self.studio.tracks && !self.curve.open {
+        if self.desk.detail && self.studio.tracks && !self.curve.open {
             self.track_panel(ui);
             return;
         }
-        if self.curve.open && ui.available_width() > 800. {
+        if self.desk.detail && self.curve.open && ui.available_width() > 800. {
             self.with_local_time(ui, true);
             return;
         }
         let (r, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), 60.), Sense::click_and_drag());
         let paint = ui.painter_at(r);
-        let w = r.width() / 10.;
-        for j in 0..10 {
+        let (start, end) = if self.desk.detail {
+            (0, self.p.frames)
+        } else {
+            (self.p.first, self.p.last + 1)
+        };
+        let total = (end - start).max(1);
+        let slots = total.min(10);
+        let w = r.width() / slots as f32;
+        for j in 0..slots {
             let cell = Rect::from_min_size(r.min + vec2(w * j as f32, 0.), vec2(w - 2., 60.));
             paint.rect_filled(cell, 3, BASE);
-            let index = ((2 * j + 1) * self.p.frames / 20).min(self.p.frames - 1);
+            let index = start + ((2 * j + 1) * total / (2 * slots)).min(total - 1);
             if let Some(t) = self.frames.get(index).and_then(Option::as_ref) {
                 let dim = cell.width().min(72.);
                 ui.painter_at(cell).image(
@@ -1533,7 +1597,7 @@ impl Editor {
             paint.text(
                 cell.left_top() + vec2(4., 3.),
                 Align2::LEFT_TOP,
-                format!("{:02}", j * self.p.frames / 10),
+                format!("{index:02}"),
                 FontId::monospace(10.),
                 MUTED,
             );
@@ -1542,9 +1606,15 @@ impl Editor {
             && let Some(p) = resp.interact_pointer_pos()
         {
             self.playing = false;
-            self.seek(((p.x - r.left()) * self.p.frames as f32 / r.width()).floor() as usize);
+            self.seek(
+                start
+                    + (((p.x - r.left()) * total as f32 / r.width()).floor() as usize)
+                        .min(total - 1),
+            );
         }
-        let x = |n: usize| r.left() + r.width() * n as f32 / self.p.frames as f32;
+        let x = |n: usize| {
+            r.left() + r.width() * n.saturating_sub(start).min(total) as f32 / total as f32
+        };
         for (a, b) in [(0, self.p.first), (self.p.last + 1, self.p.frames)] {
             if b > a {
                 paint.rect_filled(
@@ -1555,18 +1625,15 @@ impl Editor {
             }
         }
         if let Some(c) = &self.p.scene.collider {
-            for &n in c.keys.keys().filter(|&&n| n < self.p.frames) {
+            for &n in c.keys.keys().filter(|&&n| (start..end).contains(&n)) {
                 paint.circle_filled(
-                    pos2(
-                        x(n) + r.width() / (2. * self.p.frames as f32),
-                        r.bottom() - 5.,
-                    ),
+                    pos2(x(n) + r.width() / (2. * total as f32), r.bottom() - 5.),
                     3.5,
                     Color32::from_rgb(77, 215, 196),
                 );
             }
         }
-        let cursor = x(self.playhead) + r.width() / (2. * self.p.frames as f32);
+        let cursor = x(self.playhead) + r.width() / (2. * total as f32);
         paint.vline(cursor, r.y_range(), Stroke::new(2., HOT));
         paint.circle_filled(pos2(cursor, r.top() + 3.), 3., HOT);
     }
@@ -1601,7 +1668,7 @@ impl Editor {
             } else if self.p != self.saved {
                 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
                 let answer = MessageDialog::new()
-                    .set_title("Oreo FX Studio")
+                    .set_title("Oreo 素材工作台")
                     .set_description(
                         "退出前保存工程文件吗？\n选择“否”仅保留本机草稿，下次启动可继续编辑。",
                     )
@@ -1626,7 +1693,20 @@ impl Editor {
             p.extension()
                 .is_some_and(|v| v.eq_ignore_ascii_case("json"))
         });
-        if project_drop {
+        if files.len() == 1
+            && let Some(role) = workbench::drag_kind(&files[0])
+        {
+            if ctx.input(|i| i.modifiers.shift) {
+                let prior = self.p.clone();
+                self.add_to_stage(&files[0], role, true);
+                if prior != self.p {
+                    self.pending.get_or_insert(prior);
+                    self.refresh()
+                }
+            } else {
+                self.open_path(files[0].clone());
+            }
+        } else if project_drop {
             if files.len() == 1 {
                 self.open_path(files[0].clone());
             } else {
@@ -1668,6 +1748,7 @@ impl Editor {
                 self.copy_active();
             }
             if key(Key::T) && !ctrl {
+                self.desk.detail = true;
                 self.studio.tracks = !self.studio.tracks;
                 self.curve.open = false;
                 self.studio.layers = true;
@@ -1693,6 +1774,7 @@ impl Editor {
         if self.playing {
             let step = Duration::from_secs_f64(1. / self.p.fps as f64);
             if self.tick.elapsed() >= step
+                && self.desk.sheet_ready(&self.p, self.playhead)
                 && self.frames.get(self.playhead).is_some_and(Option::is_some)
             {
                 if self.playhead == self.p.last {
@@ -1717,12 +1799,19 @@ impl Editor {
         }
         Panel::top("top").frame(frame()).show(root, |ui| {
             ui.horizontal(|ui| {
+                if !self.desk.detail && !self.review.open {
+                    self.desk_header(ui, &mut undo, &mut redo);
+                    return;
+                }
                 if ui.available_width() < 1180. {
                     ui.spacing_mut().button_padding.x = 6.;
                     ui.spacing_mut().item_spacing.x = 4.;
                 }
-                ui.label(RichText::new("OREO").size(21.).strong());
-                ui.label(RichText::new("FX").size(21.).color(HOT).strong());
+                if ui.button("‹ 工作台").clicked() {
+                    self.desk.detail = false;
+                    self.curve.open = false;
+                    self.studio.tracks = false
+                }
                 if ui.available_width() > 1000. {
                     ui.label(
                         RichText::new(concat!("STUDIO   /   ", env!("CARGO_PKG_VERSION")))
@@ -1838,6 +1927,14 @@ impl Editor {
             self.pending = None;
         }
         if (undo || redo) && self.p != before {
+            if studio::Tools::has_water(&before) != studio::Tools::has_water(&self.p) {
+                self.studio.water = studio::Tools::has_water(&self.p);
+                self.studio.examples = self.studio.water;
+            }
+            if workbench::Desk::page_for(&before) != workbench::Desk::page_for(&self.p) {
+                self.desk.page = workbench::Desk::page_for(&self.p);
+                self.desk.compare = 0;
+            }
             self.forget_preview();
             if self.p.preset != before.preset && self.studio.active == 0 {
                 self.tab = Self::effect_tab(&self.p);
@@ -1870,6 +1967,8 @@ impl Editor {
         self.check_layers();
         if self.review.open {
             self.review_surface(root);
+        } else if !self.desk.detail {
+            self.desk_body(root);
         } else {
             let expanded = self.curve.open || self.studio.tracks;
             if expanded {
@@ -1922,6 +2021,7 @@ impl Editor {
             self.graph_window(&ctx);
             self.studio_windows(&ctx);
         }
+        self.task_window(&ctx);
         self.export_window(&ctx);
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);
         if let Some(restored) = restored {
@@ -1955,6 +2055,19 @@ impl Editor {
         }
         let hint = ctx.input(|i| {
             let files = &i.raw.hovered_files;
+            if files.len() == 1
+                && files[0]
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.extension())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+            {
+                return Some(if i.modifiers.shift {
+                    "松开以与当前舞台合成"
+                } else {
+                    "松开以载入 GLB · Shift 保留特效"
+                });
+            }
             files
                 .iter()
                 .any(|f| {
@@ -1999,7 +2112,15 @@ impl Editor {
             if !self.requested
                 && self.frames.get(self.playhead).is_some_and(Option::is_some)
                 && (self.frames.iter().all(Option::is_some)
-                    || self.changed.elapsed() > Duration::from_secs(4))
+                    || self.changed.elapsed()
+                        > Duration::from_secs(
+                            if self.p.stage.as_ref().is_some_and(|s| s.visual()) {
+                                36
+                            } else {
+                                12
+                            },
+                        ))
+                && self.desk.next.is_none()
                 && self.changed.elapsed() > Duration::from_millis(900)
             {
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
@@ -2039,7 +2160,7 @@ impl eframe::App for Editor {
             && let Err(error) = session::Session::capture(self).write(path)
         {
             rfd::MessageDialog::new()
-                .set_title("Oreo FX Studio")
+                .set_title("Oreo 素材工作台")
                 .set_description(format!("本机草稿保存失败  {error}"))
                 .show();
         }
@@ -2047,6 +2168,12 @@ impl eframe::App for Editor {
     fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
         self.layout(root)
     }
+}
+#[cfg(test)]
+fn enter_detail(ctx: &Context, app: &mut Editor) {
+    assert!(!app.desk.detail);
+    review_ui::tests::click(ctx, app, vec2(980., 600.), "精调");
+    assert!(app.desk.detail);
 }
 #[cfg(test)]
 mod tests {
@@ -2121,6 +2248,7 @@ mod tests {
         let mut project = Project::default();
         project.grid = 128;
         let mut app = Editor::new(&ctx, None, project, None);
+        enter_detail(&ctx, &mut app);
         let input = |app: &mut Editor, events: Vec<Event>, modifiers: Modifiers| {
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
@@ -2548,6 +2676,7 @@ mod gallery_test {
         let first = p.clone();
         p.zoom *= 0.9;
         let mut editor = Editor::new(&ctx, None, p.clone(), None);
+        enter_detail(&ctx, &mut editor);
         editor.history.push(first.clone());
         let tick = |app: &mut Editor, events: Vec<Event>| {
             let input = RawInput {
@@ -2618,6 +2747,7 @@ mod gallery_test {
         let ctx = Context::default();
         let item = &crate::gallery::ITEMS[3];
         let mut editor = Editor::new(&ctx, None, item.project().unwrap(), None);
+        enter_detail(&ctx, &mut editor);
         for id in [item.layer, 0, 8, 2, 6] {
             editor.focus_layer(id);
             let label = editor.p.stack.get(id).unwrap().name.clone();
@@ -2657,6 +2787,7 @@ mod gallery_test {
             crate::liquid::project("jet", 489).unwrap(),
             None,
         );
+        enter_detail(&ctx, &mut editor);
         for name in ["splash", "underwater", "jet"] {
             let p = crate::liquid::project(name, 489).unwrap();
             editor.replace_project(p, None, 8, 1);

@@ -88,6 +88,16 @@ impl Shading {
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<std::sync::Arc<crate::bench::Stage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<std::sync::Arc<crate::liquid::coupling::Link>>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub brief: String,
+    #[serde(default, skip_serializing_if = "crate::finish::Finish::simple")]
+    pub finish: crate::finish::Finish,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<std::sync::Arc<crate::environment::Environment>>,
     #[serde(default, skip_serializing_if = "crate::layers::Stack::simple")]
     pub stack: crate::layers::Stack,
     #[serde(default)]
@@ -321,7 +331,10 @@ impl Project {
         p
     }
     pub fn visible(&self) -> bool {
-        self.stack.graph.has_generator()
+        self.stage
+            .as_ref()
+            .is_some_and(|s| s.visual() && s.output != crate::bench::Output::Effects)
+            || self.stack.graph.has_generator()
             || (self.stack.base_active() && self.base_visible())
             || self.stack.layers.iter().any(|l| {
                 self.stack.active(&l.strip) && !matches!(l.content, crate::layers::Content::Jet(_))
@@ -416,6 +429,11 @@ impl Project {
     }
     pub fn same_simulation(&self, b: &Self) -> bool {
         self.grid == b.grid
+            && match (&self.exchange, &b.exchange) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
+                _ => false,
+            }
             && self.fluid.simulation() == b.fluid.simulation()
             && self.stack.injectors().eq(b.stack.injectors())
             && (self.stack.injectors().next().is_none()
@@ -449,6 +467,11 @@ impl Project {
     }
     pub fn valid(&self) -> bool {
         self.version == 8
+            && self.brief.chars().count() <= 2048
+            && self.finish.valid()
+            && self.environment.as_ref().is_none_or(|env| env.valid())
+            && self.stage.as_ref().is_none_or(|stage| stage.valid())
+            && self.exchange.as_ref().is_none_or(|q| q.valid())
             && self.stack.valid()
             && self
                 .stack
@@ -505,6 +528,7 @@ impl Project {
             .all(|(x, a, b)| (*a..=*b).contains(x))
     }
     pub fn visual(mut self) -> Self {
+        self.brief.clear();
         self.stack.graph.visual();
         self.stack.base.locked = false;
         self.stack.base.name = "主效果".into();
@@ -515,7 +539,7 @@ impl Project {
         self.first = 0;
         self.last = self.frames - 1;
         self.size = 512;
-        if self.scene.enabled().next().is_none() {
+        if self.scene.enabled().next().is_none() && self.stage.is_none() {
             self.fps = 30;
         }
         self.yaw += self.scene.angle();

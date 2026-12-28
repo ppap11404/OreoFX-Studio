@@ -11,10 +11,13 @@ mod control;
 pub use control::cli;
 mod animation;
 mod batch;
+mod bench;
 mod cues;
 mod editor;
 mod electric;
+mod environment;
 mod field;
+mod finish;
 mod fluid;
 mod gallery;
 mod gpu;
@@ -53,7 +56,7 @@ pub fn start() {
         let _ = std::fs::write(std::env::temp_dir().join("OreoFX-Studio.log"), &e);
         if std::env::args_os().len() == 1 {
             rfd::MessageDialog::new()
-                .set_title("Oreo FX Studio")
+                .set_title("Oreo 素材工作台")
                 .set_description(e)
                 .set_level(rfd::MessageLevel::Error)
                 .show();
@@ -103,12 +106,17 @@ fn run() -> Result<(), String> {
             })
     };
     let explicit = if review.is_none()
-        && let Some(file) = args
-            .get(if shot.is_some() { 3 } else { 1 })
-            .filter(|s| s.to_lowercase().ends_with(".json"))
-    {
+        && let Some(file) = args.get(if shot.is_some() { 3 } else { 1 }).filter(|s| {
+            [".json", ".glb"]
+                .iter()
+                .any(|ext| s.to_lowercase().ends_with(ext))
+        }) {
         let file = std::path::absolute(file).map_err(|e| e.to_string())?;
-        let p = editor::load_project(&file)?;
+        let p = if editor::workbench::drag_kind(&file).is_some() {
+            editor::workbench::from_path(&file)?
+        } else {
+            editor::load_project(&file)?
+        };
         Some((file, p))
     } else {
         None
@@ -130,7 +138,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo FX Studio  ·  4.0.0",
+        "Oreo 素材工作台  ·  6.0.0",
         opts,
         Box::new(move |cc| {
             let mut app = editor::Editor::launch(&cc.egui_ctx, shot, explicit);

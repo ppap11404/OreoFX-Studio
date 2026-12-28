@@ -91,6 +91,11 @@ fn gather(@builtin(global_invocation_id) id:vec3u) {
         peak=max(peak,value.x);
     }
     textureStore(flowOut,vec3i(id),vec4f(sum*0.125,select(0.,1.,peak>0.001)));
+    if u.reactive.x>0.{
+        let edge=(peak*peak*2.-sum.x*0.125);
+        let scale=f32(N)/128.;
+        markFine(id,peak>0.033&&(sum.y>0.11*scale||sum.z>0.19*scale||edge>0.028*scale));
+    }
 }
 fn mediumAt(uv:vec3f)->vec3f {
     return textureSampleLevel(medium,filt,uv,0.).xyz;
@@ -195,4 +200,82 @@ fn reconstruct(loc:vec3f,raw:vec4f,footprint:f32)->vec4f {
     let residual=raw-low/6.;
     let limited=clamp(residual, -0.30*raw,0.37*raw);
     return raw+u.relief.y*support*limited*0.72;
+}
+
+// Adaptive radiance source. The base field remains regular for pressure.
+// Active combustion / smoke boundaries alone receive a second 2x lattice.
+// An unassigned tile samples the continuous coarse field, including across
+// boundaries. Never let nondeterministic workgroup order select winners:
+// when the atlas overflows the whole draw uses its coarse reconstruction.
+struct FineTiles { count:atomic<u32>, words:array<u32> }
+@group(0) @binding(29) var<storage,read_write> finePage:FineTiles;
+@group(0) @binding(30) var<storage,read_write> fineWork:array<u32>;
+fn tileCount()->u32{return u32(N/4)*u32(N/4)*u32(N/4);}
+fn fineCapacity()->u32{return (arrayLength(&finePage.words)-tileCount())/513u;}
+fn tileKey(c:vec3u)->u32{return c.x+u32(N/4)*(c.y+u32(N/4)*c.z);}
+fn markFine(id:vec3u,activeCell:bool){
+    let q=tileKey(id);
+    var slot=0u;
+    if activeCell{
+        let j=atomicAdd(&finePage.count,1u);
+        if j<fineCapacity(){
+            finePage.words[tileCount()+j]=q;
+            slot=j+1u;
+        }
+    }
+    finePage.words[q]=slot;
+}
+@compute @workgroup_size(1)
+fn launchFine(){
+    let n=atomicLoad(&finePage.count);
+    fineWork[0]=select(n,0u,n>fineCapacity());fineWork[1]=1u;fineWork[2]=1u;
+}
+fn fineAddr(slot:u32,id:vec3u)->u32{
+    return tileCount()+fineCapacity()+slot*512u+id.x+8u*(id.y+8u*id.z);
+}
+@compute @workgroup_size(8,8,4)
+fn resolveFine(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) k:vec3u){
+    let q=finePage.words[tileCount()+group.x];
+    let side=u32(N/4);
+    let origin=vec3u(q%side,(q/side)%side,q/(side*side))*8u;
+    for(var z=0u;z<2u;z++){
+        let id=k+vec3u(0,0,4u*z);
+        let uv=(vec3f(origin+id)+0.5)/(2.*f32(N));
+        let a=textureSampleLevel(ink,filt,uv,0.);
+        let tr=textureSampleLevel(history,filt,uv,0.);
+        let d=tr.xyz-vec3f(ZERO_PATH);
+        let axis=d*min(6.,1./max(0.001,length(d)))/f32(N);
+        let along=textureSampleLevel(ink,filt,uv+axis,0.);
+        let behind=textureSampleLevel(ink,filt,uv-axis,0.);
+        let v=uv*2.-1.-d*0.67;
+        let ripple=grains(v*(f32(N)/37.)).xyz-0.5;
+        let wrinkle=ripple*1.43/f32(N);
+        let crossSection=textureSampleLevel(ink,filt,uv+wrinkle,0.);
+        let burn=smoothstep(0.08,0.52,a.y+a.z*0.32+tr.w*0.23);
+        let high=mix(a,crossSection,0.60)+0.55*(a-0.5*(along+behind));
+        let f=saturate(high.xyz);
+        let flame=burn*f.z*(1.-f.x*0.55);
+        let channel=vec4f(f.x,clamp(f.y+flame*0.11,0.,1.),f.z,high.w);
+        finePage.words[fineAddr(group.x,id)]=pack4x8unorm(channel);
+    }
+}
+fn fineRead(p:vec3u,original:vec4f)->vec4f{
+    let slot=finePage.words[tileKey(p/8u)];
+    if slot==0u{return original;}
+    let v=unpack4x8unorm(finePage.words[fineAddr(slot-1u,p%8u)]);
+    return v*v*vec4f(2.,3.0303,2.,2.);
+}
+fn sampleRefined(p:vec3f,coarse:vec4f,footprint:f32)->vec4f{
+    if atomicLoad(&finePage.count)>fineCapacity() || any(abs(p)>vec3f(0.997)){return coarse;}
+    let c=clamp((1.+p)*f32(N)-0.5,vec3f(0.),vec3f(2.*f32(N)-1.001));
+    let cell=vec3u(c);
+    let fraction=fract(c);
+    var result=vec4f(0.);
+    for(var i=0u;i<8u;i++){
+        let bits=vec3u(i&1u,(i>>1u)&1u,(i>>2u)&1u);
+        let w=mix(1.-fraction,fraction,vec3f(bits));
+        result+=fineRead(cell+bits,coarse)*(w.x*w.y*w.z);
+    }
+    let gain=0.79*u.reactive.x*(1.-0.82*smoothstep(0.75,3.6,footprint*f32(N)));
+    return max(vec4f(0.),mix(coarse,result,gain));
 }

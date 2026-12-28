@@ -9,7 +9,7 @@ import zipfile
 
 from PIL import Image
 
-name = "OreoFX-Studio-v4.0.0-win64"
+name = "Oreo-Workbench-v6.0.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir="test-output")).resolve()
 with zipfile.ZipFile(Path("dist") / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -50,7 +50,7 @@ for stem, length in (("Splash",74),("Underwater",85),("Stream",89)):
 jet=json.loads((root/"Examples/JetMist.json").read_bytes())
 assert jet["stack"]["events"]["generated"][0]["at"]==21 and jet["size"]==512
 assert jet["stack"]["layers"][0]["content"]["Liquid"]["source"]["mesh"]=="travel.glb"
-for doc in ("STUDIO4", "LIQUID", "FITTING", "GAME_TEST", "SOLVER", "STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB", "CACHE", "CREATIVE", "VISION", "AI"):
+for doc in ("WORKBENCH", "STUDIO4", "LIQUID", "FITTING", "GAME_TEST", "SOLVER", "STUDIO", "Particles", "Reference", "NODES", "BATCH", "TIMELINE", "VDB", "CACHE", "CREATIVE", "VISION", "AI"):
     assert (root / "docs" / (doc + ".md")).stat().st_size > 700
 exe = root / "OreoFX-MCP.exe"
 
@@ -63,12 +63,32 @@ def cli(*args):
 config = cli("--config")["mcpServers"]["oreofx"]
 assert Path(config["command"]).samefile(exe)
 assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
-assert len(cli("--tools")) == 108
-assert len(cli("--tools", "--read-only")) == 41
-for relative in ["Skills/oreofx-studio", "examples/scripts", "examples/Studio3", "MCP/examples"]:
+assert len(cli("--tools")) == 136
+assert len(cli("--tools", "--read-only")) == 51
+for relative in ["Skills/oreofx-studio", "examples/scripts", "examples/Studio3", "examples/Workbench", "MCP/examples"]:
     for item in Path(relative).rglob("*"):
         if item.is_file():
             assert (root / item).read_bytes() == item.read_bytes(), item
+assert (root / "Licenses/KinemIQ.txt").read_bytes() == Path("assets/motion/KinemIQ.txt").read_bytes()
+assert (root / "Oreo-Workbench.exe").is_file()
+assert all("Game.local" not in f.name for f in root.rglob("*"))
+work = cli("--batch", "MCP/examples/workbench.json")
+assert work[4]["count"] == 35 and work[7]["triangles"] > 100
+assert work[11]["frames"] == 29 and work[21]["mode"] == "assembly"
+nodes = work[24]["nodes"]
+joint = next(n for n in nodes if n["name"] == "Oreo_Mount")
+assert nodes[joint["parent"]]["name"] == "hand_r"
+assert work[-1]["valid"] and work[-1]["verified_hashes"] and work[-1]["complete"]
+assert work[-2]["stages"]["validate"]["comparison"]["changed_pixels"] == 0
+for name, size in [("8", (832,416)), ("Stages",(960,240))]:
+    assert Image.open(root / "MCP/examples" / f"Pulse-{name}.png").size == size
+assert Image.open(root / "MCP/examples/Pulse-Delivery/Pulse.png").n_frames == 29
+bench = root / "Examples/Workbench"
+for name, count in [("Depth",85),("Quench",60),("Spindrift",74),("Pulse",29),("Verdigris",89),("Flashpoint",64)]:
+    p = json.loads((bench / f"{name}.json").read_bytes())
+    assert p["last"] - p["first"] + 1 == count and p["brief"]
+assert json.loads((bench / "Quench.json").read_bytes())["exchange"]["options"]["passes"] == 2
+print("Motion, GLB assembly, FLIP, eight facings and verified delivery PASS",flush=True)
 water=cli("--batch", "MCP/examples/studio4.json")
 assert water[4]["total"] == 3
 assert water[7]["plan"]["generated"][0]["at"] == water[6]["samples"][-1]["breakout"]
@@ -102,7 +122,7 @@ def canonical_fields(obj):
         return obj
     if "shading" in obj and isinstance(obj.get("curves"),list):
         obj["curves"].extend([[] for _ in range(97-len(obj["curves"]))])
-        extras=dict(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True)
+        extras=dict(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True,refinement=0.,chemistry=0.,diffusion=0.,soot=0.)
         obj["fluid"]={**extras,**obj["fluid"]}
     return {key:canonical_fields(value) for key,value in obj.items()}
 

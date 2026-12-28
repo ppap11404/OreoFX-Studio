@@ -1,4 +1,4 @@
-# 4.0 · 从制作要求到交付
+# 从制作要求到交付
 
 编辑器和 MCP 使用相同的工程、模拟和渲染器。AI 客户端负责看图、阅读反馈和作美术判断。Studio 本地计算覆盖尺寸、曝光、运动、地面可读性和帧间变化。即使只用命令行批处理也能制作效果和检查文件。
 
@@ -23,7 +23,7 @@ Copy-Item -LiteralPath .\MCP\examples\studio4.json -Destination $root.FullName
 | `Water-Delivery/Validate.json` | 解码后的帧数、色彩、边界、消散、像素比较 |
 | `Water-Delivery/Delivery.json` 与各阶段凭据 | 各项输入、版本和校验记录，恢复时请保留整个目录 |
 
-独立的 `--call` 进程不共用内存。多步制作可用同一 MCP 连接或 `--batch`。实时连接对应打开的编辑器，先调 `session_info`、`project_get`、`parameter_list`。接着调 `effect_info {"min_interface":"3.0"}`。当前应用版本 4.0.0，可写连接提供 108 个工具，只读连接开放 41 个。所有路径相对本次工作目录。编辑前记录 `revision`，现有工程可先 `project_snapshot`。工具接受 `if_revision` 时传入刚读到的版本，冲突后重新读取。
+独立的 `--call` 进程不共用内存。多步制作可用同一 MCP 连接或 `--batch`。实时连接对应打开的编辑器，先调 `session_info`、`project_get`、`parameter_list`。接着调 `effect_info {"min_interface":"4.0"}`。当前应用版本 6.0.0，可写连接提供 136 个工具，只读连接开放 51 个。所有路径相对本次工作目录。编辑前记录 `revision`，现有工程可先 `project_snapshot`。工具接受 `if_revision` 时传入刚读到的版本，冲突后重新读取。
 
 ## 定方向和选源
 

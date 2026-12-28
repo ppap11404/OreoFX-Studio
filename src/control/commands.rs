@@ -72,6 +72,7 @@ fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
                     | "refine_candidate"
                     | "cache_manage"
                     | "effect_game_test"
+                    | "effect_game_tune"
                     | "effect_improve"
                     | "effect_deliver"
                     | "effect_resume"
@@ -136,7 +137,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     }
     if mode == "--help" {
         println!(
-            "Oreo FX Studio 4.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+            "Oreo Workbench 6.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
         );
         return Ok(());
     }

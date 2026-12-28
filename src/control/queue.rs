@@ -5,6 +5,12 @@ use super::*;
 pub(super) mod checkpoint;
 pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
+        "queue_plan",
+        true,
+        "Group up to 64 local projects by the actual solver inputs. Estimate VRAM, output and time, list reuse opportunities and blocking items. Run render_queue optimize=true to execute this order. No file changes.",
+        "projects:projects!",
+    ),
+    (
         "render_resume",
         false,
         "Resume a render_queue folder after restart. Input and output fingerprints are checked. Changed, failed and incomplete items get new directories. Poll render_status.",
@@ -188,12 +194,20 @@ fn status(h: &Host, a: &Value, root: &Path, plan: &Plan) -> Res<Response> {
 }
 
 pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Response> {
+    if n == "queue_plan" {
+        return reply(schedule(h, &read::<Vec<String>>(&a["projects"])?)?.1);
+    }
     let (dest, plan, create) = if n == "render_queue" {
         let files: Vec<String> = read(&a["projects"])?;
         let projects = files
             .iter()
             .map(|file| storage::relative(h, &h.path(&json!({"path":file}), false, &["json"])?))
             .collect::<Res<Vec<_>>>()?;
+        let projects = if a["optimize"] == true {
+            schedule(h, &projects)?.0
+        } else {
+            projects
+        };
         let plan = Plan {
             schema: "OreoFX.queue.1".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -315,4 +329,66 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
             Ok(json!({"clipped":clipped,"skipped":skipped}))
         },
     )
+}
+
+/// Group jobs with the longest common simulation histories. Tie-break on
+/// device/grid reuse, shortest remaining job, then original input position.
+/// The selected order is part of queue.json and stable across resumes.
+fn schedule(h: &Host, files: &[String]) -> Res<(Vec<String>, Value)> {
+    if !(1..=64).contains(&files.len()) {
+        return Err("Use 1..64 projects".into());
+    }
+    let mut remaining = Vec::new();
+    let mut rows = vec![];
+    let mut order = vec![];
+    let mut peak = 0u64;
+    let mut images = 0u64;
+    let mut mib = 0u64;
+    let mut time = 0.;
+    let mut blocked = vec![];
+    for (i, file) in files.iter().enumerate() {
+        let (p, _, _) = input(h, file, "apng")?;
+        let chain = crate::gpu::cache::lineage(&p)?;
+        let e = h.0.gpu.render_estimate(None, &p, p.first, p.last);
+        let sec = e["estimated_seconds"].as_f64().unwrap_or_default();
+        time += sec;
+        images += e["output_images"].as_u64().unwrap_or_default();
+        mib += e["rgba_output_mib"].as_u64().unwrap_or_default();
+        let vram = e["total_planned_mib"].as_u64();
+        peak = peak.max(vram.unwrap_or(0));
+        if vram.is_none() || e["fits"] == false {
+            blocked.push(file.clone())
+        }
+        remaining.push((i, chain, p.grid, sec, vram));
+    }
+    let mut prev = vec![];
+    let mut grid = 0u32;
+    let mut reuse = 0;
+    while !remaining.is_empty() {
+        let rank = |k: usize| {
+            let (i, c, g, t, _) = &remaining[k];
+            let n = prev.iter().zip(c).take_while(|(x, y)| *x == *y).count();
+            (
+                n,
+                *g == grid,
+                std::cmp::Reverse((t * 1000.) as u64),
+                std::cmp::Reverse(*i),
+            )
+        };
+        let winner = (0..remaining.len()).max_by_key(|i| rank(*i)).unwrap();
+        let prefix = rank(winner).0;
+        reuse += prefix;
+        let (i, c, g, sec, vram) = remaining.swap_remove(winner);
+        rows.push(
+            json!({"input_index":i,"project":files[i],"grid":g,"shared_steps":prefix,
+       "estimated_seconds":sec,"total_planned_mib":vram}),
+        );
+        order.push(files[i].clone());
+        prev = c;
+        grid = g;
+    }
+    let v = json!({"projects":order,"items":rows,"blocked":blocked,"peak_planned_mib":peak,"rgba_output_mib":mib,
+ "images":images,"estimated_seconds_cold":time,"reuse_opportunities":reuse,
+ "note":"Shared steps are opportunities. Actual hits depend on cache budget, pinned frames and validated checkpoints."});
+    Ok((order, v))
 }

@@ -10,7 +10,7 @@ pub(super) type Key = [u8; 32];
 
 pub(super) fn basis(grid: u32, adapter: &str) -> Key {
     let mut h = Sha256::new();
-    h.update(b"OreoFX full-state cache v3.1");
+    h.update(b"Oreo Workbench full-state cache v6.0");
     h.update(grid.to_le_bytes());
     h.update(adapter.as_bytes());
     h.update(include_bytes!("../../volume.wgsl"));
@@ -33,6 +33,15 @@ impl Chain {
         let mut h = Sha256::new();
         h.update(self.steps.last().copied().unwrap_or(basis));
         h.update((i as u32).to_le_bytes());
+        if let Some(link) = &p.exchange {
+            h.update(b"coupled-v1");
+            h.update(link.signature(i));
+            h.update(bytemuck::bytes_of(&[
+                link.options.steam,
+                link.options.quench,
+                link.options.impulse,
+            ]));
+        }
         let channel =
             |h: &mut Sha256, values: &[f32]| h.update(bytemuck::cast_slice::<f32, u8>(values));
         let words = |h: &mut Sha256, values: &[[f32; 4]]| {
@@ -57,6 +66,7 @@ impl Chain {
         channel(&mut h, &w[detail + 8][..3]);
         let proc_at = w.len() - crate::procedural::WORDS;
         let solver = detail + 13;
+        channel(&mut h, &w[solver + 2][1..]);
         channel(&mut h, &w[solver]); // RK transport, vorticity, oxygen mixing
         // Changing the incident light, detail or empty space acceleration
         // must not invalidate a single checkpoint.

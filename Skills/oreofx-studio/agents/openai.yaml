@@ -1,4 +1,4 @@
 interface:
-  display_name: "Oreo FX Studio"
-  short_description: "制作水体与烟火特效，按参考调参、审阅并验收透明动画和多面素材"
-  default_prompt: "用 $oreofx-studio 做一套水下爆炸，让白色水雾在气腔破面时喷出，查看两版动态后选片，交付工程和透明 APNG。"
+  display_name: "Oreo 素材工作台"
+  short_description: "制作 GLB 动作、模型挂点、流体和烟火，检查八方向并交付游戏素材"
+  default_prompt: "用 $oreofx-studio 让内置角色出拳，将一个发光水体挂到右手，检查八方向和收拳过程，交付工程、透明 APNG 和合并 GLB。"

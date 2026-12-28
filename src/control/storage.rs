@@ -200,7 +200,7 @@ pub(super) fn workspace_list(h: &Host, a: &Value) -> Res<Response> {
             continue;
         }
         if kind.is_dir() {
-            if name == ".oreofx-cache-v3"
+            if name.starts_with(".oreofx-cache-v")
                 || entry.path().canonicalize().ok().as_ref() != Some(&entry.path())
             {
                 continue;
@@ -217,6 +217,8 @@ pub(super) fn workspace_list(h: &Host, a: &Value) -> Res<Response> {
                 "json"
                     | "obj"
                     | "glb"
+                    | "hdr"
+                    | "bvh"
                     | "abc"
                     | "png"
                     | "webp"

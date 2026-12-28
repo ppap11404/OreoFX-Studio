@@ -12,7 +12,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
 mod binding;
+pub(crate) mod coupling;
+mod flip;
+mod skin;
 pub use binding::Source;
+pub use flip::{Engine, Hydro};
+pub(crate) use skin::extract;
 mod inspector;
 mod shade;
 mod solver;
@@ -83,6 +88,7 @@ impl Pulse {
 #[serde(default, deny_unknown_fields)]
 pub struct Liquid {
     pub kind: Kind,
+    pub hydro: Hydro,
     pub count: u32,
     pub cells: u32,
     pub substeps: u32,
@@ -129,6 +135,7 @@ impl Default for Liquid {
     fn default() -> Self {
         Self {
             kind: Kind::Splash,
+            hydro: Hydro::default(),
             count: 11400,
             cells: 192,
             substeps: 2,
@@ -250,6 +257,7 @@ impl Liquid {
     }
     pub fn valid(&self) -> bool {
         self.allowed()
+            && self.hydro.valid()
             && (128..=48000).contains(&self.count)
             && (64..=384).contains(&self.cells)
             && (1..=5).contains(&self.substeps)
@@ -283,6 +291,9 @@ impl Liquid {
         key.color = [0; 3];
         key.crest = [0; 3];
         key.show_surface = false;
+        key.hydro.sheet = 0.;
+        key.hydro.refraction = 0.;
+        key.hydro.ior = 1.333;
         key
     }
 }
@@ -357,6 +368,7 @@ pub fn project(family: &str, seed: u32) -> Result<Project, String> {
 #[derive(PartialEq)]
 struct Inputs {
     dynamics: Liquid,
+    exchange: Option<(std::sync::Arc<coupling::Link>, Strip)>,
     seed: u32,
     meshes: Vec<crate::mesh::Collider>,
     emitter: Option<crate::mesh::Collider>,
@@ -378,6 +390,11 @@ impl Inputs {
             .then(|| (s.pose, s.keys.clone(), s.start, p.fps));
         Self {
             dynamics: e.dynamics(),
+            exchange: p
+                .exchange
+                .as_ref()
+                .filter(|x| x.options.layer == s.id)
+                .map(|x| (x.clone(), p.stack.base.clone())),
             seed: s.seed,
             meshes,
             emitter,
@@ -389,6 +406,7 @@ struct Entry {
     key: Inputs,
     world: World,
     history: VecDeque<World>,
+    forecast: Option<World>,
 }
 #[derive(Default)]
 pub struct Pool {
@@ -404,7 +422,11 @@ impl Pool {
         let mut bytes = self
             .entries
             .iter()
-            .map(|e| e.world.bytes() + e.history.iter().map(World::bytes).sum::<usize>())
+            .map(|e| {
+                e.world.bytes()
+                    + e.forecast.as_ref().map_or(0, World::bytes)
+                    + e.history.iter().map(World::bytes).sum::<usize>()
+            })
             .sum::<usize>();
         while bytes > Self::CAP {
             if let Some(s) = self
@@ -434,7 +456,7 @@ impl Pool {
         active: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<u8>, String> {
         let src = s.source_frames.unwrap_or_else(|| s.length(p.frames).max(1));
-        let i = s.source_time(t, src);
+        let (i, fraction) = display_clock(s, t, src);
         let key = Inputs::new(e, s, p);
         let index = self.entries.iter().position(|a| a.key == key);
         if let Some(j) = index {
@@ -445,15 +467,18 @@ impl Pool {
                 key,
                 world: World::new(e, s.seed),
                 history: VecDeque::new(),
+                forecast: None,
             });
             self.budget();
         }
         let Entry {
             world,
             history,
+            forecast,
             key,
         } = self.entries.front_mut().unwrap();
         if world.next > i + 1 {
+            *forecast = None;
             *world = history
                 .iter()
                 .filter(|q| q.next <= i + 1)
@@ -467,7 +492,11 @@ impl Pool {
                 if !active() {
                     return Err("已取消液体计算".into());
                 }
-                binding.advance(world, &e.at(world.next), s, p.fps, &mut self.scratch);
+                if let Some(next) = forecast.take().filter(|q| q.next == world.next + 1) {
+                    *world = next;
+                } else {
+                    binding.advance(world, &e.at(world.next), s, p.fps, &mut self.scratch)?;
+                }
                 if world.next % 10 == 0 && !history.iter().any(|a| a.next == world.next) {
                     while history.len() >= 9
                         || (!history.is_empty()
@@ -480,9 +509,28 @@ impl Pool {
                 }
             }
         }
+        let blended;
+        let display = if fraction > 0.0001 {
+            if forecast.is_none() {
+                let mut next = world.clone();
+                let k = next.next;
+                binding::Binding::new(key).advance(
+                    &mut next,
+                    &e.at(k),
+                    s,
+                    p.fps,
+                    &mut self.scratch,
+                )?;
+                *forecast = Some(next);
+            }
+            blended = interpolate(world, forecast.as_ref().unwrap(), fraction);
+            &blended
+        } else {
+            world
+        };
         let image = shade::draw(
             &e.at(i),
-            world,
+            display,
             p,
             pose.particle_model(),
             width,
@@ -523,7 +571,7 @@ pub(crate) fn diagnose(
         if !active() {
             return Err("Liquid analysis cancelled".into());
         }
-        binding.advance(&mut world, &e.at(i), s, p.fps, &mut scratch);
+        binding.advance(&mut world, &e.at(i), s, p.fps, &mut scratch)?;
         if selected.contains(&i) {
             let y = world.drops.iter().map(|d| d.p.y).fold(0.0f32, f32::max);
             let wave = world
@@ -538,10 +586,10 @@ pub(crate) fn diagnose(
                 .iter()
                 .filter(|v| v.abs() > 0.0005)
                 .count();
-            out.push(json!({"frame":i,"particles":world.drops.len(),"height":y,"water_contacts":world.contacts,"mesh_contacts":world.solid_hits,
+            out.push(json!({"frame":i,"particles":world.drops.len(),"height":y,"gpu":{"engine":e.hydro.engine,"device":world.transport.device,"dx":world.transport.dx,"nodes":world.transport.nodes,"steps":world.transport.steps,"projected":world.transport.water},"water_contacts":world.contacts,"mesh_contacts":world.solid_hits,
               "impact_frame":world.first_hit.map(|v|v.0),"impact_position":world.first_hit.map(|v|v.1.to_array()),
               "collision_frame":world.first_solid.map(|v|v.0),"collision_position":world.first_solid.map(|v|v.1.to_array()),
-              "secondary":world.secondary,"wave_peak":wave,"wave_area":area as f32/world.surface.scale().powi(2),
+              "secondary":world.secondary,"evaporation":world.evaporated,"coalesced":world.merged,"breakup":world.broken,"wave_peak":wave,"wave_area":area as f32/world.surface.scale().powi(2),
               "cavity_radius":if e.kind==Kind::Underwater{Some(world.cavity)}else{None},"breakout":world.breakout}));
         }
     }
@@ -574,7 +622,7 @@ pub(crate) fn event(
         if !active() {
             return Err("Event analysis cancelled".into());
         }
-        binding.advance(&mut world, &e.at(i), s, p.fps, &mut scratch);
+        binding.advance(&mut world, &e.at(i), s, p.fps, &mut scratch)?;
         let event = match what {
             "breakout" => world
                 .breakout
@@ -615,4 +663,166 @@ pub(crate) fn event(
         }
     }
     Err(format!("No {what} in active layer {}", s.id))
+}
+
+impl Liquid {
+    pub fn detail(&mut self, on: bool) {
+        self.hydro = if on {
+            Hydro {
+                engine: if self.kind == Kind::Splash {
+                    Engine::Flip
+                } else {
+                    Engine::Apic
+                },
+                grid: 80,
+                iterations: 14,
+                sheet: 0.88,
+                breakup: 0.85,
+                refraction: 0.92,
+                bubble_merge: 0.9,
+                ..Hydro::default()
+            }
+        } else {
+            Hydro::default()
+        };
+    }
+    pub fn material(&mut self, name: &str) -> Result<(), String> {
+        let base = Liquid::new(self.kind);
+        let (color, crest, viscosity, tension, clarity, foam, glint, ior, breakup) = match name {
+            "water" => (
+                base.color,
+                base.crest,
+                base.viscosity,
+                base.tension,
+                base.clarity,
+                base.foam,
+                base.glint,
+                1.333,
+                0.85,
+            ),
+            "foam" => (
+                [161, 199, 211],
+                [238, 252, 251],
+                0.96,
+                0.79,
+                0.28,
+                2.7,
+                0.64,
+                1.23,
+                1.45,
+            ),
+            "oil" => (
+                [32, 23, 17],
+                [217, 171, 87],
+                1.8,
+                1.4,
+                0.24,
+                0.21,
+                1.32,
+                1.48,
+                0.23,
+            ),
+            "acid" => (
+                [73, 156, 23],
+                [220, 251, 91],
+                0.44,
+                0.64,
+                0.61,
+                0.73,
+                1.18,
+                1.37,
+                1.27,
+            ),
+            "lava" => (
+                [176, 46, 5],
+                [255, 189, 49],
+                2.69,
+                1.07,
+                0.04,
+                0.49,
+                0.88,
+                1.64,
+                0.18,
+            ),
+            "gel" => (
+                [22, 98, 113],
+                [129, 235, 213],
+                2.37,
+                2.21,
+                0.91,
+                0.08,
+                1.21,
+                1.51,
+                0.12,
+            ),
+            _ => return Err("material: water, foam, oil, acid, lava, gel".into()),
+        };
+        self.color = color;
+        self.crest = crest;
+        self.viscosity = viscosity;
+        self.tension = tension;
+        self.clarity = clarity;
+        self.foam = foam;
+        self.glint = glint;
+        self.hydro.ior = ior;
+        self.hydro.breakup = breakup;
+        Ok(())
+    }
+}
+
+fn display_clock(s: &Strip, t: usize, len: usize) -> (usize, f32) {
+    let age = s.elapsed(t) + s.trim as f32;
+    let x = if s.repeat {
+        age.rem_euclid(len as f32)
+    } else {
+        age
+    }
+    .min(len.saturating_sub(1) as f32);
+    let x = if s.reverse {
+        len.saturating_sub(1) as f32 - x
+    } else {
+        x
+    };
+    (x.floor() as usize, x.fract())
+}
+fn interpolate(a: &World, b: &World, f: f32) -> World {
+    use std::collections::HashMap;
+    let mut w = a.clone();
+    let mut indices: HashMap<u32, usize> =
+        b.drops.iter().enumerate().map(|(i, d)| (d.id, i)).collect();
+    for d in &mut w.drops {
+        if let Some(i) = indices.remove(&d.id) {
+            let end = &b.drops[i];
+            d.p = d.p.lerp(end.p, f);
+            d.v = d.v.lerp(end.v, f);
+            d.r += (end.r - d.r) * f;
+            d.age += (end.age - d.age) * f;
+            d.air += (end.air - d.air) * f
+        } else {
+            d.p += d.v * f;
+            d.r *= (1. - f).sqrt();
+            d.age += f;
+        }
+    }
+    for d in &b.drops {
+        if indices.contains_key(&d.id) {
+            w.drops.push(solver::Drop {
+                p: d.p - d.v * (1. - f) * d.age.clamp(0., 1.),
+                age: d.age * f,
+                r: d.r * f.sqrt(),
+                ..*d
+            });
+        }
+    }
+    w.cavity += (b.cavity - a.cavity) * f;
+    w.center = w.center.lerp(b.center, f);
+    let mix = |out: &mut [f32], target: &[f32]| {
+        for (x, &y) in out.iter_mut().zip(target) {
+            *x += (y - *x) * f
+        }
+    };
+    mix(&mut w.surface.height, &b.surface.height);
+    mix(&mut w.surface.froth, &b.surface.froth);
+    mix(&mut w.surface.velocity, &b.surface.velocity);
+    w
 }

@@ -170,13 +170,14 @@ fn pooled_pin_across_grids_and_limits() -> Result<(), String> {
     let exact = g.frame(&p, 12, 192)?;
     let final_frame = g.frame(&p, 19, 192)?;
     assert!(g.warm(&p, 19, true, || true).is_err(), "do not evict a pin");
-    assert_eq!(pool.store.lock().ram_locked(), 48 * MIB);
+    let packed = pool.store.lock().ram_locked();
+    assert!(packed > 0 && packed < 48 * MIB);
     assert!(
         pool.configure(
             &mut slot,
             &dir.0,
             Config {
-                ram_mib: 24,
+                ram_mib: 0,
                 ..config
             }
         )
@@ -194,7 +195,7 @@ fn pooled_pin_across_grids_and_limits() -> Result<(), String> {
     same(&final_frame, &g.frame(&p, 19, 192)?);
     assert!(pool.store.lock().stats.ram_restores >= 1);
     pool.clear_checkpoints(Some(g), false)?;
-    assert_eq!(pool.store.lock().ram_used(), 48 * MIB);
+    assert_eq!(pool.store.lock().ram_used(), packed);
     pool.unpin(&key)?;
     pool.clear_checkpoints(Some(g), false)?;
     assert_eq!(pool.store.lock().ram_used(), 0);
@@ -378,7 +379,7 @@ fn retimed_layers_reuse_automatic_host_archive_after_device_swap() -> Result<(),
     let original = slot.as_ref().unwrap().frame(&p, target, 160)?;
     let solved = pool.store.lock().stats.solved;
     assert_eq!(solved, local as u64 + 1);
-    assert_eq!(pool.store.lock().ram_used(), 96 * MIB);
+    assert!((1..96 * MIB).contains(&pool.store.lock().ram_used()));
     drop(slot.take());
     *slot = Some(pool.create_for(&p)?);
     let g = slot.as_ref().unwrap();

@@ -1,6 +1,9 @@
-# Oreo FX Studio 4.0 · AI 接入
+# Oreo 素材工作台 6.0 · AI 接入
 
-先调 `session_info`、`project_get`、`parameter_list`，再用 `effect_info {"min_interface":"3.0"}` 确认功能。[完整流程](../docs/STUDIO4.md) 涵盖水体、原子修订、视觉评审和交付。[工作示例](examples/studio4.json) 在批处理模式下生成一套水下爆炸和候选对照表。实机探针需要另行准备本机游戏，示例不会启动游戏。
+模型和动作的完整示例见 [workbench.json](examples/workbench.json)。从一个空工作目录运行，生成 FLIP 水体网格、带蒙皮的动作、右手装配、材质对照、八方向预览和透明动画。[工作台入门](../docs/WORKBENCH.md) 提供运行命令、连接方式和坐标约定。
+
+
+先调 `session_info`、`project_get`、`parameter_list`，再用 `effect_info {"min_interface":"4.0"}` 确认功能。[完整流程](../docs/STUDIO4.md) 涵盖水体、原子修订、视觉评审和交付。[工作示例](examples/studio4.json) 在批处理模式下生成一套水下爆炸和候选对照表。实机探针需要另行准备本机游戏，示例不会启动游戏。
 
 程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 和转换 OpenVDB 文件需要 Blender。可先让 AI 执行一条具体的任务。
 
@@ -8,7 +11,7 @@
 
 ## 在编辑器里一起修改
 
-1. 打开工程，点击顶部「AI / MCP」，选择一个专门的工作目录。默认只读。要允许 AI 改图、撤销或生成文件，取消只读。
+1. 打开工程，点击顶部「AI 连接」，选择一个专门的工作目录。默认只读。要允许 AI 改图、撤销或生成文件，取消只读。
 2. 点「开启本机 MCP」，复制地址到支持 Streamable HTTP 的客户端。也可以复制 JSON 到使用 mcpServers 配置的客户端。每次启动的地址都不同。
 3. 先调用 session_info 和 project_get。实时编辑会暂停播放，参数、时间轴和预览同步刷新。Ctrl+Z 可以撤销。project_save 在工作目录另存副本，编辑器原来的保存路径保持不变。
 4. AI 面板显示最近调用和导出进度，可随时取消渲染或点「断开并停用」。关闭面板保留服务，退出软件停止服务。切换工作目录和权限要先断开。
@@ -23,12 +26,12 @@
 $work = New-Item -ItemType Directory -Path .\AI-Workspace\Ion
 Copy-Item .\MCP\examples\ai.json $work
 .\OreoFX-MCP.exe --batch "$work\ai.json" > "$work\run.log"
-.\OreoFX-Studio.exe --review "$work\Ion-Choices"
+.\Oreo-Workbench.exe --review "$work\Ion-Choices"
 ```
 
 该示例保存工程基线、搜索参数、复核两个候选，再输出透明脉冲动画、双地形预演和逐帧验收报告。再试请使用新目录。详见 [AI 工作流](../docs/AI.md)、[程序化脚本](../docs/CREATIVE.md)、[缓存与估算](../docs/CACHE.md) 和 [视觉验收](../docs/VISION.md)。
 
-`session_info` 的工具界面版本为 `ai_interface:"3.0"`，应用版本为 4.0.0。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
+`session_info` 的工具界面版本为 `ai_interface:"4.0"`，应用版本为 6.0.0。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
 
 ## 分层工程
 
@@ -54,7 +57,7 @@ Copy-Item .\MCP\examples\ai.json $work
 .\OreoFX-MCP.exe --config --root 'D:\FX' --read-only
 ```
 
-每个 stdio 进程有一个独立工程。默认工作目录为 EXE 旁的 AI-Workspace，指定 --root 时请使用已存在的目录。可在连接参数里加 --project scene.json 预载目录内的工程。OreoFX-Studio.exe --mcp 也能作为 stdio 入口。命令行交互优先使用带控制台输出的 OreoFX-MCP.exe。
+每个 stdio 进程有一个独立工程。默认工作目录为 EXE 旁的 AI-Workspace，指定 --root 时请使用已存在的目录。可在连接参数里加 --project scene.json 预载目录内的工程。Oreo-Workbench.exe --mcp 也能作为 stdio 入口。命令行交互优先使用带控制台输出的 OreoFX-MCP.exe。
 
 客户端不支持 MCP 时可使用 --http 0 启动独立的本机服务。将控制台返回的 URL 末尾 /mcp 换成 /call，向该地址 POST application/json，正文例如 `{"name":"preview_frame","arguments":{"frame":6}}`。响应提供 result 和可选的 png_base64 或 gif_base64，失败提供 error。限本机非浏览器调用，Ctrl+C 停止。
 
@@ -79,7 +82,7 @@ Copy-Item .\MCP\examples\ai.json $work
 
 ## 调参和验收
 
-便携包 MCP/tools.json 由可执行文件生成，列出 108 个工具的输入类型，只读服务开放其中 41 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
+便携包 MCP/tools.json 由可执行文件生成，列出 136 个工具的输入类型，只读服务开放其中 51 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
 

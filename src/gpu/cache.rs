@@ -3,6 +3,7 @@
 //! * RGBA8 playback is only used to shade a frame.
 //! * Exact RGBA16F checkpoints include velocity, dye and transported history.
 //! * The CPU/disk archive belongs to the pool and survives a device/grid swap.
+mod bricks;
 pub(crate) mod budget;
 mod disk;
 mod identity;
@@ -121,13 +122,13 @@ struct Stats {
 }
 impl Archive {
     fn ram_used(&self) -> u64 {
-        self.ram.iter().map(|v| v.tag.bytes()).sum()
+        self.ram.iter().map(|v| v.data.len() as u64).sum()
     }
     fn ram_locked(&self) -> u64 {
         self.ram
             .iter()
             .filter(|v| v.pinned)
-            .map(|v| v.tag.bytes())
+            .map(|v| v.data.len() as u64)
             .sum()
     }
     fn trim_ram(&mut self, limit: u64, extra: u64) -> Result<(), String> {
@@ -142,7 +143,7 @@ impl Archive {
                 .position(|v| !v.pinned)
                 .ok_or("检查点已锁定")?;
             let item = self.ram.remove(pos).unwrap();
-            used -= item.tag.bytes();
+            used -= item.data.len() as u64;
             self.stats.evictions += 1;
         }
         Ok(())
@@ -586,4 +587,23 @@ impl Pool {
     pub(crate) fn unpin(&self, name: &str) -> Result<(), String> {
         self.store.unpin(name)
     }
+}
+
+/// Same chain as checkpoint admission. A queue may use similarity for ordering,
+/// never as authorization to restore an incomplete or mismatched frame.
+pub(crate) fn lineage(p: &Project) -> Result<Vec<[u8; 32]>, String> {
+    if !p.stack.base_active() || !p.solver() {
+        return Ok(vec![]);
+    }
+    let mut c = Chain::default();
+    let times = p.stack.base.source_times(p.frames, p.frames);
+    let end = times[..=p.last]
+        .iter()
+        .max()
+        .copied()
+        .unwrap_or_default()
+        .saturating_add(1)
+        .min(p.frames);
+    c.through([0; 32], p, end, &mut || true)?;
+    Ok(c.steps)
 }

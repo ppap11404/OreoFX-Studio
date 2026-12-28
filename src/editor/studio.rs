@@ -62,9 +62,18 @@ impl Tools {
     pub(super) fn cancel_drag(&mut self) {
         self.drag = None;
     }
+    pub(super) fn has_water(p: &Project) -> bool {
+        p.stack
+            .layers
+            .iter()
+            .any(|l| matches!(&l.content, Content::Liquid(_)))
+    }
     pub(super) fn for_project(p: &Project) -> Self {
         let show = !p.stack.layers.is_empty() || std::env::args().any(|v| v == "--layers");
+        let water = Self::has_water(p);
         Self {
+            water,
+            examples: water,
             layers: show,
             active: if p.stack.base.enabled {
                 0

@@ -114,8 +114,8 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "render_queue",
         false,
-        "Render up to 64 workspace project JSONs sequentially into a new directory. The project sets grid, size, FPS, directions and frame interval. Poll render_status. Frame checkpoints support render_resume after cancellation or restart. Set checkpoint=false for item-level recovery with less disk space.",
-        "path:s! projects:projects! format:fmt checkpoint:b",
+        "Render up to 64 workspace project JSONs sequentially into a new directory. The project sets grid, size, FPS, directions and frame interval. Poll render_status. Frame checkpoints support render_resume after cancellation or restart. Set checkpoint=false for item-level recovery with less disk space. optimize=true groups matching simulation prefixes for cache reuse in the order shown by queue_plan.",
+        "path:s! projects:projects! format:fmt checkpoint:b optimize:b",
     ),
 ];
 pub(super) fn summary(p: &Project) -> Value {

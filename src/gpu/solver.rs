@@ -179,7 +179,7 @@ mod tests {
         )?;
         let estimate = pool.render_estimate(None, &p, 0, 12);
         assert_eq!(estimate["fits"], false);
-        assert_eq!(estimate["vram_mib"]["minimum"], 25_408);
+        assert_eq!(estimate["vram_mib"]["minimum"], 25_612);
         assert!(pool.create_for(&p).is_err());
         assert!(slot.is_none());
         Ok(())
@@ -263,4 +263,36 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "GPU"]
+fn adaptive_fire_and_subcell_chemistry() -> Result<(), String> {
+    let mut p = crate::project::Project::preset(0);
+    p.grid = 128;
+    p.fluid.advanced = true;
+    p.fluid.chemistry = 1.;
+    p.fluid.diffusion = 0.55;
+    p.fluid.soot = 0.62;
+    let gpu = crate::gpu::Gpu::new(128)?;
+    let ref0 = gpu.frame(&p, 10, 240)?;
+    p.fluid.refinement = 1.;
+    assert!(gpu.cached_frames(&p) > 0);
+    let high = gpu.frame(&p, 10, 240)?;
+    let cap = super::cache::budget::fine_cap(p.grid);
+    let active = gpu.active_bricks.get();
+    let changed = high.iter().zip(&ref0).filter(|(a, b)| a != b).count();
+    println!("refined bricks={active}/{cap} changed={changed}");
+    assert!(active > 0 && active <= cap && changed > 300);
+    let mut q = p.clone();
+    q.yaw += 90.;
+    gpu.frame(&q, 10, 240)?;
+    assert_eq!(gpu.frame(&p, 10, 240)?, high);
+    p.fluid.chemistry = 0.;
+    p.fluid.diffusion = 0.;
+    p.fluid.soot = 0.;
+    assert_eq!(gpu.cached_frames(&p), 0);
+    assert!(gpu.frame(&p, 10, 240)? != high);
+    Ok(())
 }

@@ -171,7 +171,7 @@ mod tests {
         let h = Host::new(&tmp.0, false, None)?;
         let invalid = json!({"action":"configure","interval":0,"disk_mib":512});
         assert!(h.call("cache_manage", &invalid).is_err());
-        assert!(!tmp.path(".oreofx-cache-v3").exists());
+        assert!(!tmp.path(".oreofx-cache-v6").exists());
         assert!(
             h.call("cache_manage", &json!({"action":"clear","ram_mib":0}))
                 .is_err()

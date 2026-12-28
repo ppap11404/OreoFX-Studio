@@ -14,6 +14,7 @@ enum Tab {
     Queue,
     Sprite,
     Volume,
+    Motion,
     Pack,
     Reference,
 }
@@ -71,7 +72,7 @@ impl Editor {
         };
         let toggle = ui
             .add(action(&label).min_size(vec2(86., 28.)))
-            .on_hover_text("图像、渲染队列、VDB、序列封装与参考数据   ·   Ctrl + E")
+            .on_hover_text("图像、队列、模型动作、VDB、序列封装与参考数据   ·   Ctrl + E")
             .clicked()
             || ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::E));
         if toggle {
@@ -125,10 +126,13 @@ impl Editor {
                         (Tab::Queue, "队列"),
                         (Tab::Sprite, "SHP"),
                         (Tab::Volume, "VDB 体积"),
+                        (Tab::Motion, "模型动作"),
                         (Tab::Pack, "序列封装"),
                         (Tab::Reference, "参考数据"),
                     ] {
-                        ui.selectable_value(&mut self.exports.tab, tab, name);
+                        if tab != Tab::Motion || self.p.stage.as_ref().is_some_and(|s| s.visual()) {
+                            ui.selectable_value(&mut self.exports.tab, tab, name);
+                        }
                     }
                 });
                 ui.separator();
@@ -202,6 +206,7 @@ impl Editor {
                             }
                             Tab::Sprite => self.sprite_ui(ui, free),
                             Tab::Volume => self.volume_ui(ui, free),
+                            Tab::Motion => self.motion_export_ui(ui, free),
                             Tab::Pack => {
                                 if let Some(pack) = &mut self.pack {
                                     pack.export_ui(ui, free);

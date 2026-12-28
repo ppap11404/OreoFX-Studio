@@ -7,12 +7,12 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     fs::{self, File},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
-pub(super) const DIR: &str = ".oreofx-cache-v3";
-const MAGIC: &[u8; 16] = b"OREOFX-STATE-V3\0";
+pub(super) const DIR: &str = ".oreofx-cache-v6";
+const MAGIC: &[u8; 16] = b"OREOFX-STATE-V6\0";
 const HEADER: usize = 72;
 const FOOTER: u64 = 32;
 type Res<T> = Result<T, String>;
@@ -41,6 +41,7 @@ struct Entry {
     tag: Tag,
     pinned: bool,
     corrupt: bool,
+    bytes: u64,
 }
 impl Tag {
     fn header(self, stamp: [u8; 16]) -> [u8; HEADER] {
@@ -128,7 +129,10 @@ impl Disk {
                 continue;
             };
             let meta = file.metadata().map_err(msg)?;
-            if path != disk.path(tag, false) || meta.len() != tag.disk_bytes(false) {
+            if path != disk.path(tag, false)
+                || meta.len() <= HEADER as u64 + FOOTER
+                || meta.len() > tag.disk_bytes(false) + tag.grid as u64 * 2
+            {
                 continue;
             }
             let pinned = disk.checked(tag, true).is_ok();
@@ -138,6 +142,7 @@ impl Disk {
                     tag,
                     pinned,
                     corrupt: false,
+                    bytes: meta.len(),
                 },
             ));
             if index.len() > 8192 {
@@ -167,7 +172,11 @@ impl Disk {
         let len = if pin {
             HEADER as u64
         } else {
-            tag.disk_bytes(false)
+            self.entries
+                .iter()
+                .find(|v| v.tag == tag)
+                .ok_or_else(|| msg("未知检查点"))?
+                .bytes
         };
         if h != tag.header(self.stamp) || f.metadata().map_err(msg)?.len() != len {
             return Err(msg("检查点归属标记或大小不符"));
@@ -184,12 +193,16 @@ impl Disk {
         self.entries.iter().filter(|e| e.corrupt).map(|e| e.tag)
     }
     pub(super) fn used(&self) -> u64 {
-        self.tags().map(|(t, p)| t.disk_bytes(p)).sum()
+        self.entries
+            .iter()
+            .map(|v| v.bytes + if v.pinned { HEADER as u64 } else { 0 })
+            .sum()
     }
     pub(super) fn locked(&self) -> u64 {
-        self.tags()
-            .filter(|(_, p)| *p)
-            .map(|(t, p)| t.disk_bytes(p))
+        self.entries
+            .iter()
+            .filter(|v| v.pinned)
+            .map(|v| v.bytes + HEADER as u64)
             .sum()
     }
     pub(super) fn contains(&self, tag: Tag) -> bool {
@@ -224,13 +237,7 @@ impl Disk {
             .filter(|e| !e.pinned && Some(e.tag) != keep)
             .copied()
             .collect::<Vec<_>>();
-        if total
-            > limit
-                + candidates
-                    .iter()
-                    .map(|e| e.tag.disk_bytes(false))
-                    .sum::<u64>()
-        {
+        if total > limit + candidates.iter().map(|e| e.bytes).sum::<u64>() {
             return Err(msg("磁盘预算不足，请增大 disk_mib 或先解锁检查点"));
         }
         for e in candidates {
@@ -239,7 +246,7 @@ impl Disk {
             }
             self.remove(e.tag)?;
             evicted += 1;
-            total -= e.tag.disk_bytes(false);
+            total -= e.bytes;
         }
         Ok(evicted)
     }
@@ -292,7 +299,8 @@ impl Disk {
         if path.try_exists().map_err(msg)? {
             return Err(msg("目标位置已存在未知文件，未写入"));
         }
-        let evicted = self.trim(limit, tag.disk_bytes(pin), None)?;
+        let mut evicted = 0;
+        let mut bytes = 0;
         let mut file = File::create_new(&path).map_err(msg)?;
         let h = tag.header(self.stamp);
         let result = (|| {
@@ -306,9 +314,11 @@ impl Disk {
                 written += chunk.len() as u64;
                 Ok(())
             })?;
-            if written != tag.bytes() {
-                return Err(msg("检查点未完成"));
+            if written == 0 || written > tag.bytes() + tag.grid as u64 * 2 {
+                return Err(msg("检查点长度异常"));
             }
+            bytes = written + HEADER as u64 + FOOTER;
+            evicted = self.trim(limit, bytes + if pin { HEADER as u64 } else { 0 }, None)?;
             let checksum = hash.finalize();
             file.write_all(&checksum)
                 .and_then(|_| file.flush())
@@ -332,6 +342,7 @@ impl Disk {
             tag,
             pinned: false,
             corrupt: false,
+            bytes,
         });
         if pin {
             self.pin(tag, true)?;
@@ -343,19 +354,20 @@ impl Disk {
         tag: Tag,
         load: impl FnOnce(&mut dyn Read) -> Res<()>,
     ) -> Res<()> {
-        struct Verified<'a>(&'a mut File, Sha256);
-        impl Read for Verified<'_> {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let n = self.0.read(buf)?;
-                self.1.update(&buf[..n]);
-                Ok(n)
-            }
-        }
+        // Verify the packed file before any bytes are used to alter the GPU.
         let mut file = self.checked(tag, false)?;
-        let mut verified = Verified(&mut file, Sha256::new());
-        verified.1.update(tag.header(self.stamp));
-        load(&mut verified)?;
-        let actual: [u8; 32] = verified.1.finalize().into();
+        let length = file.metadata().map_err(msg)?.len() - HEADER as u64 - FOOTER;
+        let mut hash = Sha256::new();
+        hash.update(tag.header(self.stamp));
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut remaining = length;
+        while remaining > 0 {
+            let count = (remaining as usize).min(buf.len());
+            file.read_exact(&mut buf[..count]).map_err(msg)?;
+            hash.update(&buf[..count]);
+            remaining -= count as u64;
+        }
+        let actual: [u8; 32] = hash.finalize().into();
         let mut expected = [0; 32];
         file.read_exact(&mut expected).map_err(msg)?;
         if expected != actual {
@@ -363,6 +375,12 @@ impl Disk {
                 entry.corrupt = true;
             }
             return Err(msg("检查点校验失败，已改用重新求解"));
+        }
+        file.seek(SeekFrom::Start(HEADER as u64)).map_err(msg)?;
+        let mut source = file.take(length);
+        load(&mut source)?;
+        if source.limit() != 0 {
+            return Err(msg("缓存页数量不符"));
         }
         if let Some(i) = self.entries.iter().position(|e| e.tag == tag) {
             let entry = self.entries.remove(i).unwrap();

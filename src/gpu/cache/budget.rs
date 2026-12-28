@@ -89,9 +89,21 @@ pub(crate) fn pair_mib(grid: u32) -> u64 {
 pub(crate) fn state_mib(grid: u32) -> u64 {
     3 * pair_mib(grid)
 }
+pub(crate) fn fine_cap(grid: u32) -> u32 {
+    match grid {
+        128 => 8192,
+        192 => 16384,
+        256 => 24576,
+        320 => 32768,
+        _ => 48000,
+    }
+}
+pub(crate) fn fine_bytes(grid: u32) -> u64 {
+    4 * (1 + (grid as u64 / 4).pow(3) + 513 * fine_cap(grid) as u64)
+}
 fn fixed_mib(grid: u32, root: bool) -> u64 {
     let fields = if root { 86 } else { 78 };
-    160 + (fields * u64::from(grid).pow(3)).div_ceil(MIB)
+    160 + (fields * u64::from(grid).pow(3) + fine_bytes(grid)).div_ceil(MIB)
 }
 pub(crate) fn minimum_mib(grid: u32, root: bool) -> u64 {
     fixed_mib(grid, root) + pair_mib(grid) * 2

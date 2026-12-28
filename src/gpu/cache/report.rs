@@ -123,6 +123,8 @@ impl Pool {
             let matches = g.cached_frames(p);
             live = json!({
                 "device":g.name,"grid":g.grid,"capacity":g.capture.len(),
+                "refinement":{"bricks":g.active_bricks.get(),"capacity":budget::fine_cap(g.grid),"effective_grid":g.grid*2,
+                "fallback":g.active_bricks.get()>budget::fine_cap(g.grid),"allocated_bytes":budget::fine_bytes(g.grid)},
                 "checkpoint_capacity":g.cache.gpu_slots.get(),
                 "resident":(matches>0).then(||[g.cache.floor.get(),matches-1]),
                 "can_continue":matches>0&&g.cache.live.get(),
@@ -151,6 +153,9 @@ impl Pool {
         json!({
             "ok":true,"config":a.config,"gpu":live,"memory_at_device_open":a.memory,
             "effective_vram_limit_mib":(cap!=budget::UNLIMITED).then_some(cap),
+            "checkpoint_format":{"layout":"8x8x8 bricks","codec":"empty/sign-mask/channel-shuffle/deflate","lossless":true,
+               "ram_unpacked_bytes":a.ram.iter().map(|e|e.tag.bytes()).sum::<u64>(),
+               "disk_unpacked_bytes":a.disk.as_ref().map_or(0,|d|d.tags().map(|(t,_)|t.bytes()).sum::<u64>())},
             "usage":{"vram_estimate_mib":(gpu.is_some()||a.reserved==0).then_some(gpu_mib),"vram_planned_mib":a.reserved,
                 "ram_bytes":a.ram_used(),"ram_pinned_bytes":a.ram_locked(),
                 "disk_bytes":disk_used,"disk_pinned_bytes":disk_pinned},
@@ -313,8 +318,25 @@ impl Pool {
             draw * factor
         };
         let calibrated = (steps == 0 || t.simulation.samples > 0) && t.playback_at_512.samples > 0;
+        let source_px = p.size * p.finish.supersample.min(1024 / p.size).max(1);
+        let exposures = if p.finish.temporal > 0. { 3 } else { 1 };
+        let liquid = p
+            .stack
+            .layers
+            .iter()
+            .filter(|l| p.stack.active(&l.strip))
+            .filter_map(|l| match &l.content {
+                crate::layers::Content::Liquid(q)
+                    if q.hydro.engine != crate::liquid::Engine::Sph =>
+                {
+                    Some((52 * (q.hydro.grid as u64).pow(3) + 2 * 56000 * 80 + 64).div_ceil(MIB))
+                }
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
         let seconds = (ms_sim * steps as f64
-            + ms_draw * renders as f64 * (p.size as f64 / 512.).powi(2))
+            + ms_draw * (renders * exposures) as f64 * (source_px as f64 / 512.).powi(2))
             / 1000.;
         let quality = if calibrated {
             "sampled"
@@ -328,16 +350,17 @@ impl Pool {
         json!({
             "ok":true,"grid":grid,"size":p.size,"faces":p.scene.faces,"range":[first,last],
             "output_images":count,"rgba_output_mib":(4*count as u64*(p.size as u64).pow(2)).div_ceil(MIB),
-            "layer_samples":renders,"solver_steps_cold":cold,"solver_steps":steps,"reused_steps":reused,
+            "layer_samples":renders,"source_px":source_px,"max_exposures":exposures,"liquid_buffers_mib":liquid,
+            "total_planned_mib":selected.map(|s|s.1+liquid),"solver_steps_cold":cold,"solver_steps":steps,"reused_steps":reused,
             "peak_independent_solvers":children,"active_independent_solvers":active_children,
             "checkpoint_mib":state_mib(grid),
             "vram_mib":{"minimum":minimum,"unrestricted":optimal.1,"planned":selected.map(|s|s.1),
                 "budget":(cap!=budget::UNLIMITED).then_some(cap)},
-            "fits":(cap!=budget::UNLIMITED).then_some(selected.is_some()),
+            "fits":(cap!=budget::UNLIMITED).then_some(selected.is_some_and(|s|s.1+liquid<=cap)),
             "suggested_grid":suggested,"base_plan":selected.map(|s|s.0),
             "estimated_seconds":(seconds*1000.).ceil()/1000.,
             "calibration":quality,"timings_ms":t,
-            "notes":"估算包含基础求解和分层绘制，方向共享同一模拟。倒放、重叠曝光、流场粒子、缓存传输和编码用时会有偏差。"
+            "notes":"方向共享基础模拟。显存含液体缓冲，额外驱动开销不计。时长估算不含流体输运、角色光栅化、体素、缓存传输和编码。"
         })
     }
 }

@@ -8,7 +8,7 @@ use crate::{
     preserve::{Hold, Region},
 };
 mod combine;
-mod revision;
+pub(super) mod revision;
 #[cfg(test)]
 mod tests;
 
@@ -152,6 +152,10 @@ fn create(h: &Host, a: &Value, v: &mut View) -> Res<Value> {
             let mut p: Project = serde_json::from_str(data).map_err(err)?;
             if name == "explosion" {
                 p.fluid.advanced = true;
+                p.fluid.chemistry = 1.;
+                p.fluid.diffusion = 0.55;
+                p.fluid.refinement = 1.;
+                p.fluid.soot = 0.62;
             }
             (p, i)
         }

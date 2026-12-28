@@ -12,7 +12,8 @@ fn card_frame(index: usize, frames: usize) -> usize {
 }
 
 fn has_scene(p: &Project) -> bool {
-    !p.scene.empty()
+    p.stage.is_some()
+        || !p.scene.empty()
         || p.stack
             != crate::layers::Stack {
                 draft: p.stack.draft,
@@ -30,12 +31,35 @@ fn main_preset(source: &Project, index: usize, reuse: bool) -> Project {
     p.stack.draft = source.stack.draft;
     if reuse {
         p.scene = source.scene.clone();
+        p.stage = source.stage.clone();
+        p.brief = source.brief.clone();
         p.stack = source.stack.clone();
+        if source.stage.as_ref().is_some_and(|s| s.visual()) {
+            p.environment = source.environment.clone();
+            p.shading.sun = source.shading.sun;
+            p.zoom = source.zoom;
+            p.yaw = source.yaw;
+            p.pan = source.pan;
+            p.offset = source.offset;
+            p.elevation = source.elevation;
+            if !p.stack.base.enabled && p.stack.layers.is_empty() {
+                p.stack.base.enabled = true;
+                p.stage_mut().output = crate::bench::Output::Composite;
+            }
+        }
     }
     if p.orb.enabled {
         p.stack.loop_blend = p.stack.loop_blend.min(p.frames / 2);
     } else {
-        p.resize(source.frames);
+        let just_model = reuse
+            && source.stage.as_ref().is_some_and(|s| s.visual())
+            && !source.stack.base.enabled
+            && source.stack.layers.is_empty();
+        p.resize(if just_model {
+            source.frames.max(p.frames)
+        } else {
+            source.frames
+        });
     }
     p
 }
@@ -216,7 +240,7 @@ impl Editor {
         for (j, s) in PRESETS.iter().enumerate() {
             let (r, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 65.), Sense::click());
-            let selected = j == self.p.preset;
+            let selected = self.p.stack.base.enabled && j == self.p.preset;
             let painter = ui.painter_at(r);
             painter.rect_filled(
                 r,

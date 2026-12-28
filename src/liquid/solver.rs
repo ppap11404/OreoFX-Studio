@@ -45,7 +45,7 @@ impl Surface {
     }
     // A compact push-pull stencil, with a compensating trough around
     // the centre. Deposits use the impact footprint instead of a texel.
-    fn impulse(&mut self, p: Vec2, r: f32, energy: f32, foam: f32) {
+    pub(super) fn impulse(&mut self, p: Vec2, r: f32, energy: f32, foam: f32) {
         let s = self.scale();
         let mid = (p + EXTENT) * s;
         let rad = (r * s).max(1.65);
@@ -258,12 +258,16 @@ impl Impact {
 pub(super) struct World {
     pub next: usize,
     pub surface: Surface,
+    pub transport: flip::Transport,
     pub drops: Vec<Drop>,
     pub seed: u32,
     pub cavity: f32,
     pub center: Vec3,
     pub contacts: u32,
     pub secondary: u32,
+    pub evaporated: f32,
+    pub merged: u32,
+    pub broken: u32,
     pub breakout: Option<usize>,
     pub solid_hits: u32,
     pub first_hit: Option<(usize, Vec3)>,
@@ -276,6 +280,7 @@ impl World {
         Self {
             next: 0,
             surface: Surface::new(e.cells as usize),
+            transport: Default::default(),
             drops: Vec::with_capacity(e.count as usize),
             seed,
             cavity: 0.038,
@@ -283,6 +288,9 @@ impl World {
             center: Vec3::new(0., -e.depth, 0.),
             contacts: 0,
             secondary: 0,
+            evaporated: 0.,
+            merged: 0,
+            broken: 0,
             solid_hits: 0,
             first_hit: None,
             first_solid: None,
@@ -291,7 +299,9 @@ impl World {
         }
     }
     pub fn bytes(&self) -> usize {
-        self.drops.capacity() * std::mem::size_of::<Drop>() + self.surface.height.len() * 12
+        self.drops.capacity() * std::mem::size_of::<Drop>()
+            + self.surface.height.len() * 12
+            + self.transport.bytes()
     }
     // Water occupies the initial jet core. Fine drops and entrained mist
     // have much greater area per unit mass and fall behind the crest.
@@ -583,7 +593,7 @@ impl World {
         scratch: &mut Scratch,
         mask: Option<(&crate::mesh::Mask, Mat4)>,
         mut feed: Option<&mut binding::Feed<'_, '_>>,
-    ) {
+    ) -> Result<(), String> {
         self.seed_surface(e);
         let dt = (e.substeps as f32).recip();
         let wet = e.kind == Kind::Underwater;
@@ -593,6 +603,7 @@ impl World {
         for k in 0..e.substeps {
             self.emit(e, k, feed.as_deref_mut());
             scratch.pairs(&mut self.drops, e, dt);
+            self.transport.transfer(&mut self.drops, e, dt)?;
             scratch.extra.clear();
             for d in &mut self.drops {
                 let dt = (dt + d.age.min(0.)).max(0.);
@@ -701,9 +712,97 @@ impl World {
                 .min(MAX_ACTIVE.saturating_sub(self.drops.len()));
             self.drops.extend_from_slice(&scratch.extra[..n]);
         }
+        if e.hydro.bubble_merge > 0. && wet {
+            self.merge(e.hydro.bubble_merge)
+        }
+        if e.hydro.breakup > 0. {
+            self.fragment(e)
+        }
         hit.commit(&mut self.first_hit, self.next);
         wall.commit(&mut self.first_solid, self.next);
         self.surface.flow(e);
         self.next += 1;
+        Ok(())
+    }
+}
+
+impl World {
+    // A local coalescence pass. A bubble can join at most one neighbour in
+    // a frame. We keep volume, centroid and momentum, including at low counts.
+    fn merge(&mut self, strength: f32) {
+        let mut bins = std::collections::HashMap::new();
+        let t = self.next as u32;
+        let shift = Vec3::new(unit(t), unit(t ^ 315), unit(t ^ 1572));
+        for i in 0..self.drops.len() {
+            let a = self.drops[i];
+            if a.phase != Phase::Bubble || a.age < 0.7 || a.r >= 0.023 {
+                continue;
+            }
+            let key = (a.p * 32. + shift).floor().as_ivec3();
+            let Some(j) = bins.remove(&key) else {
+                bins.insert(key, i);
+                continue;
+            };
+            let b: Drop = self.drops[j];
+            let rel = (a.v - b.v).length();
+            let chance = (0.7 * strength / (1. + rel * 110.)).min(1.);
+            if a.p.distance(b.p) > (a.r + b.r) * 1.3 || unit(a.id ^ b.id ^ t) > chance {
+                bins.insert(key, if a.r > b.r { i } else { j });
+                continue;
+            }
+            let volume = a.r.powi(3) + b.r.powi(3);
+            let f = a.r.powi(3) / volume;
+            self.drops[j] = Drop {
+                r: volume.cbrt(),
+                p: b.p.lerp(a.p, f),
+                v: b.v.lerp(a.v, f),
+                air: b.air + (a.air - b.air) * f,
+                life: b.life.max(b.age + a.life - a.age),
+                ..b
+            };
+            self.drops[i].r = 0.;
+            self.merged += 1;
+        }
+        self.drops.retain(|d| d.r > 0.);
+    }
+    fn fragment(&mut self, e: &Liquid) {
+        let t = self.next as u32;
+        for i in 0..self.drops.len() {
+            if self.drops.len() >= MAX_ACTIVE {
+                break;
+            }
+            let d = self.drops[i];
+            if d.phase != Phase::Water || d.age < 2.5 || d.r < 0.006 || d.p.y < 0.04 {
+                continue;
+            }
+            let rel = d.v - Vec3::from(e.wind) * 0.009;
+            let stress = (rel.length_squared() * d.r * 28000. + d.air * 0.36)
+                / (0.8 + e.tension + e.viscosity);
+            let mut rng = Dice(mix32(d.id ^ t.wrapping_mul(0x63d83595)));
+            if rng.f() >= (stress - 0.16).clamp(0., 1.8) * 0.065 * e.hydro.breakup {
+                continue;
+            }
+            let z = 0.045 + 0.19 * rng.f();
+            let axis = rng.ball().cross(rel).normalize_or_zero();
+            let sep = axis * d.r * 1.14;
+            let kick = axis * (0.002 + rng.f() * 0.009) + rel * 0.04;
+            let small = Drop {
+                p: d.p + sep * (1. - z),
+                v: d.v + kick * (1. - z),
+                r: d.r * z.cbrt(),
+                air: 1.,
+                phase: Phase::Spray,
+                id: mix32(d.id ^ t),
+                ..d
+            };
+            self.drops[i] = Drop {
+                p: d.p - sep * z,
+                v: d.v - kick * z,
+                r: d.r * (1. - z).cbrt(),
+                ..d
+            };
+            self.drops.push(small);
+            self.broken += 1;
+        }
     }
 }

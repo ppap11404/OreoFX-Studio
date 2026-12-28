@@ -1,18 +1,18 @@
 # 用 AI 做完一条特效
 
-Oreo FX Studio 4.0 的 MCP 提供 108 个工具。先看 [4.0 工作流](STUDIO4.md)，有水花或喷流需求时可从[液体制作](LIQUID.md)开始。常用的一条流程是 **设定目标 → 做基线 → 搜索多个版本 → 看动画 → 调整或采用 → 导出 → 看成品**。模型由你使用的 AI 客户端提供，工作区、工程和 GPU 渲染在本机。可写连接能编辑，41 个只读工具可供另一位审阅者查看。
+Oreo 素材工作台 6.0 的 MCP 提供 136 个工具。动作、GLB 模型和挂点请先看[工作台入门](WORKBENCH.md)。先看 [特效工作流](STUDIO4.md)，有水花或喷流需求时可从[液体制作](LIQUID.md)开始。常用的一条流程是 **设定目标 → 做基线 → 搜索多个版本 → 看动画 → 调整或采用 → 导出 → 看成品**。模型由你使用的 AI 客户端提供，工作区、工程和 GPU 渲染在本机。可写连接能编辑，41 个只读工具可供另一位审阅者查看。
 
 ## 第一次运行
 
-1. 要直接改打开的工程，选顶部「AI / MCP」，选工作目录、关闭只读、开启本机 MCP，把本次连接地址交给可信的客户端。此时 `session_info.live` 为 true。要让 AI 独立后台制作，用便携包 `OreoFX-MCP.exe --config` 生成 stdio 配置。两种接入的工程各自独立。详见[接入说明](../MCP/README.md)。
-2. 打开 AI 客户端支持的技能目录，把随包的 `Skills/oreofx-studio` 整个目录复制进去。启用新工具后重连。`session_info.version` 应为 4.0.0，`ai_interface` 为 3.0。`--tools` 可导出当前模式的 JSON 接口，便携包的 `MCP/tools.json` 是可写目录。
+1. 要直接改打开的工程，选顶部「AI 连接」，选工作目录、关闭只读、开启本机 MCP，把本次连接地址交给可信的客户端。此时 `session_info.live` 为 true。要让 AI 独立后台制作，用便携包 `OreoFX-MCP.exe --config` 生成 stdio 配置。两种接入的工程各自独立。详见[接入说明](../MCP/README.md)。
+2. 打开 AI 客户端支持的技能目录，把随包的 `Skills/oreofx-studio` 整个目录复制进去。启用新工具后重连。`session_info.version` 应为 6.0.0，`ai_interface` 为 4.0。`--tools` 可导出当前模式的 JSON 接口，便携包的 `MCP/tools.json` 是可写目录。
 3. 在便携包根目录打开 PowerShell，下面的例子会做出一组 24 帧离子脉冲，输出写入全新的 Ion 目录。重复试验时请换目录。
 
 ```powershell
 $work = New-Item -ItemType Directory -Path .\AI-Workspace\Ion
 Copy-Item -LiteralPath .\MCP\examples\ai.json -Destination $work
 .\OreoFX-MCP.exe --batch "$work\ai.json" > "$work\run.log"
-.\OreoFX-Studio.exe --review "$work\Ion-Choices"
+.\Oreo-Workbench.exe --review "$work\Ion-Choices"
 ```
 
 打开 [ai.json](../MCP/examples/ai.json) 能看到整条工作流。示例会采用自动推荐的候选生成样片。`Ion.json` 是可编辑工程，`Ion.png` 是透明 APNG，`Ion-Scene.apng` 是游戏比例预演，`Ion-Checked.json` 是与重渲染的逐帧对照。`Ion-Choices` 保留其他方案。批处理的每个步骤共享工程，运行到耗时任务时自动等待。单次 `--call` 进程退出后内存工程消失。嵌套的 `arguments.out` 是报告或场景动画文件名，同级 `out` 是返回的图片、GIF 或 APNG。
@@ -127,3 +127,24 @@ AI 应先读取 `session_info`、`project_get` 和 `parameter_list`。`project_g
 先 `analyze_quality` 看触边、过曝、闪烁、突然消失、尾帧、循环接缝和各方向挂点。打开问题帧核实。用 `project_save` 保存工程。`render_animation` 输出本面 APNG 或 PNG 序列，`render_directions` 输出 8、16 或 32 面和方向清单。固定世界光时用 `rotation_set` 转效果，保留 `shading.sun`。`render_shp` 按当前面输出 FX.shp 和 FX.pal，默认半尺寸和 30% 透明度扩散。
 
 `export_validate` 回读实际成品。通过 `compare_project:true` 与重渲染对照，或指定 `source` 查看 SHP 量化和仿色损失。检查 `valid/issues/mismatches`，逐面核对 `views`。`scene_preview` 可把实际文件放到六种底图、坦克和地堡上，也可用工作区内截图和单位。`index` 选单帧，`poster` 指定动画预演附带的海报帧。检查 `max_lost_alpha` 和 `outside_scene`。场景画布裁切时先扩大预演窗口，源素材触边才需要调整镜头。该预演为离屏合成，真正的挂点和帧率仍以游戏为准。
+
+## 把反馈变成可以复核的调整
+
+1. 先用 `stage_info` 和 `project_get` 确认当前素材。若对方要求只参考范围和时长，限定参考特征，跳过颜色学习。先在固定种子下执行 `effect_phases`。它分开报告亮度峰值、覆盖、透明边缘和地面足迹。帧段短时逐帧看，较长时先抽样再对峰值附近加密。
+2. `target_fit` 按画布下的游戏像素和液体事件拟合，默认游戏尺寸为导出的一半。横向每格 60 px，纵向每格 30 px。`game_px` 指缩放后的整幅宽度。`apex` 指水柱最高点，`impact` 指最高点后接触数量的峰值，`fade` 指尾段衰减。先 `dry_run` 比较 `before_loss`、`after_loss` 与 `final`，再执行认可的版本。`accepted` 只表示实测有改进，逐项对照用户目标。
+3. `effect_repair` 针对裁边、过曝、弱轮廓、拖尾和异常空帧试修。`locks` 保持指定控制项，`layers` 保护图层，`preserve` 保护指定时间或区域的像素。试修未改善时保留原工程。若需回滚已接受的候选，用 `undo` 或恢复先前快照。
+4. 小尺寸成品可用 `sprite_finish` 预设 `game`、`pixel`、`spark`、`smoke` 或 `clean`，再给 `values` 中的 `detail`、`temporal`、`supersample`、`fade_out` 等参数。快速运动时检查残影，半透明边缘需同时看深、浅背景。`supersample` 可选 1 至 4，内部图像边长限制为 1024。
+5. 只从明确认可的样片学习风格。`style_learn` 将六阶段的色彩、透明度与对比度统计保存在当前工作区，原图不复制到风格条目。用 `style_catalog` 查找，`style_distance` 比较 1 至 8 个风格的加权结果。`style_apply` 做可编辑调色，保留几何和节奏，按测量结果决定是否接受。统计距离不能替代实际看图。
+6. 再跑一次 `effect_phases`，查看成片与游戏尺寸的接触表，导出后用 `effect_status` 看验证。需要真实游戏背景时见 [Oreo 实机验收](GAME_TEST.md)。时间和显存有限时见 [预算](CACHE.md)。
+
+以 74 帧水花为例，先估计水柱和落水时机，再按拟合后的工程判断。
+
+```json
+[
+  {"name":"effect_create","arguments":{"family":"splash","seed":25513,"grid":128,"size":512}},
+  {"name":"effect_phases","arguments":{"samples":74,"width":160,"detail":true},"out":"Before.png"},
+  {"name":"target_fit","arguments":{"targets":{"width_cells":3.2,"apex":18,"impact":41,"fade":65,"brightness":0.65},"samples":74,"width":128,"iterations":5,"locks":["seed","sun"]}},
+  {"name":"effect_phases","arguments":{"samples":74,"width":160},"out":"After.png"},
+  {"name":"project_save","arguments":{"path":"Fitted.json"}}
+]
+```

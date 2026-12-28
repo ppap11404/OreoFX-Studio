@@ -128,6 +128,9 @@ impl Field {
             }
         }
     }
+    pub(crate) fn samples(&self, i: usize) -> Option<&[[f32; 4]]> {
+        self.flows.get(i)?.as_ref().map(|f| f.data.as_slice())
+    }
     pub fn has(&self, frame: usize) -> bool {
         self.flows.get(frame).is_some_and(Option::is_some)
     }

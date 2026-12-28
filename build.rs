@@ -33,10 +33,10 @@ fn main() {
     std::fs::write(&file, ico).unwrap();
     winresource::WindowsResource::new()
         .set_icon(file.to_str().unwrap())
-        .set("ProductName", "Oreo FX Studio")
+        .set("ProductName", "Oreo Workbench")
         .set(
             "FileDescription",
-            "Oreo FX Studio - Volumetric Sprite Editor",
+            "Oreo Workbench - GLB, Character Animation and Visual Effects",
         )
         .compile()
         .unwrap();

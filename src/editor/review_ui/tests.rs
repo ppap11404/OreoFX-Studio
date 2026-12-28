@@ -3,7 +3,12 @@
 //! events. No visible window or native file dialogs are needed.
 use super::*;
 
-fn run(ctx: &Context, e: &mut Editor, events: Vec<Event>, size: Vec2) -> Vec<(String, Rect)> {
+pub(in crate::editor) fn run(
+    ctx: &Context,
+    e: &mut Editor,
+    events: Vec<Event>,
+    size: Vec2,
+) -> Vec<(String, Rect)> {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         events,
@@ -23,7 +28,7 @@ fn run(ctx: &Context, e: &mut Editor, events: Vec<Event>, size: Vec2) -> Vec<(St
         })
         .collect()
 }
-fn click(ctx: &Context, e: &mut Editor, size: Vec2, label: &str) {
+pub(in crate::editor) fn click(ctx: &Context, e: &mut Editor, size: Vec2, label: &str) {
     for _ in 0..4 {
         run(ctx, e, vec![Event::PointerGone], size);
     }

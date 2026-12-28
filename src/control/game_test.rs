@@ -15,8 +15,11 @@ mod fixture;
 mod footprint;
 #[path = "../../tools/oreo-game-test/input.rs"]
 mod input;
+#[path = "../../tools/oreo-game-test/tune.rs"]
+mod tune;
 use engine::Game;
 use input::Clip;
+pub(super) use tune::tune;
 
 pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
@@ -26,10 +29,16 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
         "path:s view:i frame:i preview:b phase:s",
     ),
     (
+        "effect_game_tune",
+        false,
+        "Measure and improve an active single-view snapshot in the approved local muted Oreo.exe. Re-render, compare game-only pixel contrast against the pre-trigger screen and optionally target width_cells. Retain best verified JSON/APNG. Does not alter the source. 1..4 attempts. Poll render_status. Verify met, valid, winner and report.",
+        "out:s! terrain:s motion:s mount:s frames:indices divisor:i attempts:i min_delta:n width_cells:n size:size",
+    ),
+    (
         "effect_game_test",
         false,
-        "Launch the approved, muted local Oreo.exe in a private offline test match. path is a workspace APNG or directions folder. out must be new. terrain=water/grass/snow/night, mount=cell/unit. Up to 10 zero-based frames and 8 views. divisor=1..8 sets PictureSize. Cell stress tests allow repeats=1..3 and interval ticks. performance defaults true. Poll render_status, check valid and issues, then game_test_info.",
-        "path:s! out:s! terrain:s frames:indices views:indices divisor:i performance:b repeats:i interval:i mount:s",
+        "Launch the approved, muted local Oreo.exe in a private offline test match. path is a workspace APNG or directions folder. out must be new. terrain=water/grass/snow/night, mount=cell/unit. Unit motion=static/move/wake (ship, water)/turret (land). Optional unit_glb workspace GLB with body node and companion mask. The engine tests two ModelSize values and compares measured geometry. model_size in leptons. Trajectory verified against the simulation. Up to 10 zero-based frames and 8 views. divisor=1..8 sets PictureSize. Cell stress tests allow repeats=1..3 and interval ticks. performance defaults true. Poll render_status, check valid and issues, then game_test_info.",
+        "path:s! out:s! terrain:s frames:indices views:indices divisor:i performance:b repeats:i interval:i mount:s motion:s unit_glb:s model_size:i",
     ),
 ];
 
@@ -37,10 +46,56 @@ const SCHEMA: &str = "OreoFX.game-test.1";
 const BEFORE: usize = 12;
 const FIRST: usize = BEFORE + 1;
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
+struct UnitModel {
+    source: String,
+    size: u32,
+    sha256: String,
+    mask_sha256: Option<String>,
+    #[serde(skip)]
+    glb: Arc<Vec<u8>>,
+    #[serde(skip)]
+    mask: Option<Arc<Vec<u8>>>,
+}
+impl UnitModel {
+    fn load(h: &Host, source: &str, size: u32) -> Res<Self> {
+        if !(96..=1536).contains(&size) {
+            return Err("model_size in leptons must be 96..1536".into());
+        }
+        workspace_path(source)?;
+        let path = h.path(&json!({"path":source}), false, &["glb"])?;
+        let glb = bounded(&path, crate::bench::MAX_FILE)?;
+        let model = crate::bench::model::Model::new(
+            crate::bench::motion::Source::embedded("unit.glb".into(), glb.clone()),
+            None,
+        )?;
+        if !model.has("node:body") {
+            return Err("Oreo unit GLB must have a unique body node".into());
+        }
+        let mut mask = None;
+        let sibling = path.with_extension("mask.png");
+        if sibling.exists() {
+            let key = storage::relative(h, &sibling)?;
+            let safe = h.path(&json!({"path":key}), false, &["png"])?;
+            let tex = crate::bench::model::Mask::from_file(&safe)?;
+            mask = Some(Arc::new(tex.data.0.to_vec()))
+        }
+        Ok(Self {
+            source: source.into(),
+            size,
+            sha256: digest(&glb),
+            mask_sha256: mask.as_ref().map(|v| digest(v)),
+            glb: Arc::new(glb),
+            mask,
+        })
+    }
+}
+#[derive(Debug, Clone, serde::Serialize)]
 struct Options {
     terrain: String,
     mount: String,
+    motion: String,
+    unit_glb: Option<UnitModel>,
     frames: Vec<usize>,
     views: Vec<usize>,
     divisor: Option<u32>,
@@ -65,7 +120,18 @@ impl Options {
         };
         let opt = Self {
             terrain: field(a, "terrain", "water".to_owned())?,
-            mount: field(a, "mount", "cell".to_owned())?,
+            mount: field(
+                a,
+                "mount",
+                if a["unit_glb"].is_string() || a.get("motion").is_some_and(|s| s != "static") {
+                    "unit"
+                } else {
+                    "cell"
+                }
+                .to_owned(),
+            )?,
+            motion: field(a, "motion", "static".to_owned())?,
+            unit_glb: None,
             frames: list("frames", 10, 360)?,
             views: list("views", 8, 32)?,
             divisor: field(a, "divisor", None)?,
@@ -77,6 +143,20 @@ impl Options {
             || !matches!(opt.mount.as_str(), "cell" | "unit")
         {
             return Err("Expected terrain=water/grass/snow/night, mount=cell/unit".into());
+        }
+        if a["unit_glb"].is_string() && !opt.unit()
+            || a["model_size"].is_number() && !a["unit_glb"].is_string()
+        {
+            return Err("Specify unit_glb with mount=unit to use model_size".into());
+        }
+        if !matches!(opt.motion.as_str(), "static" | "move" | "wake" | "turret")
+            || opt.motion != "static" && !opt.unit()
+            || opt.motion == "wake" && !opt.is_water()
+            || opt.motion == "turret" && opt.is_water()
+        {
+            return Err(
+                "Use motion=static, move on a unit, wake on water, or turret on land".into(),
+            );
         }
         if !(1..=3).contains(&opt.repeats)
             || opt.interval >= 360
@@ -187,7 +267,7 @@ fn info(h: &Host, a: &Value) -> Res<Response> {
                 json!({"available":!busy && !h.0.ro,"busy":busy,"read_only":h.0.ro,
               "sha256":g.hash,"source":g.source,"executable":"Oreo.exe","preflight_only":true,
               "offline":true,"muted":true,"protocol":1,"terrains":["water","grass","snow","night"],
-              "mounts":["cell","unit"],"max_frames":10,"max_views":8,"max_repeats":3}),
+              "mounts":["cell","unit"],"motions":["static","move","wake","turret"],"max_frames":10,"max_views":8,"max_repeats":3}),
             )
         });
         return reply(
@@ -258,7 +338,10 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value) -> Res<Response> {
     if n != "effect_game_test" || h.0.ro {
         return Err("Game tests require a writable session".into());
     }
-    let opt = Options::parse(a)?;
+    let mut opt = Options::parse(a)?;
+    if let Some(path) = a["unit_glb"].as_str() {
+        opt.unit_glb = Some(UnitModel::load(h, path, field(a, "model_size", 448u32)?)?)
+    }
     let source = a["path"].as_str().ok_or("Expected path")?;
     let out = a["out"].as_str().ok_or("Expected out")?;
     workspace_path(out)?;
@@ -324,7 +407,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value) -> Res<Response> {
             "settings":opt,"first_tick":FIRST,"valid":valid,"issues":issues,"results":results});
         storage::new_json(&dest.join("report.json"), &report)?;
         let summaries=results.iter().map(|v|json!({"view":v["view"],"valid":v["valid"],"strongest":v["strongest"],
-            "screenshot":v["screenshot"],"peak_pixels":v["peak_pixels"],"max_simultaneous":v["max_simultaneous"],
+            "screenshot":v["screenshot"],"motion":v["motion"],"model_proof":v["model_proof"],"peak_pixels":v["peak_pixels"],"max_simultaneous":v["max_simultaneous"],
             "present_fps":v["performance"]["present_fps"]})).collect::<Vec<_>>();
         Ok(json!({"stage":"complete","valid":valid,"issues":issues,
             "report":storage::relative(h,&dest.join("report.json"))?,"results":summaries}))

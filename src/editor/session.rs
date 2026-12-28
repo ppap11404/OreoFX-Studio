@@ -224,7 +224,10 @@ impl Editor {
         };
         let mut app = Self::new(ctx, shot, project, session);
         app.session_path = location;
-        if file.is_some() {
+        if file
+            .as_ref()
+            .is_some_and(|path| super::workbench::drag_kind(path).is_none())
+        {
             app.file = file;
         }
         if let Some(m) = message {

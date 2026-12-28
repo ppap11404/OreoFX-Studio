@@ -62,6 +62,19 @@ fn patchable(n: &str) -> bool {
     matches!(
         n,
         "project_create"
+            | "render_budget"
+            | "asset_import"
+            | "stage_update"
+            | "motion_apply"
+            | "motion_edit"
+            | "glb_set"
+            | "liquid_engine"
+            | "fluid_bake"
+            | "sprite_finish"
+            | "style_apply"
+            | "target_fit"
+            | "effect_repair"
+            | "scene_light"
             | "parameter_set"
             | "curve_set"
             | "keyframe_set"
@@ -272,7 +285,21 @@ fn describe(p: &Project) -> Res<Value> {
     plain.scene.focus = p.scene.focus;
     plain.scene.pitch = p.scene.pitch;
     plain.scene.wire = p.scene.wire;
+    plain.environment = None;
     let mut result = json!(plain);
+    result["brief"] = json!(p.brief);
+    result["finish"] = json!(p.finish);
+    if let Some(s) = &p.stage {
+        result["stage"] = s.info();
+        result["stage_id"] = json!(fingerprint(&**s)?)
+    }
+    if let Some(s) = &p.environment {
+        result["environment"] = s.info();
+        result["environment_id"] = json!(fingerprint(&**s)?)
+    }
+    if let Some(s) = &p.exchange {
+        result["exchange"] = json!(fingerprint(&**s)?)
+    }
     result["curves"] = studio_api::detail(p, 0)?["effect"]["curves"].take();
     result["meshes"] = json!(
         p.scene

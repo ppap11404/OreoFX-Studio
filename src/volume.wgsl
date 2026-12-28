@@ -6,7 +6,7 @@ struct Settings {
     wave:vec4f, stages:array<vec4f,3*STAGE_WORDS>, detail:vec4f, arcTint:vec4f, arcOptions:vec4f, vapor:vec4f,
     fuel:vec4f, circulation:vec4f, center:vec4f, breeze:vec4f, axis:vec4f,
     horizontal:vec4f, vertical:vec4f, eye:vec4f, sun:vec4f,
-    solver:vec4f, relief:vec4f,
+    solver:vec4f, relief:vec4f, reactive:vec4f, sunColor:vec4f, skyColor:vec4f, groundColor:vec4f,
     jets:array<vec4f,36>, procedural:array<vec4f,PROC_WORDS>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
@@ -35,6 +35,7 @@ struct Settings {
 @group(0) @binding(20) var<storage,read> cells:array<u32>;
 @group(0) @binding(23) var<storage,read_write> profileOut:array<vec4u>;
 @group(0) @binding(24) var<storage,read_write> coarseFlow:array<vec4f>;
+@group(0) @binding(28) var<storage,read> wetField:array<vec4f>;
 const N=GRID_SIZE;
 override HIGH_ORDER:bool=false;
 // Read projected velocities in world units per frame. Filter over each
@@ -47,7 +48,7 @@ fn sampleFlow(@builtin(global_invocation_id) id:vec3u) {
         let d=vec3f(vec3u(i&1u,(i>>1u)&1u,(i>>2u)&1u))-0.5;
         vel+=textureSampleLevel(field,filt,center+d/48.,0.).xyz;
     }
-    coarseFlow[id.x+24u*(id.y+24u*id.z)]=vec4f(vel*0.125,0.);
+    coarseFlow[id.x+24u*(id.y+24u*id.z)]=vec4f(vel*0.125,textureSampleLevel(ink,filt,center,0.).y);
 }
 fn occupied(p:vec3i)->bool{
     let i=u32(idx(p));
@@ -281,10 +282,48 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
                 // Integrate a first-order fuel reaction, limiting by local
                 // oxygen mass even for the largest allowed artist gain.
                 let ignition=smoothstep(0.04,0.52,dye.y+reaction*0.22);
+                if u.reactive.z>0.{
+                    // A bounded scalar diffusion step. Oxygen deficiency and hot
+                    // fresh fuel cross the interface at different rates.
+                    let dx=vec3f(1./f32(N),0.,0.);
+                    let sum=textureSampleLevel(ink,filt,foot+dx,0.)+textureSampleLevel(ink,filt,foot-dx,0.)+
+                        textureSampleLevel(ink,filt,foot+dx.yxz,0.)+textureSampleLevel(ink,filt,foot-dx.yxz,0.)+
+                        textureSampleLevel(ink,filt,foot+dx.zyx,0.)+textureSampleLevel(ink,filt,foot-dx.zyx,0.);
+                    let k=u.reactive.z*(0.085+0.12*shear);
+                    dye+=vec4f(0.18,1.,0.22,0.28)*(sum/6.-dye)*k;
+                }
                 let reactionRate=rate*air*(0.84+0.36*ignition);
                 consume=min(available*0.78,dye.z*(1.-exp(-reactionRate)));
+                if u.reactive.y>0. && dye.z>0.002 && available>0.008 {
+                    // Predictor/corrector across three reaction substeps. Resolve
+                    // the ignition interval bounded by the eight donor cells.
+                    let hotSpread=max(0.,mx.y-mn.y);
+                    let front=smoothstep(0.015,0.47,hotSpread);
+                    var drive=dye.y+reaction*0.22;
+                    var oxygenLeft=available;
+                    var fuelLeft=dye.z;
+                    let sigma=0.32*(mx.y-mn.y)*front;
+                    for(var step=0;step<3;step++){
+                        let left=smoothstep(0.028,0.45,drive-sigma);
+                        let right=smoothstep(0.028,0.45,drive+sigma);
+                        let lit=0.5*(left+right);
+                        let contact=air*oxygenLeft/max(0.0001,available);
+                        let rate0=u.fuel.z*(0.04+0.125*exposed+0.071*shear+0.085*front);
+                        let moles=min(oxygenLeft*0.78,fuelLeft*(1.-exp(-rate0*contact*lit/3.)));
+                        oxygenLeft-=moles/0.78;
+                        fuelLeft-=moles;
+                        drive+=moles*(0.83+0.36*entrain);
+                    }
+                    consume=mix(consume,max(0.,dye.z-fuelLeft),saturate(u.reactive.y*0.7));
+                }
                 deficit=saturate(deficit+consume/(0.78*max(0.0001,u.circulation.w)));
-                dye.x+=consume*deficit*0.13;
+                dye.x+=consume*deficit*(0.13+u.reactive.w*0.26);
+                if u.reactive.w>0. {
+                    let residue=smoothstep(0.09,0.93,deficit)*(1.-smoothstep(0.18,0.96,dye.y));
+                    let charred=min(dye.z,dye.z*residue*0.031*u.reactive.w);
+                    dye.z-=charred;dye.x+=charred*0.62;
+                    dye.y*=exp(-residue*u.reactive.w*0.015);
+                }
                 dye.y+=consume*(0.15*ignition+0.24*exposed);
             }
             let plume=min(0.08,0.019*u.circulation.x*consume);
@@ -302,6 +341,8 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         let cool=0.896+0.023*smoothstep(0.09,0.85,dye.x);
         dye*=vec4f(exp(-0.016*u.motion.w),pow(cool,u.fuel.w),0.985,0.984);
     }
+    // Coupled clips reserve the material marker for the mass of steam.
+    let vaporMass=dye.w*0.966;
     let seed=(u.time.z%109.)*0.213;
     let q=(p-path*0.45)*0.69+vec3f(0,-t*0.009,t*0.002)+seed;
     let smallEddy=grains(q.yzx*2.73).yzx-0.5;
@@ -394,6 +435,32 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         vel+=atten*(u.breeze.xyz*0.003+rotor*u.circulation.z*0.012+jitter*u.circulation.y*0.012);
     }
     if u.procedural[0].w>0. { procedural(p,t,eddy,&vel,&dye,&reaction); }
+    if u.relief.w>0.{dye.w=vaporMass;}
+    if wetField[0].x>0. {
+        let policy=wetField[0];
+        let pt=clamp(uv*24.-0.5,vec3f(0.),vec3f(22.999));
+        let o=vec3u(pt);
+        let alpha=fract(pt);
+        var packet=vec4f(0.);
+        for(var j=0u;j<8u;j++){
+           let bits=vec3u(j&1u,(j>>1u)&1u,(j>>2u)&1u);
+           let weight=mix(1.-alpha,alpha,vec3f(bits));
+           let k=o+bits;
+           let f=wetField[1u+k.x+24u*(k.y+24u*k.z)];
+           packet+=vec4f(f.xyz*f.w,f.w)*(weight.x*weight.y*weight.z);
+        }
+        if packet.w>0.0005{
+            let absorbed=dye.y*(1.-exp(-packet.w*policy.z*0.52));
+            dye.y=max(0.,dye.y-absorbed);
+            dye.z*=exp(-packet.w*policy.z*0.25);
+            reaction*=exp(-packet.w*policy.z*0.82);
+            let steam=policy.y*(0.29*absorbed+0.004*packet.w*length(packet.xyz)*10.);
+            dye.x+=steam;
+            dye.w+=steam;
+            vel=mix(vel,packet.xyz/packet.w,saturate(packet.w*policy.w*0.28));
+            vel.y+=min(0.022,steam*0.033);
+        }
+    }
     dye=clamp(dye,vec4f(0.),vec4f(8.,10.,10.,8.));
     if p.y< -0.39 {vel.y=max(vel.y,0.);}
     // Diffuse cold wisps at the outer corners of the volume. A cube alone
@@ -644,6 +711,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let cooling=1.-smoothstep(0.06,0.38,m.y+flow.w*0.47);
         let loc=p+(warp*0.091+fold*0.045+(fine*0.025+(micro.xyz-0.5)*0.010)*(1.-0.34*cooling))*d;
         var s=sampleInk(loc);
+        if advanced && u.reactive.x>0.{s=sampleRefined(loc,s,footprint);}
         if advanced && u.relief.y>0. {
             s=reconstruct(loc,s,footprint);
         }
@@ -689,7 +757,8 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let outer=smoothstep(0.06,0.42,column)*(1.-smoothstep(0.42,0.94,s.x));
         let fire=smoothstep(0.24,0.88,heat);
         let charred=1.-smoothstep(0.1,0.72,energy);
-        let smoke=density*u.ash.w*(1.-0.95*fire)*(0.83+0.20*charred+outer*(1.86-1.32*blast));
+        let moisture=u.relief.w*smoothstep(0.015,0.39,s.w/(s.x+0.045));
+        let smoke=density*mix(1.,0.44,moisture)*u.ash.w*(1.-0.95*fire)*(0.83+0.20*charred+outer*(1.86-1.32*blast));
         let burning=density*fire;
         let ext=smoke*21.+burning*24.;
         if ext<0.0001{continue;}
@@ -738,7 +807,15 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let inner=(0.43*s.y+0.77*lit.z+0.12*hotSide)*heatScale*heatLife;
         let emberGlow=pow(min(1.,inner),2.34)*0.191*shoulder(u.detail.y,1.6,2.)*(1.+0.22*u.relief.x);
         let lightTint=mix(u.ember.xyz,u.flame.xyz,smoothstep(0.06,0.81,inner));
-        let soot=u.ash.xyz*u.ash.xyz*ambient*ambient+lightTint*lightTint*emberGlow;
+        let mineral=u.ash.xyz*u.ash.xyz*ambient*ambient+lightTint*lightTint*emberGlow;
+        let diffuseSteam=vec3f(0.67,0.82,0.89)*(0.24+0.78*ambient)+lightTint*lightTint*emberGlow;
+        var soot=mix(mineral,diffuseSteam,moisture);
+        if u.groundColor.w>0.{
+            let horizon=smoothstep(-0.56,0.43,p.y+relief*0.18);
+            let ambientTint=mix(u.groundColor.xyz,u.skyColor.xyz,0.42+0.52*horizon)*u.skyColor.w*2.1;
+            let diffuseTint=mix(ambientTint,u.sunColor.xyz,saturate(0.78*sunlit))*u.sunColor.w;
+            soot*=diffuseTint*diffuseTint;
+        }
         let hot=ramp(heat)*(0.10+shoulder(heat*heat*0.70,1.25,1.12));
         let seam=clamp(0.72+0.76*foldHeat+0.44*ridge+thread*0.86,0.76,1.55);
         let glowEdge=mix(1.,seam,clamp(u.pyro.x*d,0.,1.));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // npm install --prefix test-output/node-client --ignore-scripts @modelcontextprotocol/sdk@1
+import {runWorkbench} from './mcp_v6.mjs';
 import {runV4} from './mcp_v4.mjs';
 import {runV3} from './mcp_v3.mjs';
 import {Client} from '../test-output/node-client/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -19,7 +20,7 @@ fs.copyFileSync('tests/wall.obj',root+'/wall.obj');
 let client;
 const invoked=new Set();
 async function connect(transport){
-client=new Client({name:'OreoFXTests',version:'4.0.0'});
+client=new Client({name:'OreoFXTests',version:'6.0.0'});
 await client.connect(transport);
 const list=await client.listTools();
 console.log(client.getServerVersion(),list.tools.length,'tools');
@@ -97,7 +98,9 @@ await call('reference_match',{path:'orb-layers/orb',scale:false,center:false,int
 await call('project_open',{path:'FX_01.json'});
 await call('project_create',{preset:1});
 await call('simulation_set',{grid:128,seed:418});
-assert.equal(Object.keys(await call('parameter_list')).length,114);
+const fields=await call('parameter_list');
+assert.equal(Object.keys(fields).length,118);
+for(const id of ['diffusion','refinement','chemistry','soot'])assert(fields['fluid.'+id]);
 assert.equal((await call('parameter_list'))['fluid.advanced'].type,'boolean');
 assert.equal((await call('parameter_list'))['shading.mushroom'].type,'boolean');
 assert.equal((await call('parameter_set',{values:{'shading.mist_tail':30}})).frames,126);
@@ -271,14 +274,16 @@ assert.equal(batch.results.length,2);
 for(const r of batch.results)assert(fs.existsSync(path.join(root,'queued',r.path)));
 await runV3({call,emit,root,client,invoked});
 await runV4({call,emit,root,client,invoked});
-assert.equal(names.length,108);
+await runWorkbench({call,emit,root,client,invoked});
+assert.equal(names.length,136);
 assert.deepEqual(names.filter(k=>!invoked.has(k)),[]);
 }finally{await client?.close()}
 const proc=spawn(exe,['--http','0','--root',root,'--read-only'],{stdio:['ignore','pipe','inherit']});
 try{
 const {url}=JSON.parse((await once(proc.stdout,'data'))[0].toString());
 const names=await connect(new StreamableHTTPClientTransport(new URL(url)));
-assert.equal(names.length,41);
+assert.equal(names.length,51);
+assert(names.includes("glb_inspect")&&!names.includes("glb_export")&&!names.includes("effect_game_tune"));
 assert(!names.includes('effect_deliver')&&!names.includes('effect_game_test'));
 assert(!names.includes('project_save'));
 assert((await call('session_info')).read_only);
@@ -294,7 +299,7 @@ const cli=(...args)=>JSON.parse(execFileSync(exe,args,{cwd:root}).toString());
 cli('--new','cli.json','--preset','2');
 cli('--preview','cli.json','--frame','8','--draft');
 assert(fs.existsSync(root+'/preview.png'));
-const studio=path.join(path.dirname(exe),'OreoFX-Studio.exe');
+const studio=path.join(path.dirname(exe),path.basename(exe)==='OreoFX-MCP.exe'?'Oreo-Workbench.exe':'oreofx-studio.exe');
 const cfg=cli('--config','--root',root,'--read-only');
 assert(cfg.mcpServers.oreofx.args.includes('--read-only'));
 try{

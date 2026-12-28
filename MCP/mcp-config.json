@@ -1,11 +1,11 @@
 {
   "mcpServers": {
     "oreofx": {
-      "command": "D:\\OreoFX-Studio\\OreoFX-MCP.exe",
+      "command": "D:\\Oreo-Workbench\\OreoFX-MCP.exe",
       "args": [
         "--stdio",
         "--root",
-        "D:\\OreoFX-Studio\\AI-Workspace"
+        "D:\\Oreo-Workbench\\AI-Workspace"
       ]
     }
   }

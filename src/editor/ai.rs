@@ -99,6 +99,15 @@ impl Editor {
                             {
                                 self.forget_preview();
                             }
+                            if workbench::Desk::page_for(&old) != workbench::Desk::page_for(&p) {
+                                self.desk.page = workbench::Desk::page_for(&p);
+                                self.desk.compare = 0;
+                                self.desk.detail = false;
+                            }
+                            if studio::Tools::has_water(&old) != studio::Tools::has_water(&p) {
+                                self.studio.water = studio::Tools::has_water(&p);
+                                self.studio.examples = self.studio.water;
+                            }
                             self.p = p;
                             self.curve.reset_selection();
                             self.playing = false;

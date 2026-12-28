@@ -49,6 +49,8 @@ struct Camera {
     base: Vec3,
     crest: Vec3,
     light: f32,
+    environment: Option<std::sync::Arc<crate::environment::Environment>>,
+    pitch: f32,
 }
 impl Camera {
     fn new(p: &Project, e: &Liquid, m: Mat4, w: u32, t: usize) -> Self {
@@ -64,7 +66,12 @@ impl Camera {
         );
         let scale = m.determinant().abs().cbrt();
         let (s, c) = (p.shading.sun + p.yaw).to_radians().sin_cos();
-        let l = Vec3::new(s, 1.37, c).normalize();
+        let l = if let Some(env) = &p.environment {
+            let (h, r) = env.light.elevation.to_radians().sin_cos();
+            Vec3::new(s * r, h, c * r)
+        } else {
+            Vec3::new(s, 1.37, c).normalize()
+        };
         Self {
             origin,
             right: local(r),
@@ -77,7 +84,10 @@ impl Camera {
             time: t as f32,
             base: rgb(e.color),
             crest: rgb(e.crest),
-            light: p.light.clamp(0.12, 2.6),
+            light: p.light.clamp(0.12, 2.6)
+                * p.environment.as_ref().map_or(1., |env| env.light.exposure),
+            environment: p.environment.clone(),
+            pitch: p.elevation.to_radians(),
         }
     }
     fn screen(&self, p: Vec3) -> Vec3 {
@@ -98,6 +108,15 @@ impl Camera {
                 .clamp(Vec2::ZERO, Vec2::splat(self.side as f32))
                 .as_ivec2(),
         )
+    }
+    fn probe(&self, n: Vec3) -> Vec3 {
+        if let Some(env) = &self.environment {
+            let d = n * (2. * n.z) - Vec3::Z;
+            let world = glam::Quat::from_rotation_x(-self.pitch) * Vec3::new(d.x, -d.y, d.z);
+            let spec = env.radiance(world);
+            return spec / (Vec3::ONE + 0.58 * spec) * env.reflection * env.light.exposure;
+        }
+        Vec3::ZERO
     }
     fn reflect(&self, n: Vec3) -> f32 {
         n.dot((self.sun + Vec3::Z).normalize_or_zero()).max(0.)
@@ -204,7 +223,7 @@ fn surface(cam: &Camera, e: &Liquid, q: &World, out: &mut [Vec4]) {
             let mut c = bw
                 .lerp(cam.base, 0.24 + 0.48 * ridge)
                 .lerp(sky, ridge * ridge * 0.85);
-            c += sky * white * 0.92;
+            c += sky * white * 0.92 + cam.probe(normal) * (0.18 + 0.42 * fresnel);
             let froth = 1. - (-foam * (1.43 + 1.35 * n1 + 2.1 * n2)).exp();
             c = c.lerp(sky * (0.73 + 0.24 * n2), froth);
             let alpha =
@@ -399,6 +418,7 @@ fn water(
     let size = cam.side;
     soften(a, size, cam.px, cam.scale, spans, depth);
     let z = &depth[0];
+    let under = (e.hydro.refraction > 0.).then(|| out.to_vec());
     let wet = e.kind == Kind::Underwater;
     let center = cam.screen(if wet { w.center } else { Vec3::ZERO });
     let cr = (cam.px * w.cavity).max(0.5);
@@ -512,8 +532,33 @@ fn water(
                 let diffuse = base * (0.68 + 0.40 * light);
                 let horizon = sat(0.24 - 0.43 * normal.y + 0.52 * fresnel);
                 let color = diffuse.lerp(haze, horizon * (0.42 + 0.24 * e.clarity));
-                let lit = color.lerp(cam.crest * inside, foam) * cam.light.sqrt()
+                let mut lit = color.lerp(cam.crest * inside, foam) * cam.light.sqrt()
                     + cam.crest * (reflect * e.glint + fresnel * 0.40 + 0.034 * (1. - t));
+                lit += cam.probe(normal) * (0.074 + fresnel * 0.76) * (1. - 0.82 * foam);
+                if let Some(surface) = under.as_ref() {
+                    let eta = 1. / e.hydro.ior;
+                    let bend = eta * normal.z
+                        - (1. - eta * eta * (1. - normal.z * normal.z)).max(0.).sqrt();
+                    let offset =
+                        normal.xy() * (bend * cam.px * (0.012 + 0.065 * t) * e.hydro.refraction);
+                    let uv = (Vec2::new(x as f32, y as f32) + offset)
+                        .round()
+                        .clamp(Vec2::ZERO, Vec2::splat((size - 1) as f32))
+                        .as_uvec2();
+                    let sample = surface[uv.x as usize + uv.y as usize * size];
+                    let rgb = sample.truncate() / sample.w.max(0.002);
+                    let ray = (normal * bend - Vec3::Z * eta).normalize_or_zero();
+                    let sky = base.lerp(cam.crest, 0.26 * (1. - ray.y));
+                    let transmitted = sky.lerp(rgb, sat(sample.w));
+                    let f0 = ((1. - eta) / (1. + eta)).powi(2);
+                    let f = f0 + (1. - f0) * (1. - normal.z).powi(5);
+                    let strength = sat((1. - f)
+                        * (1. - foam)
+                        * e.clarity
+                        * e.hydro.refraction
+                        * (1. - 0.63 * t));
+                    lit = lit.lerp(transmitted, strength * 0.54) + cam.crest * (f * e.glint * 0.28);
+                }
                 over(
                     &mut pixel,
                     lit,
@@ -584,6 +629,7 @@ pub(super) fn draw(
         },
     );
     splat(&cam, e, q, hit, spans);
+    film(&cam, e, q, hit, spans);
     water(&cam, e, q, field, out, hit, spans, depth);
     let mut bytes = vec![0; n * 4];
     for (v, b) in out.iter().copied().zip(bytes.chunks_exact_mut(4)) {
@@ -598,4 +644,77 @@ pub(super) fn draw(
         b[3] = a;
     }
     bytes
+}
+
+// Rasterize continuous film into the existing thickness and front-depth
+// channels. Retain fine mist and detached drops from the particle pass.
+fn film(cam: &Camera, e: &Liquid, w: &World, hit: &mut [Hit], spans: &mut [Span]) {
+    if e.hydro.sheet <= 0. {
+        return;
+    }
+    let skin = super::skin::Skin::build(
+        w,
+        (e.hydro.grid as usize + 16).clamp(56, 144),
+        e.hydro.sheet,
+        false,
+    );
+    let pos = skin.pos.iter().map(|&v| cam.screen(v)).collect::<Vec<_>>();
+    let mut back = vec![f32::INFINITY; hit.len()];
+    let mut front = vec![f32::NEG_INFINITY; hit.len()];
+    for &[i, j, k] in &skin.faces {
+        let [a, b, c] = [i, j, k].map(|i| pos[i as usize]);
+        let min = a.min(b).min(c).xy().floor().max(Vec2::ZERO).as_ivec2();
+        let max = a
+            .max(b)
+            .max(c)
+            .xy()
+            .ceil()
+            .min(Vec2::splat(cam.side as f32))
+            .as_ivec2();
+        if min.x >= max.x || min.y >= max.y {
+            continue;
+        }
+        let ab = b - a;
+        let ac = c - a;
+        let area = ab.xy().perp_dot(ac.xy());
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let db = -ac.xy().perp() / area;
+        let dc = ab.xy().perp() / area;
+        for y in min.y..max.y {
+            let row = y as usize * cam.side;
+            spans[y as usize].extend(min.x, max.x);
+            for x in min.x..max.x {
+                let d = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a.xy();
+                let u = db.dot(d);
+                let v = dc.dot(d);
+                if u.min(v) < -0.00001 || u + v > 1.00001 {
+                    continue;
+                }
+                let z = a.z + ab.z * u + ac.z * v;
+                let at = row + x as usize;
+                front[at] = front[at].max(z);
+                back[at] = back[at].min(z);
+            }
+        }
+    }
+    for (y, s) in spans.iter().enumerate() {
+        for x in s.first..s.end {
+            let i = cam.side * y + x;
+            if front[i] <= back[i] {
+                continue;
+            }
+            let d = (front[i] - back[i]) / cam.scale;
+            let thickness = 1.16 * (1. - (-d * 23.).exp()) * e.hydro.sheet * e.thickness;
+            let a = &mut hit[i];
+            if a.mass < 0.003 {
+                a.front = front[i]
+            } else {
+                a.front += (front[i] - a.front).max(0.) * 0.82;
+            }
+            a.mass += thickness;
+            a.foam += thickness * (0.09 + 0.21 * (-d * 28.).exp());
+        }
+    }
 }

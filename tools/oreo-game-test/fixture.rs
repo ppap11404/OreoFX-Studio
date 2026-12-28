@@ -83,6 +83,11 @@ pub(super) fn map(opt: &Options) -> String {
     } else {
         String::new()
     };
+    let dummy = if opt.motion == "turret" {
+        "4=Computer,MTNK,256,50,51,192,Sleep,None,0,-1,0,-1,1,1\n"
+    } else {
+        ""
+    };
     let overlays = empty_overlay(255);
     let data = empty_overlay(0);
     let pack = cells(opt.is_water());
@@ -113,7 +118,7 @@ Level=0.0
 [Units]
 0=<human player>,{flank},256,43,53,192,Sleep,None,0,-1,0,-1,1,1
 1=<human player>,{flank},256,53,43,192,Sleep,None,0,-1,0,-1,1,1
-{target}2=Computer,MTNK,256,65,65,192,Sleep,None,0,-1,0,-1,1,1
+{target}{dummy}2=Computer,MTNK,256,65,65,192,Sleep,None,0,-1,0,-1,1,1
 [OverlayPack]
 {overlays}[OverlayDataPack]
 {data}[IsoMapPack5]
@@ -169,11 +174,36 @@ pub(super) fn stage(
     )?;
     let [w, h] = clip.picture;
     let n = clip.frames.len();
-    modfile("fxart.ini",format!("[OFXWAVE]\nPicture=ofxwave.png\nPictureSize={w},{h}\nRate=900\nNormalized=no\nStart=0\nEnd={n}\nLoopCount=1\nLayer=ground\nUseNormalLight=yes\n").as_bytes())?;
+    let mut model_art = String::new();
+    if let Some(unit) = &opt.unit_glb {
+        modfile("ofxunit.glb", &unit.glb)?;
+        if let Some(mask) = &unit.mask {
+            modfile("ofxunit.mask.png", mask)?
+        }
+        model_art = format!(
+            "[{}]\nModel=ofxunit.glb\nModelSize={}\nRemapable=yes\n",
+            opt.target(),
+            unit.size
+        );
+    }
+    modfile("fxart.ini",format!("{model_art}[OFXWAVE]\nPicture=ofxwave.png\nPictureSize={w},{h}\nRate=900\nNormalized=no\nStart=0\nEnd={n}\nLoopCount=1\nLayer=ground\nUseNormalLight=yes\n").as_bytes())?;
     modfile("ofxwave.png", &clip.bytes)?;
     modfile("Plugins/Readback/plugin.toml",b"[plugin]\nid=\"oreofx.probe\"\napi=\"1.0\"\nversion=\"1.0.0\"\ncritical=true\n[runtime]\nsimulation=\"logic.lua\"\n")?;
     let logic = include_str!("probe.lua")
         .replace("@UNIT@", opt.target())
+        .replace(
+            "@MOVE@",
+            &matches!(opt.motion.as_str(), "move" | "wake").to_string(),
+        )
+        .replace("@TURN@", &(opt.motion == "turret").to_string())
+        .replace(
+            "@TICKS@",
+            &ticks
+                .iter()
+                .map(|t| format!("[{}]=true", t))
+                .collect::<Vec<_>>()
+                .join(","),
+        )
         .replace("@FRAMES@", &n.to_string())
         .replace("@COPIES@", &opt.repeats.to_string())
         .replace("@INTERVAL@", &opt.interval.to_string())

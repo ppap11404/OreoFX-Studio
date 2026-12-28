@@ -11,6 +11,7 @@ mod graphics;
 mod history;
 mod library;
 mod motion;
+mod production;
 mod queue;
 mod reference_api;
 pub(crate) mod shp;
@@ -21,6 +22,7 @@ mod transport;
 #[cfg(test)]
 pub(crate) mod v3_test;
 mod vision;
+mod workbench;
 use crate::{
     gpu::Gpu,
     mesh::Mesh,
@@ -339,7 +341,7 @@ impl Host {
                 let ro = self.0.ro;
                 let job = self.0.job.lock().unwrap();
                 return reply(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"3.0","read_only":ro,
+                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"4.0","read_only":ro,
                     "live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap(),
                     "tools":spec::tool_count(ro),"job":{"job":job["job"],"state":job["state"],"task":job["task"],"progress":job["progress"]},
                     "workspace":"relative paths, zero-based inclusive frame intervals, new output names",
@@ -414,11 +416,20 @@ impl Host {
     // Apply to a private view. A transaction can execute many allowed edits
     // without exposing intermediate states to the live editor or undo stack.
     fn execute(&self, n: &str, a: &Value, v: &mut View) -> Res<Response> {
+        if production::TOOLS.iter().any(|t| t.0 == n) {
+            return production::dispatch(self, n, a, v);
+        }
+        if workbench::TOOLS.iter().any(|t| t.0 == n) {
+            return workbench::dispatch(self, n, a, v);
+        }
         if delivery::TOOLS.iter().any(|t| t.0 == n) {
             return delivery::dispatch(self, n, a, v);
         }
         if direction::TOOLS.iter().any(|t| t.0 == n) {
             return direction::dispatch(self, n, a, v);
+        }
+        if n == "effect_game_tune" {
+            return game_test::tune(self, a, &v.p);
         }
         if n == "effect_game_test" {
             return game_test::dispatch(self, n, a);
@@ -499,7 +510,7 @@ impl Host {
                         "project":{"preset":p.preset,"frames":p.frames,"first":p.first,"last":p.last,"fps":p.fps,"grid":p.grid,
                             "size":p.size,"seed":p.seed,"faces":p.scene.faces,"view":p.scene.view,"mesh_count":p.scene.all().count(),
                             "curve_key_counts":counts,"layers":stack["layers"],"graph_enabled":p.stack.graph.enabled,
-                            "visible":p.visible()}}),
+                            "brief":p.brief,"stage":p.stage.as_ref().map(|s|s.info()),"visible":p.visible()}}),
                     );
                 }
                 let slots=p.scene.all().enumerate().map(|(i,c)|json!({"slot":i,"name":c.mesh.name,"enabled":c.enabled,"role":c.role,"base":c.base,"keys":c.keys})).collect::<Vec<_>>();
@@ -524,7 +535,9 @@ impl Host {
                 });
                 let summary = studio_api::summary(p);
                 p.stack = Default::default();
+                let stage = p.stage.take().map(|s| s.info());
                 let mut q = json!(p);
+                q["stage"] = json!(stage);
                 q["stack"] = summary;
                 q["scene"] = json!(p.scene);
                 q["curves"] = Value::Object(

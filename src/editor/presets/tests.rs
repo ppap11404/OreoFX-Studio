@@ -260,3 +260,22 @@ fn picking_the_same_purple_card_replaces_all_eight_emitters_and_their_preview() 
         "frame 29 differs from an independent render"
     );
 }
+
+#[test]
+fn opening_water_and_layering_fire_over_a_model_have_unambiguous_defaults() {
+    let water = load_project(std::path::Path::new("examples/Workbench/Quench.json")).unwrap();
+    let active = studio::Tools::for_project(&water);
+    assert!(active.water && active.examples);
+    let mut model =
+        super::super::workbench::from_path(std::path::Path::new("assets/motion/model.glb"))
+            .unwrap();
+    model.yaw = 69.;
+    model.zoom = 0.91;
+    let layered = main_preset(&model, 1, true);
+    assert!(layered.stage.as_ref().is_some_and(|s| s.actor.is_some()));
+    assert!(layered.stack.base.enabled && layered.valid());
+    assert_eq!(layered.yaw, 69.);
+    assert_eq!(layered.zoom, 0.91);
+    assert!(layered.frames >= model.frames);
+    assert!(main_preset(&model, 1, false).stage.is_none());
+}

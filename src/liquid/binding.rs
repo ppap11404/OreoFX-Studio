@@ -32,6 +32,7 @@ impl Source {
 
 pub(super) struct Binding<'a> {
     meshes: &'a [Collider],
+    link: Option<(&'a coupling::Link, &'a Strip)>,
     dynamic: bool,
     mask: Option<Mask>,
     emitter: Option<&'a Collider>,
@@ -41,6 +42,10 @@ impl<'a> Binding<'a> {
     pub fn new(input: &'a Inputs) -> Self {
         Self {
             meshes: &input.meshes,
+            link: input
+                .exchange
+                .as_ref()
+                .map(|(link, base)| (link.as_ref(), base)),
             dynamic: input.meshes.iter().any(Collider::animated),
             mask: None,
             emitter: input.emitter.as_ref(),
@@ -54,7 +59,7 @@ impl<'a> Binding<'a> {
         s: &Strip,
         fps: u16,
         scratch: &mut Scratch,
-    ) {
+    ) -> Result<(), String> {
         let k = world.next;
         let t = s.start + k;
         if !self.meshes.is_empty() && (self.dynamic || self.mask.is_none()) {
@@ -94,7 +99,14 @@ impl<'a> Binding<'a> {
                     },
                 }
             });
-        world.step(e, scratch, mask, emitter.as_mut());
+        if let Some((link, base)) = self.link
+            && let Some(&scene) = link.clock.get(k)
+        {
+            let model = base.pose_at(scene).model().inverse()
+                * s.pose_at(scene.saturating_sub(s.start)).particle_model();
+            link.feed(scene, world, model, e);
+        }
+        world.step(e, scratch, mask, emitter.as_mut())
     }
 }
 

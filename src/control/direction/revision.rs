@@ -139,7 +139,7 @@ fn protected(node: &Value, kind: &str, out: &mut Vec<Value>) {
         _ => {}
     }
 }
-fn lock(old: &Project, new: &Project, a: &Value) -> Res<()> {
+pub(in crate::control) fn lock(old: &Project, new: &Project, a: &Value) -> Res<()> {
     for id in field::<Vec<u32>>(a, "layers", vec![])? {
         let ok = if id == 0 {
             old.flat() == new.flat()

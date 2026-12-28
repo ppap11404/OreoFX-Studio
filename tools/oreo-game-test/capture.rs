@@ -69,6 +69,9 @@ pub(super) fn verify(
         if opt.unit() && !lines.contains(&"0 oreofx.probe attached 1") {
             return Err("Missing attached target in simulation".into());
         }
+        if opt.motion != "static" && !lines.contains(&"12 oreofx.probe order 0") {
+            return Err("Missing movement or turret order confirmation".into());
+        }
         for i in 0..opt.repeats {
             let t = BEFORE + i * opt.interval;
             let key = format!("{t} oreofx.probe spawn 0");
@@ -122,6 +125,7 @@ struct Readback<'a> {
     size: [u32; 2],
     visual: Value,
     state: &'a str,
+    trace: &'a Value,
 }
 impl<'a> Readback<'a> {
     fn open(source: &'a Path, out: &'a Path, tick: usize, probe: &'a Value) -> Res<Self> {
@@ -159,6 +163,7 @@ impl<'a> Readback<'a> {
             size,
             visual,
             state,
+            trace: &probe["trace"],
         })
     }
     fn image(&self, name: &str) -> Res<(RgbImage, String)> {
@@ -225,6 +230,30 @@ fn projected(geometry: &Value) -> Res<([f64; 2], f64)> {
     Ok(([-x * zoom, (1470. - y) * zoom], zoom))
 }
 
+/// Read at entry to the next on_frame(t) after t committed steps. Never use the effect's
+/// visible bounds as its own ground truth. Lua reads world-space leptons.
+fn pose(trace: &Value, tick: usize) -> Res<([f64; 2], [u32; 2])> {
+    let get = |key: &str| -> Res<u32> {
+        let prefix = format!("{tick} oreofx.probe {key} ");
+        trace
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(|v| v.strip_prefix(&prefix).and_then(|x| x.parse::<u32>().ok()))
+            .ok_or_else(|| format!("Missing {key} trace at tick {tick}"))
+    };
+    let xy = get("xy")?;
+    let yaw = get("yaw")?;
+    if yaw > 65535 {
+        return Err("Invalid turn reading".into());
+    }
+    Ok((
+        [(xy >> 16) as f64, (xy & 65535) as f64],
+        [yaw >> 8, yaw & 255],
+    ))
+}
+
 #[derive(Default)]
 struct Measure {
     count: usize,
@@ -282,7 +311,17 @@ fn analyze(
     };
     let sample = frame.map(|f| &clip.frames[f]);
     let geometry = &readback.visual["geometry"];
-    let (anchor, zoom) = projected(geometry)?;
+    let (mut anchor, zoom) = projected(geometry)?;
+    let mut telemetry = Value::Null;
+    if opt.unit() {
+        let ([x, y], [body, turret]) = pose(readback.trace, tick)?;
+        let dx = x / 256. - 48.5;
+        let dy = y / 256. - 48.5;
+        anchor[0] += 30. * (dx - dy) * zoom;
+        anchor[1] += 15. * (dx + dy) * zoom;
+        telemetry =
+            json!({"leptons":[x,y],"facing":body,"turret":turret,"offset_cells":dx.hypot(dy)});
+    }
     let [left, top, tw, th]: [u32; 4] = read(&geometry["tactical"])?;
     if tw == 0
         || th == 0
@@ -326,7 +365,7 @@ fn analyze(
     let target = owners.iter().find(|a| {
         a["type"] == opt.target()
             && a["kind"] == "Unit"
-            && a["cell"] == json!([48, 48])
+            && (opt.motion != "static" || a["cell"] == json!([48, 48]))
             && a["owner"] == "Pilot"
     });
     let target_id = target.map(|a| int(a, "index", 0)).unwrap_or(0);
@@ -334,7 +373,7 @@ fn analyze(
         && (target_id == 0 || target.is_none_or(|t| int(&t["bodyCoverage"], "pixels", 0) == 0))
     {
         return Err(format!(
-            "Missing GPU body of {} at [48,48] on tick {tick}",
+            "Missing GPU body of {} on tick {tick}",
             opt.target()
         ));
     }
@@ -460,13 +499,13 @@ fn analyze(
         .collect::<Vec<_>>();
     let target = target.map(|a| {
         json!({"type":opt.target(),"index":a["index"],"cell":a["cell"],
-        "body_pixels":a["bodyCoverage"]["pixels"],"visible_pixels":int(&a["coverage"],"pixels",0)})
+        "body_pixels":a["bodyCoverage"]["pixels"],"body_bounds":a["bodyCoverage"]["rect"],"visible_pixels":int(&a["coverage"],"pixels",0)})
     });
     Ok(json!({
         "phase":phase,"tick":tick,"frame":frame,"state_hash":readback.state,
         "file":format!("D{:02}/frame-{tick:04}.png",clip.view),"sha256":hash,
         "manifest":format!("D{:02}/frame-{tick:04}-visual.json",clip.view),
-        "cell":[48,48],"projected_px":anchor,"zoom":zoom,"center_water":center_water,
+        "cell":target.as_ref().map(|t|t["cell"].clone()).unwrap_or(json!([48,48])),"tracking":telemetry,"projected_px":anchor,"zoom":zoom,"center_water":center_water,
         "source_bounds":sample.and_then(|s|s.bounds),"source_alpha_sum":sample.map(|s|s.alpha),
         "source_peak_alpha":sample.map(|s|s.peak),"offset_px_estimate":offset,"distance_px_estimate":radius,
         "visible_bounds":measure.bounds,"touches_edge":edge,"pixels":measure.count,
@@ -531,6 +570,32 @@ pub(super) fn run(
             captures.push(measured);
         }
     }
+    // A successful launch alone does not prove the renderer used the GLB.
+    // Rescale the same model in a second offline control and compare coverage
+    // before the first effect tick. A missing model or fallback cannot pass.
+    let mut model_proof = Value::Null;
+    if let Some(unit) = &opt.unit_glb {
+        active(h)?;
+        let mut small = opt.clone();
+        let half = unit.size / 2;
+        small.unit_glb.as_mut().unwrap().size = half;
+        let archive = out.join("check-model");
+        fs::create_dir(&archive).map_err(err)?;
+        let trial = game.trial(h, clip, &small, &[BEFORE], 26, &archive)?;
+        let (_, probe) = verify(&archive, clip, &small, &[BEFORE], 26)?;
+        let readback = Readback::open(&trial.0, &archive, BEFORE, &probe)?;
+        let control = analyze(readback, clip, &small, &mut None, &mut issues)?;
+        let n = int(&captures[0]["target"], "body_pixels", 0);
+        let k = int(&control["target"], "body_pixels", 0);
+        let passed = k > 0 && n > k * 2;
+        if !passed {
+            issues.push(
+                "GPU body coverage did not respond to GLB size. Model loading unconfirmed.".into(),
+            )
+        }
+        model_proof = json!({"file":unit.source,"sha256":unit.sha256,"mask":unit.mask_sha256,"sizes":[unit.size,half],
+            "body_pixels":[n,k],"body_bounds":[captures[0]["target"]["body_bounds"],control["target"]["body_bounds"]],"passed":passed});
+    }
     let performance = if opt.performance {
         active(h)?;
         progress(runs, total, "measuring");
@@ -571,10 +636,37 @@ pub(super) fn run(
             "Unit attachment confirmed in simulation but no measured overlap with its body".into(),
         )
     }
+    let mut motion = Value::Null;
+    if opt.unit() {
+        let initial = int(&captures[0]["tracking"], "turret", 0);
+        let mut turn = 0;
+        let mut distance = 0f64;
+        let mut drift = Vec::<f64>::new();
+        for c in &captures {
+            let u = &c["tracking"];
+            let angle = int(u, "turret", 0).abs_diff(initial);
+            turn = turn.max(angle.min(256 - angle));
+            distance = distance.max(u["offset_cells"].as_f64().unwrap_or(0.));
+            if let Some(d) = c["distance_px_estimate"].as_f64() {
+                drift.push(d)
+            }
+        }
+        if matches!(opt.motion.as_str(), "move" | "wake") && distance < 0.15 {
+            issues.push(
+                "Mission accepted but no significant motion measured. Try a longer clip.".into(),
+            );
+        }
+        if opt.motion == "turret" && turn < 4 {
+            issues.push("No significant turret rotation measured".into());
+        }
+        drift.sort_by(f64::total_cmp);
+        motion = json!({"mode":opt.motion,"travel_cells":distance,"turn_degrees":turn as f64*360./256.,
+            "median_drift_px":drift.get(drift.len()/2),"samples":drift.len()});
+    }
     Ok(json!({
         "view":clip.view,"input":clip.filename,"sha256":clip.sha256,"canvas":clip.size,"picture_size":clip.picture,
         "frames":clip.frames.len(),"source_peak_frame":clip.peak,"duration_ms":clip.duration_ms,
-        "map_sha256":digest(fixture::map(opt).as_bytes()),"runs":total,"valid":issues.is_empty(),"issues":issues,
+        "map_sha256":digest(fixture::map(opt).as_bytes()),"runs":total+usize::from(opt.unit_glb.is_some()),"model_proof":model_proof,"motion":motion,"valid":issues.is_empty(),"issues":issues,
         "strongest":peak["frame"],"screenshot":peak["file"],"peak_pixels":peak_pixels,
         "max_simultaneous":max_simultaneous,"performance":performance,"captures":captures
     }))

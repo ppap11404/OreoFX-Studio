@@ -109,7 +109,7 @@ fn underwater_surface_contact_depends_on_depth_and_buoyancy() {
         let mut s = World::new(&e, 4321);
         let mut scratch = Scratch::default();
         for _ in 0..70 {
-            s.step(&e, &mut scratch, None, None)
+            s.step(&e, &mut scratch, None, None).unwrap()
         }
         s.breakout
     };
@@ -315,7 +315,7 @@ fn highest_liquid_budget_keeps_finite_wave_and_motion() {
     let mut s = World::new(&e, 48299);
     let mut temp = Scratch::default();
     for _ in 0..4 {
-        s.step(&e, &mut temp, None, None)
+        s.step(&e, &mut temp, None, None).unwrap()
     }
     assert!(s.drops.len() > 35000);
     assert!(s.drops.iter().all(|d| d.p.is_finite() && d.v.is_finite()));
@@ -348,7 +348,7 @@ fn impact_tracks_primary_water_and_preserves_early_spray_ripples() {
         id: 9,
     };
     world.drops.push(drop(-0.5, Phase::Spray));
-    world.step(&e, &mut scratch, None, None);
+    world.step(&e, &mut scratch, None, None).unwrap();
     assert_eq!(world.contacts, 1);
     assert!(world.first_hit.is_none() && world.surface.height.iter().any(|h| *h != 0.));
     world.drops.extend([
@@ -356,8 +356,70 @@ fn impact_tracks_primary_water_and_preserves_early_spray_ripples() {
         drop(0.62, Phase::Water),
         drop(-0.18, Phase::Spray),
     ]);
-    world.step(&e, &mut scratch, None, None);
+    world.step(&e, &mut scratch, None, None).unwrap();
     let (frame, p) = world.first_hit.unwrap();
     assert_eq!(frame, 3);
     assert!((p.x - 0.59).abs() < 0.005 && p.y.abs() < 1e-5, "{p:?}");
+}
+
+#[test]
+#[ignore = "physical GPU required"]
+fn gpu_transfer_replay_and_momentum() {
+    for (kind, engine) in [
+        (Kind::Splash, Engine::Flip),
+        (Kind::Stream, Engine::Apic),
+        (Kind::Underwater, Engine::Apic),
+    ] {
+        let mut e = Liquid::new(kind);
+        e.count = 1600;
+        e.hydro.engine = engine;
+        e.hydro.grid = 48;
+        let mut world = World::new(&e, 84715);
+        let mut scratch = Scratch::default();
+        for _ in 0..6 {
+            world.step(&e, &mut scratch, None, None).unwrap()
+        }
+        let mut copy = world.clone();
+        for _ in 0..18 {
+            world.step(&e, &mut scratch, None, None).unwrap();
+            copy.step(&e, &mut scratch, None, None).unwrap()
+        }
+        assert_eq!(world.drops.len(), copy.drops.len());
+        assert!(!world.drops.is_empty() && world.transport.steps > 0);
+        for (a, b) in world.drops.iter().zip(&copy.drops) {
+            assert_eq!(a.p, b.p);
+            assert_eq!(a.v, b.v);
+            assert!(a.v.is_finite() && a.v.length() <= 0.311);
+        }
+        println!(
+            "{:?} {:?} device {} nodes {} transfers {} max_y {:.4}",
+            kind,
+            engine,
+            world.transport.device,
+            world.transport.nodes,
+            world.transport.steps,
+            world.drops.iter().map(|p| p.p.y).fold(0., f32::max)
+        );
+    }
+    let mut e = Liquid::default();
+    e.hydro.engine = Engine::Flip;
+    e.hydro.grid = 128;
+    e.hydro.separation = 0.;
+    let v = Vec3::new(0.055, -0.02, 0.093);
+    let mut particles: Vec<_> = (0..300)
+        .map(|i| solver::Drop {
+            p: Vec3::new(i as f32 * 0.002, 0., 0.),
+            v,
+            r: 0.01,
+            air: 0.,
+            age: 0.,
+            life: 50.,
+            phase: solver::Phase::Water,
+            id: i,
+        })
+        .collect();
+    let mut k = flip::Transport::default();
+    k.transfer(&mut particles, &e, 0.5).unwrap();
+    assert!(particles.iter().all(|p| (p.v - v).length() < 0.0005));
+    assert!(k.nodes < 128u32.pow(3) / 10);
 }

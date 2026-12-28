@@ -116,12 +116,23 @@ impl Gpu {
             sink(&self.read_map(&self.staging, bytes)?)
         })
     }
+    fn compact(
+        &self,
+        tag: Tag,
+        active: &mut dyn FnMut() -> bool,
+        sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut encoder = bricks::Encoder::new(tag.grid);
+        self.download(tag, active, |bytes| encoder.push(bytes, sink))?;
+        encoder.finish()
+    }
     fn upload_state(
         &self,
         tag: Tag,
         active: &mut dyn FnMut() -> bool,
         source: &mut dyn Read,
     ) -> Result<(), String> {
+        let mut source = bricks::Decoder::new(tag.grid, source);
         let mut slab = Vec::new();
         self.slabs(tag, active, |tex, layout, size, bytes| {
             slab.resize(bytes as usize, 0);
@@ -168,12 +179,13 @@ impl Gpu {
             match a.trim_ram(config.ram_mib * MIB, tag.bytes()) {
                 Ok(()) => {
                     let mut data = Vec::new();
-                    data.try_reserve_exact(tag.bytes() as usize)
-                        .map_err(|e| e.to_string())?;
-                    self.download(tag, active, |chunk| {
+                    self.compact(tag, active, &mut |chunk| {
+                        data.try_reserve(chunk.len()).map_err(|e| e.to_string())?;
                         data.extend_from_slice(chunk);
                         Ok(())
                     })?;
+                    data.shrink_to_fit();
+                    a.trim_ram(config.ram_mib * MIB, data.len() as u64)?;
                     a.ram.push_back(Saved {
                         tag,
                         data,
@@ -202,7 +214,7 @@ impl Gpu {
                     }
                     Ok(())
                 } else {
-                    self.download(tag, active, sink)
+                    self.compact(tag, active, sink)
                 }
             })?;
             if new {

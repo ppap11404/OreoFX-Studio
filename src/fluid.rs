@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 // The first vector belongs to the solver checkpoint identity. The second
 // belongs to relighting only. Both precede jets, so procedural stays last.
-pub const SOLVER_WORDS: usize = 2;
+pub const SOLVER_WORDS: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -34,6 +34,10 @@ pub struct Fluid {
     pub scattering: f32,
     pub reconstruction: f32,
     pub sparse: bool,
+    pub refinement: f32,
+    pub chemistry: f32,
+    pub diffusion: f32,
+    pub soot: f32,
 }
 impl Default for Fluid {
     fn default() -> Self {
@@ -61,6 +65,10 @@ impl Default for Fluid {
             scattering: 1.,
             reconstruction: 1.,
             sparse: true,
+            refinement: 0.,
+            chemistry: 0.,
+            diffusion: 0.,
+            soot: 0.,
         }
     }
 }
@@ -85,6 +93,10 @@ impl Fluid {
                 self.mixing,
                 self.scattering,
                 self.reconstruction,
+                self.refinement,
+                self.chemistry,
+                self.diffusion,
+                self.soot,
             ]
             .iter()
             .all(|v| (0.0..=2.).contains(v))
@@ -96,8 +108,12 @@ impl Fluid {
         self.scattering = 1.;
         self.reconstruction = 1.;
         self.sparse = true;
+        self.refinement = 0.;
         if !self.advanced {
             self.transport = 1.;
+            self.chemistry = 0.;
+            self.diffusion = 0.;
+            self.soot = 0.;
             self.cascade = 1.;
             self.mixing = 1.;
         }
@@ -113,6 +129,10 @@ impl Fluid {
                     self.sparse as u8 as f32,
                     0.,
                 ],
+                [self.refinement, self.chemistry, self.diffusion, self.soot],
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
             ]
         } else {
             [[0.; 4]; SOLVER_WORDS]
@@ -172,11 +192,16 @@ impl Project {
         let v = self.fluid;
         let (right, up, eye) = self.basis();
         let (a, b) = (self.shading.sun + self.yaw).to_radians().sin_cos();
+        let (h, vh) = self
+            .environment
+            .as_ref()
+            .map(|env| env.light.elevation.to_radians().sin_cos())
+            .unwrap_or((0.694, 0.72));
         let sun = self
             .view
             .model
             .transpose()
-            .transform_vector3(Vec3::new(a * 0.72, 0.694, b * 0.72))
+            .transform_vector3(Vec3::new(a * vh, h, b * vh))
             .normalize_or_zero();
         let axis = Vec3::from(v.axis).try_normalize().unwrap_or(Vec3::Y);
         let data = [
@@ -191,7 +216,15 @@ impl Project {
             [sun.x, sun.y, sun.z, self.view.imported as u8 as f32],
         ];
         words.extend(data);
-        words.extend(v.solver_words());
+        let mut solver = v.solver_words();
+        solver[1][3] = self.exchange.is_some() as u8 as f32;
+        if let Some(env) = &self.environment {
+            let k = &env.light;
+            solver[3] = Vec3::from(k.key).extend(k.exposure).to_array();
+            solver[4] = Vec3::from(k.sky).extend(k.ambient).to_array();
+            solver[5] = Vec3::from(k.bounce).extend(1.).to_array();
+        }
+        words.extend(solver);
         words.extend(self.inject_words(frame));
         words.extend(crate::procedural::words(self, frame));
     }

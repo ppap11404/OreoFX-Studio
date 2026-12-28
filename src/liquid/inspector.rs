@@ -214,6 +214,15 @@ pub fn edit(
 ) -> Option<usize> {
     let mut seek = None;
     let mut base = Liquid::new(e.kind);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("流体");
+        ui.selectable_value(&mut e.hydro.engine, Engine::Sph, "SPH");
+        ui.selectable_value(&mut e.hydro.engine, Engine::Flip, "GPU FLIP");
+        ui.selectable_value(&mut e.hydro.engine, Engine::Apic, "GPU APIC");
+        if ui.small_button("精细液面").clicked() {
+            e.detail(true);
+        }
+    });
     ui.label(
         RichText::new(format!("{}  ·  源帧 {i}", e.kind.label()))
             .strong()
