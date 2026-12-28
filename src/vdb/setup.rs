@@ -367,8 +367,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Blender and the fixture from tests/create_motion.py"]
+    #[ignore = "requires Blender"]
     fn alembic_uses_shared_blender() -> Result<()> {
+        crate::scene_test::motion_fixtures()?;
         let collider = crate::mesh::Mesh::load(Path::new("test-output/deform.abc"), 30)?;
         let frames = &collider.mesh.clips[0].frames;
         assert!(frames.len() >= 12 && frames[0] != frames[6]);

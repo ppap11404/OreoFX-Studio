@@ -2510,8 +2510,9 @@ mod gallery_test {
     #[ignore = "GPU"]
     fn screenshot_stays_noninteractive_through_exit() {
         let ctx = Context::default();
-        let path =
-            PathBuf::from("test-output").join(format!("offscreen-{}.png", std::process::id()));
+        let root = PathBuf::from("test-output");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!("offscreen-{}.png", std::process::id()));
         let mut editor = Editor::launch(&ctx, Some(path.clone()), None);
         assert!(editor.session_path.is_none());
         editor.p.seed = editor.p.seed.wrapping_add(1);

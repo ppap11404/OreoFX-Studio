@@ -49,9 +49,56 @@ fn obj_and_pose() {
     assert_eq!(c.pose(5).scale, 1.);
     assert_eq!(c.pose(5).power, 0.5);
 }
+
+pub(crate) fn motion_fixtures() -> Result<(), String> {
+    static PREPARED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    PREPARED
+        .get_or_init(|| {
+            let ready = || {
+                ["travel.glb", "deform.abc"]
+                    .iter()
+                    .all(|name| Path::new("test-output").join(name).is_file())
+            };
+            if ready() {
+                return Ok(());
+            }
+            let mut cmd = std::process::Command::new(crate::vdb::blender()?);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let out = cmd
+                .args([
+                    "--background",
+                    "--factory-startup",
+                    "--disable-autoexec",
+                    "--python-exit-code",
+                    "1",
+                    "--python",
+                    "tests/create_motion.py",
+                    "--",
+                    "--missing-only",
+                ])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() || !ready() {
+                return Err(format!(
+                    "Unable to prepare motion fixtures ({})\n{}\n{}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr),
+                    String::from_utf8_lossy(&out.stdout)
+                ));
+            }
+            Ok(())
+        })
+        .clone()
+}
+
 #[test]
-#[ignore = "requires Blender fixtures from tests/create_motion.py and a GPU"]
+#[ignore = "requires Blender and a GPU"]
 fn gpu_scene() -> Result<(), String> {
+    motion_fixtures()?;
     let root = Path::new("test-output");
     let dir = root.join(format!("views-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();

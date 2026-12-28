@@ -238,13 +238,9 @@ mod tests {
         let mut p = Project::preset(0);
         p.grid = 128;
         let mut app = Editor::new(&ctx, None, p.clone(), None);
-        let live = Server::live(
-            std::path::Path::new("test-output"),
-            false,
-            ctx.clone(),
-            app.worker.pool.clone(),
-        )
-        .unwrap();
+        let workspace = std::path::Path::new("test-output");
+        std::fs::create_dir_all(workspace).unwrap();
+        let live = Server::live(workspace, false, ctx.clone(), app.worker.pool.clone()).unwrap();
         let url = live.0.url.clone();
         app.ai.live = Some(live);
         app.ai.open = true;
