@@ -229,6 +229,7 @@ impl Gpu {
         let size = (width * width * 4) as usize;
         let mut field = self.field.borrow_mut();
         field.begin();
+        field.stage_clip = p.stage_clip.clone();
         let mut layers = Vec::with_capacity(stack.layers.len() + 1);
         let mut children = self.children.borrow_mut();
         children.retain(|id, _| {
@@ -246,7 +247,7 @@ impl Gpu {
         {
             self.uploaded.replace(None);
         }
-        let optical = stack.layers.iter().any(|l| {
+        let optical = p.simulation.is_some() || p.view.record || stack.layers.iter().any(|l| {
             stack.active(&l.strip)
                 && match &l.content {
                     Content::Particles(e) => e.occlusion > 0.,
@@ -374,7 +375,7 @@ impl Gpu {
                             pose.particle_model(),
                             &field,
                             &mut pixels,
-                        );
+                        )?;
                         pixels
                     }
                     Content::Vdb(v) => {
@@ -386,7 +387,7 @@ impl Gpu {
                             .is_none_or(|(clip, k)| *k != i || !clip.shares_data(v));
                         if stale {
                             let frame = v.frame(i, p.grid)?;
-                            self.upload(&frame);
+                            self.upload(&frame)?;
                             self.uploaded.replace(Some((v.clone(), i)));
                         }
                         let mut q = camera.flat();
@@ -413,6 +414,7 @@ impl Gpu {
                     }
                     Content::Effect(e) => {
                         let mut q = (**e).clone();
+                        q.stage_clip = p.stage_clip.clone();
                         q.grid = p.grid;
                         q.seed = s.seed;
                         let engine = if q.solver() {
@@ -427,6 +429,7 @@ impl Gpu {
                                     self.queue.clone(),
                                     Allocation {
                                         store: self.cache.store.clone(),
+                                        failed: self.failed.clone(),
                                         basis: self.cache.basis,
                                         root: false,
                                         pending,

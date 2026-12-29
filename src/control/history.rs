@@ -20,7 +20,7 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "project_restore",
         false,
-        "Undoably restore a checkpoint id or a workspace project path. Optionally restore one layer by id, or group = colors, camera, curves, post. Supports dry_run and if_revision.",
+        "Undoably restore a checkpoint id or a workspace project path. Optionally restore one layer by id, or group = colors, camera, curves, post, simulation, channels. Supports dry_run and if_revision.",
         "id:s path:s layer:i group:s dry_run:b",
     ),
     (
@@ -65,6 +65,17 @@ fn patchable(n: &str) -> bool {
             | "render_budget"
             | "asset_import"
             | "stage_update"
+            | "scene_object"
+            | "fluid_settings"
+            | "field_bake"
+            | "field_write"
+            | "simulation_graph_set"
+            | "simulation_patch"
+            | "module_load"
+            | "material_set"
+            | "fracture_mesh"
+            | "weapon_create"
+            | "sprite_optimize"
             | "motion_apply"
             | "motion_edit"
             | "glb_set"
@@ -229,6 +240,14 @@ fn restore(h: &Host, a: &Value, v: &mut View) -> Res<()> {
                 base.stack = std::mem::take(&mut p.stack);
                 base.stack.base = source.stack.base.clone();
                 base.scene = source.scene;
+                base.stage = p.stage.clone();
+                base.simulation = p.simulation.clone();
+                base.channels = p.channels.clone();
+                base.exchange = p.exchange.clone();
+                base.brief = p.brief.clone();
+                base.finish = p.finish.clone();
+                base.environment = p.environment.clone();
+                if let Some(s)=&base.simulation {s.check_bindings(&base)?;}
                 *p = base;
             } else {
                 let layer = source
@@ -238,6 +257,11 @@ fn restore(h: &Host, a: &Value, v: &mut View) -> Res<()> {
                 *p.stack.layer_mut(id).ok_or("Missing current layer")? = layer.clone();
             }
         }
+        (None, Some("simulation")) => {
+            if let Some(s)=&source.simulation {s.check_bindings(p)?;}
+            p.simulation=source.simulation;
+        }
+        (None, Some("channels")) => p.channels=source.channels,
         (None, Some("post")) => p.stack.post = source.stack.post,
         (None, Some("camera")) => {
             p.stack.unlocked(0)?;
@@ -271,7 +295,7 @@ fn restore(h: &Host, a: &Value, v: &mut View) -> Res<()> {
             }
             p.curves = source.curves;
         }
-        _ => return Err("Expected group colors, camera, curves or post".into()),
+        _ => return Err("Expected group colors, camera, curves, post, simulation or channels".into()),
     }
     Ok(())
 }
@@ -289,6 +313,26 @@ fn describe(p: &Project) -> Res<Value> {
     let mut result = json!(plain);
     result["brief"] = json!(p.brief);
     result["finish"] = json!(p.finish);
+    if let Some(s)=&p.simulation {
+        // Compare scalar edits at their exact paths without serializing the
+        // entire texture atlas / Voronoi geometry into the response.
+        let mut q=v10::describe(s,&json!({}))?;
+        result["simulation"]=q["system"].take();
+        if q["use_patch_to_preserve_assets"]==true {
+            result["simulation_assets"]=q["omitted_assets"].take();
+        }
+        result["simulation_id"]=json!(fingerprint(&**s)?);
+    }
+    if let Some(channels)=&p.channels {
+        let mut info=json!({});
+        for (name,field) in channels.map() {
+            let mut item=field.info();
+            item["content_id"]=json!(fingerprint(field)?);
+            info[name]=item;
+        }
+        result["channels"]=info;
+        result["channels_id"]=json!(fingerprint(&**channels)?);
+    }
     if let Some(s) = &p.stage {
         result["stage"] = s.info();
         result["stage_id"] = json!(fingerprint(&**s)?)
@@ -426,7 +470,9 @@ fn patch(h: &Host, a: &Value, v: &mut View) -> Res<Value> {
         };
         let mut run = run;
         let result = run().map_err(|e| format!("Step {} ({name}) rolled back: {e}", i + 1))?;
-        if name == "project_create" || name == "module_insert" && result["mode"] == "replace" {
+        // A new scene may immediately recycle the numeric IDs of its predecessor.
+        if matches!(name,"project_create"|"weapon_create") || step["arguments"]["new_scene"] == true
+            || name == "module_insert" && result["mode"] == "replace" {
             aliases.clear()
         } else {
             aliases.retain(|_, id| v.p.stack.get(*id).is_some())
@@ -468,6 +514,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             if !v.p.valid() {
                 return Err("Result is not a valid project. No changes were committed.".into());
             }
+            v.p.check_bindings()?;
             report["diff"] = difference(&original, &v.p, 0, 64)?;
             report["dry_run"] = json!(a["dry_run"] == true);
             report["frame"] = json!(v.frame);

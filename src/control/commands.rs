@@ -76,6 +76,7 @@ fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
                     | "effect_improve"
                     | "effect_deliver"
                     | "effect_resume"
+                    | "weapon_export"
             ))
     {
         while result["state"] == "running" {
@@ -88,15 +89,47 @@ fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
     }
     Ok(result)
 }
-pub(crate) fn run(args: &[String]) -> Res<()> {
+// Accept global options on either side of the command. Keep the command's
+// positional arguments contiguous (especially --call NAME [JSON]).
+fn command_start(args: &[String]) -> Res<usize> {
+    for flag in ["--root", "--project"] {
+        let mut positions = args.iter().enumerate().filter(|(_, s)| s.as_str() == flag);
+        if let Some((i, _)) = positions.next() {
+            if positions.next().is_some() {
+                return Err(format!("Specify {flag} only once"));
+            }
+            if args
+                .get(i + 1)
+                .is_none_or(|v| v.is_empty() || v.starts_with("--"))
+            {
+                return Err(format!("Expected a path after {flag}"));
+            }
+        }
+    }
+    let mut i = 0;
+    while let Some(flag) = args.get(i) {
+        match flag.as_str() {
+            "--root" | "--project" => i += 2,
+            "--read-only" => i += 1,
+            _ => break,
+        }
+    }
+    if i > 0 && i == args.len() {
+        return Err("Specify a command, e.g. --stdio or --batch steps.json".into());
+    }
+    Ok(i)
+}
+
+pub(crate) fn run(all: &[String]) -> Res<()> {
+    let args = &all[command_start(all)?..];
     let mode = args.first().map(String::as_str).unwrap_or("--stdio");
     let option = |s: &str| {
-        args.iter()
+        all.iter()
             .position(|k| k == s)
-            .and_then(|i| args.get(i + 1))
+            .and_then(|i| all.get(i + 1))
             .map(String::as_str)
     };
-    let ro = args.iter().any(|x| x == "--read-only");
+    let ro = all.iter().any(|x| x == "--read-only");
     let home = std::env::current_exe()
         .map_err(err)?
         .parent()
@@ -137,7 +170,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     }
     if mode == "--help" {
         println!(
-            "Oreo Workbench 6.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+            "Oreo Workbench 10.0.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
         );
         return Ok(());
     }
@@ -269,4 +302,26 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
     };
     println!("{result}");
     Ok(())
+}
+
+#[cfg(test)]
+mod cli_options {
+    use super::command_start;
+
+    #[test]
+    fn accepts_global_options_in_either_order_and_rejects_ambiguous_roots() {
+        let index =
+            |s: &str| command_start(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(index("--batch steps.json --root work"), Ok(0));
+        assert_eq!(index("--root work --batch steps.json"), Ok(2));
+        assert_eq!(
+            index("--read-only --project draft.json --root work --call project_get"),
+            Ok(5)
+        );
+        assert_eq!(index(""), Ok(0));
+        assert!(index("--root --call session_info").is_err());
+        assert!(index("--root A --call project_get --root B").is_err());
+        assert!(index("--call project_get --project").is_err());
+        assert!(index("--root A").is_err());
+    }
 }

@@ -87,6 +87,8 @@ pub struct Animation {
 pub struct File {
     pub rig: Rig,
     pub clips: Vec<Animation>,
+    /// Scene exports are already in normalized stage units.
+    pub stage_units: bool,
 }
 pub fn split(data: &[u8]) -> Res<(Value, &[u8])> {
     let u = |i: usize| -> Res<usize> {
@@ -415,7 +417,11 @@ pub fn load(raw: &[u8], geometry: bool) -> Res<File> {
         rig.bones = rig.order.clone()
     }
     rig.identify();
-    Ok(File { rig, clips })
+    Ok(File {
+        rig,
+        clips,
+        stage_units: doc["asset"]["extras"]["oreoScene"] == 1,
+    })
 }
 impl Animation {
     // glTF stores key times in seconds. A pair of keys or a sparse curve

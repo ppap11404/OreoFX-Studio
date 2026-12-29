@@ -9,7 +9,9 @@ from PIL import Image, ImageChops
 base = Path(sys.argv[1]) if len(sys.argv)>1 else Path("test-output")
 orange = json.loads(Path("src/orange.json").read_bytes())
 orange['curves'].extend([[] for _ in range(97-len(orange['curves']))])
-orange['fluid'].update(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True,refinement=0.,chemistry=0.,diffusion=0.,soot=0.)
+orange['fluid'].update(advanced=False,transport=1.,cascade=1.,mixing=1.,scattering=1.,reconstruction=1.,sparse=True,refinement=0.,chemistry=0.,diffusion=0.,soot=0.,
+    material="standard",adaptive_steps=1,courant=2.5,front=0.,micro_roll=0.,
+    scatter_passes=1,phase=0.,volume_blur=0.,grain=0.)
 assert json.loads((base / "FX_01.json").read_bytes()) == orange
 sequence = max(base.glob("sequence-*"), key=lambda p:p.stat().st_mtime_ns)
 assert len(list(sequence.glob("*.png"))) == 6

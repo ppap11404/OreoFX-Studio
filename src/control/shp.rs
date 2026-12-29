@@ -3,7 +3,7 @@
 use super::*;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 type Palette = [[u8; 3]; 256];
-fn palette(hist: &[u64]) -> Palette {
+pub(super) fn palette(hist: &[u64]) -> Palette {
     // Weighted median cut in 6-bit PAL space. One palette for the whole clip.
     let colors: Vec<([u8; 3], u64)> = hist
         .iter()
@@ -85,7 +85,7 @@ fn coverage(a: u8, amount: f32) -> f32 {
 }
 // Apply the edge transfer function before the animated fade. Otherwise
 // the 30% curve discards the entire cloud once its peak alpha falls below 58.
-fn mist_opacity(frames: usize, extra: usize, i: usize) -> f32 {
+pub(super) fn mist_opacity(frames: usize, extra: usize, i: usize) -> f32 {
     if extra == 0 {
         return 1.;
     }
@@ -104,7 +104,7 @@ fn mist_coverage(a: u8, amount: f32, keep: f32) -> f32 {
     }
     keep * coverage(full as u8, amount)
 }
-fn index(pixels: &[[u8; 4]], w: usize, pal: &Palette, amount: f32, keep: f32) -> Vec<u8> {
+pub(super) fn index(pixels: &[[u8; 4]], w: usize, pal: &Palette, amount: f32, keep: f32) -> Vec<u8> {
     let mut out = vec![0; pixels.len()];
     let mut cur = vec![[0f32; 4]; w + 2];
     let mut next = cur.clone();
@@ -203,7 +203,7 @@ fn encode(pix: &[u8], w: usize, pal: &Palette, offset: u32, headers: &mut Vec<u8
     }
     bytes
 }
-fn sample(raw: &[u8], w: usize, half: bool) -> Vec<[u8; 4]> {
+pub(super) fn sample(raw: &[u8], w: usize, half: bool) -> Vec<[u8; 4]> {
     if !half {
         return bytemuck::cast_slice(raw).to_vec();
     }

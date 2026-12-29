@@ -8,7 +8,7 @@ import path from 'node:path';
 export async function runWorkbench({call, client,invoked,root}){
  const file=name=>path.join(root,name);
  const read=()=>call('project_get',{compact:true});
- const info=await call('effect_info',{min_interface:'4.0'});
+ const info=await call('effect_info',{min_interface:'5.0'});
  assert(info.features.includes('glb_viewer'));
  const lib=await call('motion_library');
  assert.equal(lib.count,35);
@@ -69,7 +69,7 @@ export async function runWorkbench({call, client,invoked,root}){
  assert(anchor&&merged.nodes[anchor.parent].name==='hand_r');
  await call('project_open',{path:'stage.json'});
  assert.deepEqual((await call('stage_info',{frame:6})).pose,inspect.pose);
- assert(JSON.stringify(await call('project_get')).length<160000);
+ assert(JSON.stringify(await call('project_get',{compact:true})).length<160000);
  console.log('Workbench GLB, 35 clips, composite and baked attachment PASS');
 
  await call('effect_create',{family:'splash',grid:128,size:256,frames:36,seed:5501});

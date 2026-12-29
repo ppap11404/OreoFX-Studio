@@ -39,6 +39,33 @@ fn same(a: &[u8], b: &[u8]) {
         "cached pixels drifted"
     );
 }
+
+#[test]
+#[ignore = "GPU"]
+fn staging_pressure_only_evicts_checkpoints_and_never_advances_failed_frames() -> Result<(), String>
+{
+    let p = project();
+    let g = Gpu::new(p.grid)?;
+    let first = g.frame(&p, 16, 160)?;
+    let next = g.frame(&p, 17, 160)?;
+    g.clear_cache();
+    g.frame(&p, 15, 160)?;
+    assert_eq!(g.cache.gpu.borrow().len(), 1);
+    let slots = g.resident_capacity();
+    transfer::FAIL_UPLOADS.with(|n| n.set(1));
+    same(&first, &g.frame(&p, 16, 160)?);
+    assert_eq!(g.resident_capacity(), slots);
+    assert!(g.cache.gpu.borrow().is_empty());
+    assert_eq!(g.cache.gpu_slots.get(), 0);
+    assert!(g.cache.store.lock().stats.last_error.is_some());
+    transfer::FAIL_UPLOADS.with(|n| n.set(2));
+    let err = g.frame(&p, 17, 160).unwrap_err();
+    assert!(err.contains("显存不足"), "{err}");
+    assert_eq!(g.cached_frames(&p), 17);
+    same(&next, &g.frame(&p, 17, 160)?);
+    Ok(())
+}
+
 #[test]
 fn fingerprints_are_local_to_the_solver() {
     let p = project();
@@ -401,5 +428,65 @@ fn retimed_layers_reuse_automatic_host_archive_after_device_swap() -> Result<(),
     g.prepare(&p, target);
     same(&original, &g.frame(&p, target, 160)?);
     assert_eq!(pool.store.lock().stats.solved - before, solved);
+    Ok(())
+}
+
+#[test]
+fn automatic_large_grid_leaves_headroom_for_other_renderers() {
+    let store = Store::default();
+    let mut mem = Memory {
+        budget_mib: 31_419,
+        dedicated_mib: 32_187,
+        used_mib: 0,
+    };
+    store.lock().memory = Some(mem);
+    let plan = store.plan(512, true, 0).unwrap();
+    assert_eq!((plan.frames, plan.checkpoints), (2, 0));
+    assert_eq!(plan.peak_mib, budget::minimum_mib(512, true));
+    let smaller = store.plan(384, true, 0).unwrap();
+    assert_eq!(smaller.checkpoints, 2);
+    store.lock().config.vram_mib = 24_576;
+    let manual = store.plan(512, true, 0).unwrap();
+    assert_eq!((manual.frames, manual.checkpoints), (2, 2));
+    store.lock().config.vram_mib = 0;
+    mem.budget_mib = 48000;
+    mem.dedicated_mib = 49152;
+    store.lock().memory = Some(mem);
+    assert_eq!(store.plan(512, true, 0).unwrap().checkpoints, 2);
+    mem.used_mib = 40000;
+    store.lock().memory = Some(mem);
+    assert!(store.plan(512, true, 0).is_err());
+}
+
+#[test]
+#[ignore = "GPU"]
+fn readback_retries_the_copy_only_and_retires_a_persistently_failed_device() -> Result<(), String> {
+    let p = project();
+    let pool = Pool::default();
+    let gpu = pool.create(p.grid)?;
+    let expected = gpu.frame(&p, 17, 160)?;
+    gpu.clear_cache();
+    gpu.frame(&p, 15, 160)?;
+    assert_eq!(gpu.cache.gpu.borrow().len(), 1);
+    transfer::FAIL_READBACKS.with(|r| r.set(1));
+    gpu.frame(&p, 16, 160)?;
+    assert_eq!(gpu.cached_frames(&p), 17);
+    assert!(gpu.cache.gpu.borrow().is_empty());
+    same(&expected, &gpu.frame(&p, 17, 160)?);
+    // Compact checkpoint downloads also use read_map while holding the
+    // archive lock; recovery must not re-enter it.
+    {
+        let _guard = gpu.cache.store.lock();
+        transfer::FAIL_READBACKS.with(|r| r.set(1));
+        assert_eq!(gpu.read_map(&gpu.staging, 16)?.len(), 16);
+    }
+    transfer::FAIL_READBACKS.with(|r| r.set(2));
+    assert!(gpu.frame(&p, 18, 160).unwrap_err().contains("回读两次失败"));
+    assert!(!gpu.suitable(&p));
+    assert_eq!(gpu.cached_frames(&p), 18);
+    *pool.acquire() = Some(gpu);
+    assert!(pool.acquire().is_none());
+    let fresh = pool.create(p.grid)?;
+    same(&expected, &fresh.frame(&p, 17, 160)?);
     Ok(())
 }

@@ -25,8 +25,13 @@ fn can_vary(p: &Project, only: Option<u32>) -> bool {
                 }
         });
     }
+    let system = p.simulation.as_ref().is_some_and(|s| {
+        s.emitters.iter().any(|e| {
+            e.enabled && e.visible && (e.renderers.is_empty() || e.renderers.iter().any(|r| r.enabled))
+        })
+    });
     p.visible()
-        && (primary && p.stack.base_active()
+        && (primary && (p.stack.base_active() || system)
             || p.stack.layers.iter().any(|l| {
                 !l.strip.locked
                     && p.stack.active(&l.strip)
@@ -42,7 +47,7 @@ enum State {
     Running,
     Cancelled,
     Failed(String),
-    Done(PathBuf, bool),
+    Done(PathBuf, bool, String),
 }
 
 struct Item {
@@ -328,10 +333,14 @@ impl Panel {
                     continue;
                 }
                 Event::Ready => self.sheet_note = "单击选中，双击应用。锁定图层保留原种子。".into(),
-                Event::Rendered(path, clip) => {
+                Event::Rendered(path, clip, warning) => {
                     if let Some(item) = self.jobs.iter_mut().find(|i| i.running()) {
-                        self.queue_note = format!("已导出  {}", path.display());
-                        item.state = State::Done(path, clip);
+                        self.queue_note = if warning.is_empty() {
+                            format!("已导出  {}", path.display())
+                        } else {
+                            format!("已导出 · {warning}")
+                        };
+                        item.state = State::Done(path, clip, warning);
                     }
                 }
                 Event::Error(message) => {
@@ -481,6 +490,7 @@ impl Panel {
             if ui.button("种子九宫格").clicked() {
                 self.show_variants = true;
                 show_sheet = true;
+                ui.ctx().request_repaint();
             }
         });
         if let Some(sheet) = &self.sheet {
@@ -571,6 +581,7 @@ impl Panel {
                 && (self.folder.is_some() || self.choose_folder())
             {
                 self.running = true;
+                ui.ctx().request_repaint();
             }
             if ui
                 .button("清除已完成")
@@ -660,11 +671,13 @@ impl Panel {
                                 item.state = State::Pending;
                             }
                         }
-                        State::Done(path, clipped) => {
+                        State::Done(path, clipped, warning) => {
                             ui.colored_label(
-                                if *clipped { HOT } else { OK },
+                                if *clipped || !warning.is_empty() { HOT } else { OK },
                                 if *clipped {
                                     "完成 · 边缘有像素"
+                                } else if !warning.is_empty() {
+                                    "完成 · 有降级"
                                 } else {
                                     "已完成"
                                 },
@@ -700,6 +713,11 @@ impl Panel {
                 });
                 if let State::Failed(error) = &item.state {
                     ui.colored_label(HOT, error);
+                }
+                if let State::Done(_, _, warning) = &item.state
+                    && !warning.is_empty()
+                {
+                    ui.colored_label(HOT, warning);
                 }
                 let info = item.info();
                 ui.add(Label::new(RichText::new(&info).size(12.).color(MUTED)).truncate())
@@ -835,9 +853,12 @@ impl Editor {
         let free = self.progress.is_none()
             && self.loading.is_none()
             && !self.pack.as_ref().is_some_and(Pack::saving);
-        let (mut task, apply) =
+        let (mut task, apply) = if self.review.open {
+            (None, None)
+        } else {
             self.batch
-                .sheet_window(ctx, &self.p, self.playhead, BG[self.bg], free);
+                .sheet_window(ctx, &self.p, self.playhead, BG[self.bg], free)
+        };
         if let Some((p, frame)) = apply {
             self.p = p;
             self.playing = false;
@@ -881,6 +902,67 @@ impl Editor {
 mod tests {
     use super::*;
     use eframe::egui::Event as Input;
+
+    #[test]
+    fn workbench_queue_runs_and_finishes_after_changing_pages() {
+        use crate::editor::review_ui::tests::run;
+        let ctx = Context::default();
+        let mut p = Project::preset(0);
+        p.grid = 128;
+        let mut app = Editor::new(&ctx, None, p.clone(), None);
+        // Capture requests at the worker boundary. No file picker, output
+        // files or timing assumptions about the GPU are needed.
+        let (tx, jobs) = std::sync::mpsc::channel();
+        let old = std::mem::replace(&mut app.worker.tx, tx);
+        let draw = |app: &mut Editor| {
+            run(&ctx, app, vec![], vec2(1180., 800.));
+        };
+        let task = || jobs.try_iter().find_map(|j| match j {
+            Job::Batch(t) => Some(t),
+            _ => None,
+        }).expect("editor did not dispatch a batch job");
+        app.batch.folder = Some(std::env::temp_dir());
+        for i in 0..2 {
+            app.batch.jobs.push(Item::new(Source::snapshot(&p, None), Format::Still(i)));
+        }
+        assert!(!app.desk.detail);
+        app.batch.running = true;
+        draw(&mut app);
+        let first = task();
+        assert!(app.batch.exporting());
+        app.batch.running = false;
+        app.batch.active.as_ref().unwrap().cancel();
+        first.fail("cancelled".into());
+        draw(&mut app);
+        assert!(matches!(app.batch.jobs[0].state, State::Cancelled));
+        assert!(app.batch.jobs[1].pending());
+        assert!(!app.batch.busy());
+
+        app.desk.detail = true;
+        app.batch.running = true;
+        draw(&mut app);
+        let second = task();
+        app.desk.detail = false;
+        second.fail("test error".into());
+        draw(&mut app);
+        assert!(matches!(app.batch.jobs[1].state, State::Failed(_)));
+        assert!(!app.batch.busy());
+        assert_eq!(app.worker.revision.load(Relaxed), app.revision);
+        app.worker.tx = old;
+    }
+
+    #[test]
+    fn system_only_projects_can_generate_seed_sheets() {
+        let mut p = Project::preset(0);
+        p.stack.base.enabled = false;
+        assert!(!can_vary(&p, None));
+        p.simulation = Some(Arc::new(serde_json::from_value(serde_json::json!({
+            "emitters":[{"name":"spark","count":4}]
+        })).unwrap()));
+        assert!(can_vary(&p, None));
+        p.stack.base.locked = true;
+        assert!(!can_vary(&p, None));
+    }
 
     #[test]
     fn queue_continues_after_failure_and_can_pause_and_retry() {

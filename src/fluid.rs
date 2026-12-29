@@ -6,7 +6,28 @@ use serde::{Deserialize, Serialize};
 
 // The first vector belongs to the solver checkpoint identity. The second
 // belongs to relighting only. Both precede jets, so procedural stays last.
-pub const SOLVER_WORDS: usize = 6;
+pub const SOLVER_WORDS: usize = 9;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fuel {
+    #[default]
+    Standard,
+    Flash,
+    Oil,
+    Wood,
+}
+impl Fuel {
+    // Ignition threshold, consumption rate, energy yield, smoky residue.
+    fn kinetics(self) -> [f32; 4] {
+        match self {
+            Self::Standard => [1., 1., 1., 1.],
+            Self::Flash => [0.57, 1.85, 1.18, 0.55],
+            Self::Oil => [0.88, 0.76, 1.27, 1.84],
+            Self::Wood => [1.19, 0.56, 0.82, 1.40],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -38,6 +59,15 @@ pub struct Fluid {
     pub chemistry: f32,
     pub diffusion: f32,
     pub soot: f32,
+    pub material: Fuel,
+    pub adaptive_steps: u32,
+    pub courant: f32,
+    pub front: f32,
+    pub micro_roll: f32,
+    pub scatter_passes: u32,
+    pub phase: f32,
+    pub volume_blur: f32,
+    pub grain: f32,
 }
 impl Default for Fluid {
     fn default() -> Self {
@@ -69,10 +99,75 @@ impl Default for Fluid {
             chemistry: 0.,
             diffusion: 0.,
             soot: 0.,
+            material: Fuel::Standard,
+            adaptive_steps: 1,
+            courant: 2.5,
+            front: 0.,
+            micro_roll: 0.,
+            scatter_passes: 1,
+            phase: 0.,
+            volume_blur: 0.,
+            grain: 0.,
         }
     }
 }
 impl Fluid {
+    /// Change only the gas model. Do not move an artist's source, override
+    /// its animated fuel supply or silently change the solver resolution.
+    pub fn profile(&mut self, name: &str) -> Result<(), String> {
+        let model = match name {
+            "burst" => Fuel::Flash,
+            "oil" => Fuel::Oil,
+            "wood" => Fuel::Wood,
+            "cinematic" | "fast" | "mist" => Fuel::Standard,
+            _ => return Err("Unknown fluid profile".into()),
+        };
+        self.material = model;
+        self.advanced = true;
+        self.sparse = true;
+        self.transport = 1.;
+        self.chemistry = if name == "mist" { 0. } else { 1.36 };
+        self.soot = if name == "mist" { 0. } else { 1.02 };
+        self.diffusion = 0.72;
+        self.cascade = 1.15;
+        self.mixing = 1.02;
+        self.scattering = if name == "mist" { 1.27 } else { 1. };
+        self.reconstruction = 1.2;
+        self.refinement = if name == "fast" { 0. } else { 1.22 };
+        self.front = match name {
+            "fast" | "mist" => 0.,
+            "burst" => 1.48,
+            _ => 1.17,
+        };
+        self.adaptive_steps = match name {
+            "fast" => 1,
+            "cinematic" => 5,
+            _ => 3,
+        };
+        self.courant = if name == "burst" { 1.55 } else { 2.25 };
+        self.micro_roll = match name {
+            "mist" => 0.42,
+            "fast" => 0.,
+            _ => 1.,
+        };
+        self.phase = if name == "mist" { 0.51 } else { 0.22 };
+        self.scatter_passes = if name == "fast" {
+            1
+        } else if name == "cinematic" {
+            4
+        } else {
+            3
+        };
+        self.volume_blur = if name == "fast" { 0. } else { 0.32 };
+        self.grain = if name == "oil" || name == "wood" {
+            1.3
+        } else if name == "mist" {
+            0.
+        } else {
+            0.63
+        };
+        Ok(())
+    }
     pub fn valid(self) -> bool {
         [self.fuel, self.heat, self.burn, self.cool, self.expansion]
             .iter()
@@ -88,7 +183,15 @@ impl Fluid {
                 .all(|v| (0.0..=5.).contains(v))
             && (0.0..=4.).contains(&self.penumbra)
             && (0.0..=1.).contains(&self.transport)
+            && (1..=8).contains(&self.adaptive_steps)
+            && (0.5..=8.).contains(&self.courant)
+            && (1..=5).contains(&self.scatter_passes)
+            && (-0.8..=0.8).contains(&self.phase)
             && [
+                self.front,
+                self.micro_roll,
+                self.grain,
+                self.volume_blur,
                 self.cascade,
                 self.mixing,
                 self.scattering,
@@ -109,13 +212,24 @@ impl Fluid {
         self.reconstruction = 1.;
         self.sparse = true;
         self.refinement = 0.;
+        self.scatter_passes = 1;
+        self.phase = 0.;
+        self.volume_blur = 0.;
+        self.grain = 0.;
         if !self.advanced {
+            self.material = Fuel::Standard;
+            self.front = 0.;
+            self.adaptive_steps = 1;
+            self.micro_roll = 0.;
             self.transport = 1.;
             self.chemistry = 0.;
             self.diffusion = 0.;
             self.soot = 0.;
             self.cascade = 1.;
             self.mixing = 1.;
+        }
+        if self.adaptive_steps == 1 {
+            self.courant = 2.5;
         }
         self
     }
@@ -133,6 +247,19 @@ impl Fluid {
                 [0.; 4],
                 [0.; 4],
                 [0.; 4],
+                [
+                    self.adaptive_steps as f32,
+                    self.simulation().courant,
+                    self.front,
+                    self.micro_roll,
+                ],
+                self.material.kinetics(),
+                [
+                    self.scatter_passes as f32,
+                    self.phase,
+                    self.volume_blur,
+                    self.grain,
+                ],
             ]
         } else {
             [[0.; 4]; SOLVER_WORDS]
@@ -212,7 +339,12 @@ impl Project {
             [axis.x, axis.y, axis.z, v.bounce],
             [right.x, right.y, right.z, self.pan],
             [up.x, up.y, up.z, v.penumbra],
-            [eye.x, eye.y, eye.z, self.view.record as u8 as f32],
+            [
+                eye.x,
+                eye.y,
+                eye.z,
+                (self.view.record as u8 + 2 * self.stage_clip.is_some() as u8) as f32,
+            ],
             [sun.x, sun.y, sun.z, self.view.imported as u8 as f32],
         ];
         words.extend(data);

@@ -1,0 +1,16 @@
+[
+  {"name":"project_create","arguments":{"example":"TenArmor"}},
+  {"name":"field_bake","arguments":{"source":"particles","emitter":"plate_all","grid":36,"first":0,"last":24,"step":2,"channels":["temperature","density","fuel","velocity"],"attributes":{"temperature":"heat","density":"fuel"},"gain":{"temperature":0.00034,"density":0.46,"fuel":0.57,"velocity":0.64},"inject":true,"hold":false}},
+  {"name":"field_info","arguments":{}},
+  {"name":"project_save","arguments":{"path":"RebuiltArmor.json"}},
+  {"name":"project_open","arguments":{"path":"RebuiltArmor.json"}},
+  {"name":"field_info","arguments":{}},
+  {"name":"project_create","arguments":{"example":"TenNaval"}},
+  {"name":"field_bake","arguments":{"source":"particles","emitter":"blast_heat","grid":32,"first":0,"last":10,"step":1,"channels":["temperature","density","fuel","velocity"],"gain":{"temperature":0.37,"density":0.093,"fuel":0.25,"velocity":0.6},"inject":true,"hold":false}},
+  {"name":"fluid_bake","arguments":{"layer":1,"start_fire":true,"options":{"auto":true,"grid":24,"passes":2,"steam":1.16,"wind":1.25,"impulse":1.21,"quench":1.3,"evaporation":1.2}}},
+  {"name":"fluid_info","arguments":{}},
+  {"name":"field_info","arguments":{}},
+  {"name":"project_save","arguments":{"path":"RebuiltNaval.json"}},
+  {"name":"project_open","arguments":{"path":"RebuiltNaval.json"}},
+  {"name":"field_info","arguments":{}}
+]

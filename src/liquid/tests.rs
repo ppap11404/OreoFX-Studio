@@ -243,6 +243,208 @@ fn water_sweeps_animated_wall_and_cue_follows_the_hit() {
     assert!(event_at(&p).is_err());
 }
 #[test]
+fn programmed_wall_and_layer_controls_agree_with_contacts_fields_and_rewind() {
+    use std::sync::Arc;
+    let mut p = project("jet", 19085).unwrap();
+    let mut pool = Pool::default();
+    let source = |p: &Project| fields::source_stamp(p, 1).unwrap();
+    let free_stamp = source(&p);
+    let free = sample(&mut pool, &p, 16, 144);
+    let wall = crate::colliders::Collider {
+        shape: crate::colliders::Shape::Box,
+        center: Some([-0.13, -0.10, 0.]),
+        half: [0.033, 0.51, 0.43],
+        ..Default::default()
+    };
+    p.simulation = Some(Arc::new(crate::simulation::System {
+        colliders: vec![wall.clone()],
+        ..Default::default()
+    }));
+    // Particle-only collision must not change cached liquid or field samples.
+    assert_eq!(free, sample(&mut pool, &p, 16, 144));
+    assert_eq!(source(&p), free_stamp);
+    assert_eq!(pool.entries.len(), 1);
+    Arc::make_mut(p.simulation.as_mut().unwrap()).colliders[0].liquid = true;
+    assert!(p.valid());
+    let fixed = sample(&mut pool, &p, 16, 144);
+    let (first, pos) = pool.entries[0].world.first_solid.unwrap();
+    assert_ne!(fixed, free);
+    assert!((1..13).contains(&first));
+    assert!((pos.x + 0.163).abs() < 0.06);
+    assert!(pool.entries[0].world.solid_hits > 400);
+    assert!(pool.entries[0].static_mask.is_some());
+    let fixed_stamp = source(&p);
+    assert_ne!(fixed_stamp, free_stamp);
+    p.yaw += 73.;
+    p.shading.sun = 46.;
+    let _ = sample(&mut pool, &p, 4, 144);
+    p.yaw = 0.;
+    p.shading.sun = -43.;
+    assert_eq!(pool.entries.len(), 2);
+    assert_eq!(fixed, sample(&mut pool, &p, 16, 144));
+    assert_eq!(source(&p), fixed_stamp);
+    // The animated plate enters later and is re-rasterized at every tick.
+    let c = &mut Arc::make_mut(p.simulation.as_mut().unwrap()).colliders[0];
+    c.center = Some([0.36, -0.10, 0.]);
+    c.velocity = [-0.019, 0., 0.];
+    let moving = sample(&mut pool, &p, 18, 144);
+    let (later, point) = pool.entries[0].world.first_solid.unwrap();
+    assert!(later > first && point.x > pos.x);
+    assert!(pool.entries[0].static_mask.is_none());
+    assert_ne!(source(&p), fixed_stamp);
+    let layer = p.stack.layer(1).unwrap();
+    let Content::Liquid(e) = &layer.content else {
+        unreachable!()
+    };
+    let (f, at) = event(e, &p, &layer.strip, "collision", || true).unwrap();
+    assert_eq!(later, f);
+    assert!((at[0] - point.x).abs() < 1e-5);
+    let measured = diagnose(e, &p, &layer.strip, &[18], || true).unwrap();
+    assert_eq!(measured[0]["collision_frame"], later);
+    assert_eq!(
+        measured[0]["mesh_contacts"],
+        pool.entries[0].world.solid_hits
+    );
+    let _ = sample(&mut pool, &p, 3, 144);
+    assert_eq!(moving, sample(&mut pool, &p, 18, 144));
+    let Content::Liquid(e) = &mut p.stack.layers[0].content else {
+        unreachable!()
+    };
+    e.collision = false;
+    assert_eq!(free, sample(&mut pool, &p, 16, 144));
+    let disabled = source(&p);
+    p.simulation = None;
+    assert_eq!(source(&p), disabled);
+}
+
+#[test]
+fn water_fields_and_surface_froth_share_a_displaced_footprint() {
+    use std::sync::Arc;
+    let mut p = project("splash", 277).unwrap();
+    let center = Vec3::new(0., -0.24, 0.);
+    p.simulation = Some(Arc::new(crate::simulation::System {
+        colliders: vec![crate::colliders::Collider {
+            shape: crate::colliders::Shape::Sphere,
+            center: Some(center.to_array()),
+            radius: 0.25,
+            liquid: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let grid = 16usize;
+    let points: Vec<_> = (0..grid.pow(3))
+        .map(|i| {
+            (Vec3::new(
+                (i % grid) as f32,
+                (i / grid % grid) as f32,
+                (i / grid / grid) as f32,
+            ) + 0.5)
+                * (2. / grid as f32)
+                - 1.
+        })
+        .collect();
+    fields::sample(&p, 1, &[5], grid, &points, &mut || true, |_, data, mask| {
+        let obstacle = mask.unwrap();
+        assert!(obstacle.occupied_at(center));
+        let mut dry = 0;
+        for (row, &point) in data.iter().zip(&points) {
+            if obstacle.occupied_at(point) {
+                assert!(row.iter().enumerate().all(|(i, v)| i == 4 || *v == 0.));
+                dry += 1;
+            }
+        }
+        assert!(dry > 12);
+        assert!(data.iter().any(|row| row[3] > 0.9));
+        Ok(())
+    })
+    .unwrap();
+    // Force foam over the whole interface, with no droplets or ignition.
+    // The centre should clear without erasing the surrounding water.
+    let mut e = Liquid::new(Kind::Stream);
+    e.flash = 0.;
+    let mut w = World::new(&e, 0);
+    w.surface.froth.fill(1.);
+    let model = Pose::default().particle_model();
+    let mut m = crate::mesh::Mask::bake(None, OCCUPANCY_GRID, 0, 30);
+    crate::colliders::Obstacles::liquid(&p)
+        .unwrap()
+        .raster(&mut m, 5)
+        .unwrap();
+    let width = 192;
+    let draw = |mask: Option<&crate::mesh::Mask>| {
+        shade::draw(
+            &e,
+            &w,
+            &p,
+            model,
+            width,
+            &Field::default(),
+            &mut shade::Buffers::default(),
+            mask,
+        )
+    };
+    let before = draw(None);
+    let after = draw(Some(&m));
+    let alpha = |v: &Vec<u8>| v.chunks_exact(4).filter(|a| a[3] > 16).count();
+    assert!(alpha(&after) > 500 && alpha(&before) > alpha(&after) + 45);
+    assert_eq!(before, draw(None));
+}
+
+#[test]
+fn fluid_exchange_depends_on_opted_in_barriers_only() {
+    use std::sync::Arc;
+    let mut p = project("jet", 19085).unwrap();
+    p.last = 7;
+    p.stack.base.enabled = true;
+    p.shading.show_smoke = true;
+    let mut c = crate::colliders::Collider {
+        shape: crate::colliders::Shape::Box,
+        center: Some([-0.13, -0.1, 0.]),
+        half: [0.033, 0.51, 0.43],
+        ..Default::default()
+    };
+    let set = |p: &mut Project, c: &crate::colliders::Collider| {
+        p.simulation = Some(Arc::new(crate::simulation::System {
+            colliders: vec![c.clone()],
+            ..Default::default()
+        }));
+    };
+    // A zero gas stream isolates the identity of the actual liquid solve.
+    coupling::solve(
+        &mut p,
+        coupling::Exchange {
+            auto: true,
+            grid: 16,
+            ..Default::default()
+        },
+        |_, _, _| Ok(()),
+        &|| true,
+    )
+    .unwrap();
+    let source = |p: &Project| fields::source_stamp(p, 1).unwrap();
+    let original = source(&p);
+    let link = p.exchange.clone().unwrap();
+    assert!(link.enabled(&p));
+    set(&mut p, &c);
+    assert!(!link.stale(&p));
+    assert_eq!(original, source(&p));
+    c.gas = true;
+    set(&mut p, &c);
+    assert!(link.stale(&p));
+    assert_ne!(original, source(&p));
+    Arc::make_mut(p.exchange.as_mut().unwrap()).options.auto = false;
+    let frozen = source(&p);
+    c.gas = false;
+    set(&mut p, &c);
+    assert_eq!(source(&p), frozen);
+    c.liquid = true;
+    set(&mut p, &c);
+    assert!(link.stale(&p));
+    assert_ne!(frozen, source(&p));
+}
+
+#[test]
 fn animated_mesh_nozzle_uses_area_normals_power_and_inherited_velocity() {
     let mut p = project("jet", 152).unwrap();
     let mut c = wall();

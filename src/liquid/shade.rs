@@ -132,7 +132,7 @@ struct Hit {
     lens: f32,
     bubbles: f32,
 }
-fn surface(cam: &Camera, e: &Liquid, q: &World, out: &mut [Vec4]) {
+fn surface(cam: &Camera, e: &Liquid, q: &World, out: &mut [Vec4], barrier: Option<Barrier<'_>>) {
     if !e.show_surface || cam.eye.y.abs() < 0.008 {
         return;
     }
@@ -198,6 +198,11 @@ fn surface(cam: &Camera, e: &Liquid, q: &World, out: &mut [Vec4]) {
                 continue;
             }
             let plane = point / scale - EXTENT;
+            // Test the actual displaced interface. Foam interpolated from a
+            // neighbouring height cell cannot cover a solid in this column.
+            if barrier.is_some_and(|b| b.blocks(Vec3::new(plane.x, h, plane.y))) {
+                continue;
+            }
             let edge = smooth((1.04 - plane.length()) / 0.235);
             if edge < 0.001 {
                 continue;
@@ -250,8 +255,18 @@ impl Span {
         self.end = self.end.max(hi as usize);
     }
 }
-fn splat(cam: &Camera, e: &Liquid, q: &World, hit: &mut [Hit], spans: &mut [Span]) {
+fn splat(
+    cam: &Camera,
+    e: &Liquid,
+    q: &World,
+    hit: &mut [Hit],
+    spans: &mut [Span],
+    barrier: Option<Barrier<'_>>,
+) {
     for d in &q.drops {
+        if barrier.is_some_and(|b| b.blocks(d.p)) {
+            continue;
+        }
         let p = cam.screen(d.p);
         let v = Vec2::new(cam.right.dot(d.v), cam.down.dot(d.v)) * cam.px;
         let bubble = d.phase == Phase::Bubble;
@@ -318,6 +333,12 @@ fn splat(cam: &Camera, e: &Liquid, q: &World, hit: &mut [Hit], spans: &mut [Span
                 let b = cross.dot(delta);
                 let w = 1. - a * a - b * b;
                 if w <= 0. {
+                    continue;
+                }
+                if barrier.is_some_and(|b| {
+                    let offset = (cam.right * delta.x + cam.down * delta.y) / cam.px;
+                    b.blocks(d.p + offset)
+                }) {
                     continue;
                 }
                 let t = &mut hit[x as usize + cam.side * y as usize];
@@ -590,6 +611,7 @@ pub(super) struct Buffers {
     spans: Vec<Span>,
     depth: [Vec<f32>; 2],
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     e: &Liquid,
     q: &World,
@@ -598,8 +620,10 @@ pub(super) fn draw(
     width: u32,
     field: &Field,
     buf: &mut Buffers,
+    mask: Option<&crate::mesh::Mask>,
 ) -> Vec<u8> {
     let cam = Camera::new(p, e, m, width, q.next.saturating_sub(1));
+    let barrier = mask.map(|mask| Barrier { mask, model: m });
     let n = cam.side * cam.side;
     let Buffers {
         out,
@@ -609,7 +633,7 @@ pub(super) fn draw(
     } = buf;
     out.resize(n, Vec4::ZERO);
     out.fill(Vec4::ZERO);
-    surface(&cam, e, q, out);
+    surface(&cam, e, q, out, barrier);
     if hit.len() == n {
         for (y, s) in spans.iter().enumerate() {
             if s.end > s.first {
@@ -628,8 +652,8 @@ pub(super) fn draw(
             end: 0,
         },
     );
-    splat(&cam, e, q, hit, spans);
-    film(&cam, e, q, hit, spans);
+    splat(&cam, e, q, hit, spans, barrier);
+    film(&cam, e, q, hit, spans, barrier);
     water(&cam, e, q, field, out, hit, spans, depth);
     let mut bytes = vec![0; n * 4];
     for (v, b) in out.iter().copied().zip(bytes.chunks_exact_mut(4)) {
@@ -648,7 +672,14 @@ pub(super) fn draw(
 
 // Rasterize continuous film into the existing thickness and front-depth
 // channels. Retain fine mist and detached drops from the particle pass.
-fn film(cam: &Camera, e: &Liquid, w: &World, hit: &mut [Hit], spans: &mut [Span]) {
+fn film(
+    cam: &Camera,
+    e: &Liquid,
+    w: &World,
+    hit: &mut [Hit],
+    spans: &mut [Span],
+    barrier: Option<Barrier<'_>>,
+) {
     if e.hydro.sheet <= 0. {
         return;
     }
@@ -657,6 +688,7 @@ fn film(cam: &Camera, e: &Liquid, w: &World, hit: &mut [Hit], spans: &mut [Span]
         (e.hydro.grid as usize + 16).clamp(56, 144),
         e.hydro.sheet,
         false,
+        barrier,
     );
     let pos = skin.pos.iter().map(|&v| cam.screen(v)).collect::<Vec<_>>();
     let mut back = vec![f32::INFINITY; hit.len()];
@@ -690,6 +722,12 @@ fn film(cam: &Camera, e: &Liquid, w: &World, hit: &mut [Hit], spans: &mut [Span]
                 let u = db.dot(d);
                 let v = dc.dot(d);
                 if u.min(v) < -0.00001 || u + v > 1.00001 {
+                    continue;
+                }
+                if barrier.is_some_and(|wall| {
+                    let [a, b, c] = [i, j, k].map(|i| skin.pos[i as usize]);
+                    wall.blocks(a + (b - a) * u + (c - a) * v)
+                }) {
                     continue;
                 }
                 let z = a.z + ab.z * u + ac.z * v;

@@ -169,7 +169,16 @@ impl Store {
     }
     pub(super) fn plan(&self, grid: u32, root: bool, pending: usize) -> Result<Plan, String> {
         let a = self.lock();
-        Plan::shared(grid, root, a.cap().saturating_sub(a.reserved), pending)
+        let available = a.cap().saturating_sub(a.reserved);
+        let mut plan = Plan::shared(grid, root, available, pending)?;
+        // DXGI's CurrentUsage is per process. The standalone AI host, the
+        // editor and other render jobs may be on this adapter simultaneously.
+        // Reserve room for another client before keeping optional 3 GiB
+        // checkpoints. Never reduce the selected grid or the playback pair.
+        if grid >= 512 && a.config.vram_mib == 0 {
+            plan.limit_large_checkpoints(grid, root, available);
+        }
+        Ok(plan)
     }
 }
 

@@ -99,7 +99,25 @@ impl Gpu {
             rows_per_image: Some(self.grid),
         }
     }
-    pub(super) fn upload(&self, frame: &vdb::Frame) {
+    // A packed 512³ pair is 1 GiB. Never keep an extra pair of staging
+    // allocations resident alongside the solver and hot checkpoints.
+    fn vdb_slabs(&self) -> impl Iterator<Item = (u32, Extent3d, usize)> {
+        let layer = self.grid as usize * self.grid as usize * 4;
+        let count = (self.staging.size() as usize / layer).max(1);
+        (0..self.grid).step_by(count).map(move |z| {
+            let depth = (self.grid - z).min(count as u32);
+            let size = Extent3d {
+                width: self.grid,
+                height: self.grid,
+                depth_or_array_layers: depth,
+            };
+            (z, size, depth as usize * layer)
+        })
+    }
+    pub(super) fn upload(&self, frame: &vdb::Frame) -> Result<(), String> {
+        // Invalidate before the first write. A failed second slab or channel
+        // leaves the previous clip only partially resident.
+        self.uploaded.replace(None);
         for (tex, data) in self
             .snapshots
             .last()
@@ -107,9 +125,52 @@ impl Gpu {
             .iter()
             .zip([&frame.packed, &frame.history])
         {
-            self.queue
-                .write_texture(tex.as_image_copy(), data, self.layout(), tex.size());
+            let mut offset = 0;
+            for (z, size, bytes) in self.vdb_slabs() {
+                let slab = data.get(offset..offset + bytes).ok_or("VDB 通道长度不足")?;
+                self.stage_upload("VDB 体积", || {
+                    let mut dst = tex.as_image_copy();
+                    dst.origin.z = z;
+                    self.queue.write_texture(dst, slab, self.layout(), size);
+                })?;
+                offset += bytes;
+                if size.depth_or_array_layers < self.grid {
+                    self.queue.submit([]);
+                    self.device
+                        .poll(PollType::wait_indefinitely())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
         }
+        Ok(())
+    }
+    fn read_volume(
+        &self,
+        tex: &Texture,
+        active: &mut dyn FnMut() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let mut data = Vec::new();
+        data.try_reserve_exact((self.grid as usize).pow(3) * 4)
+            .map_err(|e| e.to_string())?;
+        for (z, size, bytes) in self.vdb_slabs() {
+            if !active() {
+                return Err(CANCELLED.into());
+            }
+            let mut src = tex.as_image_copy();
+            src.origin.z = z;
+            let mut e = self.device.create_command_encoder(&Default::default());
+            e.copy_texture_to_buffer(
+                src,
+                TexelCopyBufferInfo {
+                    buffer: &self.staging,
+                    layout: self.layout(),
+                },
+                size,
+            );
+            self.queue.submit([e.finish()]);
+            data.extend_from_slice(&self.read_map(&self.staging, bytes as u64)?);
+        }
+        Ok(data)
     }
     pub(super) fn snapshot(
         &self,
@@ -149,30 +210,10 @@ impl Gpu {
                 &mut active,
             )?;
         }
-        let bytes = u64::from(self.grid).pow(3) * 4;
-        let buf = self.device.create_buffer(&BufferDescriptor {
-            label: Some("Volume snapshot"),
-            size: bytes,
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let read = |tex: &Texture| -> Result<Vec<u8>, String> {
-            let mut e = self.device.create_command_encoder(&Default::default());
-            e.copy_texture_to_buffer(
-                tex.as_image_copy(),
-                TexelCopyBufferInfo {
-                    buffer: &buf,
-                    layout: self.layout(),
-                },
-                tex.size(),
-            );
-            self.queue.submit([e.finish()]);
-            self.read_map(&buf, bytes)
-        };
         let pair = &self.snapshots[i % self.capture.len()];
         Ok(vdb::Frame {
-            packed: read(&pair[0])?,
-            history: read(&pair[1])?,
+            packed: self.read_volume(&pair[0], &mut active)?,
+            history: self.read_volume(&pair[1], &mut active)?,
         })
     }
     /// Write the selected solver in its own local space. An exported VDB is a
@@ -414,4 +455,37 @@ mod transaction_tests {
         fs::remove_dir(target).unwrap();
         fs::remove_dir(root).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "GPU"]
+fn vdb_nonuniform_last_slab_roundtrips_both_channels() -> Result<(), String> {
+    let gpu = Gpu::new(192)?;
+    let n = gpu.grid as usize;
+    let layer = 4 * n * n;
+    let slabs = gpu.vdb_slabs().collect::<Vec<_>>();
+    assert!(slabs.len() >= 2);
+    assert_ne!(slabs[0].2, slabs.last().unwrap().2);
+    let mut frame = vdb::Frame {
+        packed: vec![0; layer * n],
+        history: vec![0; layer * n],
+    };
+    for z in 0..n {
+        frame.packed[z * layer..(z + 1) * layer].fill(z as u8);
+        frame.history[z * layer..(z + 1) * layer].fill(255 - z as u8);
+    }
+    gpu.upload(&frame)?;
+    let pair = gpu.snapshots.last().unwrap();
+    assert!(gpu.read_volume(&pair[0], &mut || true)? == frame.packed);
+    assert!(gpu.read_volume(&pair[1], &mut || true)? == frame.history);
+    let mut step = 0;
+    let err = gpu
+        .read_volume(&pair[0], &mut || {
+            step += 1;
+            step == 1
+        })
+        .unwrap_err();
+    assert_eq!(err, CANCELLED);
+    Ok(())
 }

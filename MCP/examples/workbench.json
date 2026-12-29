@@ -2,7 +2,7 @@
   {"name":"session_info","arguments":{}},
   {"name":"project_get","arguments":{"compact":true}},
   {"name":"parameter_list","arguments":{"names":["zoom","seed","fluid.refinement","shading.sun"]}},
-  {"name":"effect_info","arguments":{"min_interface":"4.0"}},
+  {"name":"effect_info","arguments":{"min_interface":"5.0"}},
   {"name":"motion_library","arguments":{}},
   {"name":"effect_create","arguments":{"family":"splash","seed":67513,"grid":128,"size":256}},
   {"name":"liquid_engine","arguments":{"detail":true,"material":"water","values":{"engine":"flip","grid":56,"iterations":10}}},

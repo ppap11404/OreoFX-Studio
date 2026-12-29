@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 mod binding;
 pub(crate) mod coupling;
+pub(crate) mod fields;
 mod flip;
 mod skin;
 pub use binding::Source;
@@ -25,6 +26,20 @@ mod solver;
 mod tests;
 pub(crate) use inspector::edit;
 use solver::{Scratch, World};
+
+pub(crate) const OCCUPANCY_GRID: usize = 96;
+
+#[derive(Clone, Copy)]
+struct Barrier<'a> {
+    mask: &'a crate::mesh::Mask,
+    model: Mat4,
+}
+impl Barrier<'_> {
+    #[inline]
+    fn blocks(self, local: Vec3) -> bool {
+        self.mask.occupied_at(self.model.transform_point3(local))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -371,6 +386,7 @@ struct Inputs {
     exchange: Option<(std::sync::Arc<coupling::Link>, Strip)>,
     seed: u32,
     meshes: Vec<crate::mesh::Collider>,
+    obstacles: Option<crate::colliders::Obstacles>,
     emitter: Option<crate::mesh::Collider>,
     placement: Option<(Pose, BTreeMap<usize, Pose>, usize, u16)>,
 }
@@ -386,7 +402,12 @@ impl Inputs {
             Vec::new()
         };
         let emitter = e.source.as_ref().and_then(|a| a.find(&p.scene)).cloned();
-        let placement = (!meshes.is_empty() || emitter.is_some())
+        let obstacles = if e.collision {
+            crate::colliders::Obstacles::liquid(p)
+        } else {
+            None
+        };
+        let placement = (!meshes.is_empty() || emitter.is_some() || obstacles.is_some())
             .then(|| (s.pose, s.keys.clone(), s.start, p.fps));
         Self {
             dynamics: e.dynamics(),
@@ -397,6 +418,7 @@ impl Inputs {
                 .map(|x| (x.clone(), p.stack.base.clone())),
             seed: s.seed,
             meshes,
+            obstacles,
             emitter,
             placement,
         }
@@ -405,8 +427,20 @@ impl Inputs {
 struct Entry {
     key: Inputs,
     world: World,
+    static_mask: Option<crate::mesh::Mask>,
     history: VecDeque<World>,
     forecast: Option<World>,
+}
+impl Entry {
+    fn bytes(&self) -> usize {
+        self.world.bytes()
+            + self.forecast.as_ref().map_or(0, World::bytes)
+            + self.history.iter().map(World::bytes).sum::<usize>()
+            + self
+                .static_mask
+                .as_ref()
+                .map_or(0, |m| m.words.capacity() * size_of::<u32>())
+    }
 }
 #[derive(Default)]
 pub struct Pool {
@@ -419,15 +453,7 @@ impl Pool {
     fn budget(&mut self) {
         // 4 resident solvers at most, checkpoints share a single byte cap.
         self.entries.truncate(4);
-        let mut bytes = self
-            .entries
-            .iter()
-            .map(|e| {
-                e.world.bytes()
-                    + e.forecast.as_ref().map_or(0, World::bytes)
-                    + e.history.iter().map(World::bytes).sum::<usize>()
-            })
-            .sum::<usize>();
+        let mut bytes = self.entries.iter().map(Entry::bytes).sum::<usize>();
         while bytes > Self::CAP {
             if let Some(s) = self
                 .entries
@@ -437,7 +463,7 @@ impl Pool {
             {
                 bytes = bytes.saturating_sub(s.bytes());
             } else if self.entries.len() > 1 {
-                bytes = bytes.saturating_sub(self.entries.pop_back().unwrap().world.bytes());
+                bytes = bytes.saturating_sub(self.entries.pop_back().unwrap().bytes());
             } else {
                 break;
             }
@@ -466,6 +492,7 @@ impl Pool {
             self.entries.push_front(Entry {
                 key,
                 world: World::new(e, s.seed),
+                static_mask: None,
                 history: VecDeque::new(),
                 forecast: None,
             });
@@ -476,6 +503,7 @@ impl Pool {
             history,
             forecast,
             key,
+            static_mask,
         } = self.entries.front_mut().unwrap();
         if world.next > i + 1 {
             *forecast = None;
@@ -486,8 +514,9 @@ impl Pool {
                 .cloned()
                 .unwrap_or_else(|| World::new(e, s.seed));
         }
+        let mut binding = binding::Binding::new(key);
+        binding.resume(static_mask);
         if world.next <= i {
-            let mut binding = binding::Binding::new(key);
             while world.next <= i {
                 if !active() {
                     return Err("已取消液体计算".into());
@@ -514,13 +543,7 @@ impl Pool {
             if forecast.is_none() {
                 let mut next = world.clone();
                 let k = next.next;
-                binding::Binding::new(key).advance(
-                    &mut next,
-                    &e.at(k),
-                    s,
-                    p.fps,
-                    &mut self.scratch,
-                )?;
+                binding.advance(&mut next, &e.at(k), s, p.fps, &mut self.scratch)?;
                 *forecast = Some(next);
             }
             blended = interpolate(world, forecast.as_ref().unwrap(), fraction);
@@ -528,6 +551,7 @@ impl Pool {
         } else {
             world
         };
+        let mask = binding.occupancy(s.start + s.source_time(t, src), p.fps)?;
         let image = shade::draw(
             &e.at(i),
             display,
@@ -536,7 +560,9 @@ impl Pool {
             width,
             field,
             &mut self.buffers,
+            mask,
         );
+        binding.save(static_mask);
         self.budget();
         Ok(image)
     }

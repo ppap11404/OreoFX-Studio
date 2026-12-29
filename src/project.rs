@@ -89,6 +89,18 @@ impl Shading {
 pub struct Project {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation: Option<std::sync::Arc<crate::simulation::System>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<std::sync::Arc<crate::field::Channels>>,
+    #[serde(skip)]
+    pub(crate) stage_clip: Option<std::sync::Arc<crate::bench::ClipDepth>>,
+    /// Keep world solids when a render pass hides the stage or program.
+    #[serde(skip)]
+    pub(crate) solver_obstacles:Option<std::sync::Arc<crate::colliders::ObstaclePair>>,
+    /// A partial export changes the writer's interval, never the fade clock.
+    #[serde(skip)]
+    pub(crate) finish_span: Option<(usize,usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<std::sync::Arc<crate::bench::Stage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exchange: Option<std::sync::Arc<crate::liquid::coupling::Link>>,
@@ -330,10 +342,17 @@ impl Project {
         }
         p
     }
+    pub(crate) fn select_output_range(&mut self, first:usize, last:usize){
+        if (first,last)!=(self.first,self.last){
+            self.finish_span.get_or_insert((self.first,self.last));
+            (self.first,self.last)=(first,last);
+        }
+    }
     pub fn visible(&self) -> bool {
         self.stage
             .as_ref()
             .is_some_and(|s| s.visual() && s.output != crate::bench::Output::Effects)
+            || self.simulation.as_ref().is_some_and(|s| s.emitters.iter().any(|e| e.enabled && e.visible && (e.renderers.is_empty() || e.renderers.iter().any(|r|r.enabled))))
             || self.stack.graph.has_generator()
             || (self.stack.base_active() && self.base_visible())
             || self.stack.layers.iter().any(|l| {
@@ -427,6 +446,11 @@ impl Project {
             _ => 64,
         }
     }
+    /// Only an actively driven cap depends on the camera-independent phase clock.
+    pub(crate) fn crown_source(&self) -> Option<(usize,usize)> {
+        (self.shading.mushroom && self.fluid.advanced && !self.fluid.jets_only)
+            .then_some((self.frames,self.shading.mist_tail as usize))
+    }
     pub fn same_simulation(&self, b: &Self) -> bool {
         self.grid == b.grid
             && match (&self.exchange, &b.exchange) {
@@ -434,7 +458,10 @@ impl Project {
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
                 _ => false,
             }
+            && crate::field::gas_signature(self) == crate::field::gas_signature(b)
+            && crate::colliders::Obstacles::gas(self)==crate::colliders::Obstacles::gas(b)
             && self.fluid.simulation() == b.fluid.simulation()
+            && self.crown_source()==b.crown_source()
             && self.stack.injectors().eq(b.stack.injectors())
             && (self.stack.injectors().next().is_none()
                 || (self.frames == b.frames && self.stack.solo() == b.stack.solo()))
@@ -469,8 +496,10 @@ impl Project {
         self.version == 8
             && self.brief.chars().count() <= 2048
             && self.finish.valid()
+            && self.simulation.as_ref().is_none_or(|s| s.valid())
+            && self.channels.as_ref().is_none_or(|s| s.valid())
             && self.environment.as_ref().is_none_or(|env| env.valid())
-            && self.stage.as_ref().is_none_or(|stage| stage.valid())
+            && self.stage.as_ref().is_none_or(|stage| stage.valid_for(self))
             && self.exchange.as_ref().is_none_or(|q| q.valid())
             && self.stack.valid()
             && self
@@ -539,7 +568,7 @@ impl Project {
         self.first = 0;
         self.last = self.frames - 1;
         self.size = 512;
-        if self.scene.enabled().next().is_none() && self.stage.is_none() {
+        if self.scene.enabled().next().is_none() && self.stage.is_none() && self.simulation.is_none() {
             self.fps = 30;
         }
         self.yaw += self.scene.angle();
@@ -638,7 +667,7 @@ impl Project {
         data.push([
             if e.active() { 1. } else { 0. },
             e.occlusion,
-            if sh.mushroom { 1. } else { 0. },
+            if !sh.mushroom { 0. } else if self.fluid.advanced && !self.fluid.jets_only { 2. } else { 1. },
             sh.mist_tail as f32,
         ]);
         // Wave stages stay independent of the mesh emitter replacement flag.

@@ -273,7 +273,7 @@ pub(crate) enum Work {
 pub(crate) enum Event {
     Tile(u32, Vec<u8>),
     Ready,
-    Rendered(PathBuf, bool),
+    Rendered(PathBuf, bool, String),
     Error(String),
 }
 
@@ -382,6 +382,7 @@ impl Task {
                     p.first
                 };
                 let mut steps = 0;
+                let audit = output::audit::Observe::begin();
                 let (path, clip) = render(gpu, p, folder, label, fmt, |i, total| {
                     // The exporter calls progress(0, total) for each warm-up
                     // frame. Make long frame ranges show that work, too.
@@ -389,7 +390,7 @@ impl Task {
                     steps += 1;
                     report(loaded, first + total)
                 })?;
-                Event::Rendered(path, clip)
+                Event::Rendered(path, clip, audit.report().message())
             }
         };
         let _ = self.tx.send(result);

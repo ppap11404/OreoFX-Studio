@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Motion Desk integration. GLB and MotionDesk/1 share one sampled pose.
 //! Only the legacy JSON boundary uses one-based keys.
-use super::raster::Vertex;
 use super::*;
 use io::{File, Pose, Rig};
 use std::collections::BTreeMap;
@@ -535,40 +534,14 @@ impl Actor {
         let r = &self.model()?.rig;
         let world = self.matrices(i, fps)?;
         let m = self.matrix(&c, r);
-        let floor = self.settings.transform.offset[1] - self.settings.transform.size * 0.5;
-        for shape in &r.geometry {
-            let palette: Vec<_> = shape
-                .joints
-                .iter()
-                .map(|(i, inv)| m * world[*i] * *inv)
-                .collect();
-            let mut v = Vec::with_capacity(shape.vertices.len());
-            for a in &shape.vertices {
-                let mut pt = Vec3::ZERO;
-                let mut norm = Vec3::ZERO;
-                for k in 0..4 {
-                    let weight = a.weights[k];
-                    if weight <= 0. {
-                        continue;
-                    }
-                    let b = palette[a.indices[k]];
-                    pt += b.transform_point3(a.point) * weight;
-                    norm += b.transform_vector3(a.normal) * weight
-                }
-                if shadow {
-                    dst.shadow(pt, floor, 0.005 * c.width as f32)
-                }
-                v.push(Vertex {
-                    p: c.project(pt),
-                    color: a.color * dst.light.shade(norm.normalize_or_zero()),
-                    uv: a.uv,
-                })
-            }
-            for f in shape.indices.chunks_exact(3) {
-                dst.triangle([v[f[0]], v[f[1]], v[f[2]]], shape.tex.as_deref());
-            }
+        let floor = m.transform_point3(r.center - Vec3::Y * (r.size * 0.5)).y;
+        model::Geometry {
+            bind: &r.bind,
+            model: None,
+            floor: shadow.then_some(floor),
         }
-        if self.settings.skeleton {
+        .draw(dst, r.geometry.iter(), &world, m)?;
+        if self.settings.skeleton && dst.pass.is_none() && dst.phase.is_none() {
             for &b in &r.bones {
                 if let Some(a) = r.parent[b]
                     && r.bones.contains(&a)

@@ -1,0 +1,444 @@
+{
+  "attributes": {
+    "heat": 3100.0,
+    "fuel": 1.0
+  },
+  "modules": {
+    "turn": [
+      {
+        "op": "set",
+        "target": "spin",
+        "value": "vec3(rand(-0.29,0.32),rand(-0.21,0.27),rand(-0.16,0.21))"
+      }
+    ],
+    "cool": [
+      {
+        "op": "set",
+        "target": "heat",
+        "value": "max(540,heat*0.964)"
+      },
+      {
+        "op": "set",
+        "target": "color.a",
+        "value": "1-smoothstep(0.38,1,t)"
+      }
+    ]
+  },
+  "colliders": [
+    {
+      "shape": "plane",
+      "center": [
+        0,
+        -0.38,
+        0
+      ],
+      "material": 1,
+      "bounce": 0.82,
+      "friction": 0.21
+    },
+    {
+      "shape": "box",
+      "water": true,
+      "center": [
+        0.52,
+        -0.43,
+        0
+      ],
+      "half": [
+        0.31,
+        0.12,
+        0.75
+      ],
+      "material": 9,
+      "friction": 0.72,
+      "bounce": 0.1
+    }
+  ],
+  "emitters": [
+    {
+      "name": "plate_all",
+      "count": 24,
+      "life": 64,
+      "color": [
+        0.81,
+        0.62,
+        0.37,
+        1
+      ],
+      "size": 0.053,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "plate",
+          "fade_out": 0.28,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.66,
+            "roughness": 0.34,
+            "rim": 0.07,
+            "tint": [
+              0.9,
+              0.85,
+              0.76,
+              1
+            ]
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.82,
+          "material": {
+            "temperature_attr": "heat",
+            "emission_attr": "fuel",
+            "opacity_attr": "fuel",
+            "glow": 2.6,
+            "blend": "add",
+            "turbulence": 0.5,
+            "emission": 1.3
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.22,
+          "fade_out": 0.8,
+          "material": {
+            "temperature_attr": "heat",
+            "opacity_attr": "fuel",
+            "glow": 0.57,
+            "blend": "add"
+          }
+        }
+      ],
+      "duration": 4,
+      "shape": "hemisphere",
+      "radius": 0.067,
+      "speed": 0.061,
+      "speed_spread": 0.56,
+      "velocity": [
+        0,
+        0.022,
+        0
+      ],
+      "trail": 7,
+      "size_spread": 0.67,
+      "life_spread": 0.41,
+      "gravity": [
+        0,
+        -0.0045,
+        0
+      ],
+      "drag": 0.036,
+      "bounce": 0.45,
+      "friction": 0.29,
+      "collide": true,
+      "peers": true,
+      "collision_radius": 0.012,
+      "spawn": [
+        {
+          "op": "call",
+          "module": "turn"
+        },
+        {
+          "op": "set",
+          "target": "fuel",
+          "value": "rand(0.52,1.0)"
+        }
+      ],
+      "update": [
+        {
+          "op": "call",
+          "module": "cool"
+        },
+        {
+          "op": "set",
+          "target": "fuel",
+          "value": "max(0,fuel-0.026)"
+        },
+        {
+          "op": "emit",
+          "event": "plume",
+          "when": "fuel>0.18 && rand(frame+9)<0.47"
+        }
+      ],
+      "collision": [
+        {
+          "op": "set",
+          "target": "fuel",
+          "value": "0.05",
+          "when": "water"
+        },
+        {
+          "op": "set",
+          "target": "heat",
+          "value": "560",
+          "when": "water"
+        }
+      ],
+      "position": [
+        0,
+        -0.29,
+        0
+      ]
+    },
+    {
+      "name": "smoke_wakes",
+      "count": 1,
+      "life": 18,
+      "color": [
+        0.23,
+        0.194,
+        0.15,
+        0.51
+      ],
+      "size": 0.034,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 6,
+          "fade_in": 0.12,
+          "fade_out": 0.71,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "on": "plume",
+      "source": "plate_all",
+      "velocity": [
+        0,
+        0.006,
+        0
+      ],
+      "inherit_velocity": 0.14,
+      "drag": 0.052,
+      "turbulence": 0.00084,
+      "size_spread": 0.33,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0018
+        }
+      ]
+    },
+    {
+      "name": "steam_water",
+      "count": 2,
+      "life": 13,
+      "color": [
+        0.57,
+        0.65,
+        0.71,
+        0.45
+      ],
+      "size": 0.038,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 6,
+          "fade_out": 0.86,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "on": "water",
+      "source": "plate_all",
+      "speed": 0.013,
+      "shape": "hemisphere",
+      "velocity": [
+        0,
+        0.011,
+        0
+      ],
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0015
+        }
+      ]
+    },
+    {
+      "name": "impact_chips",
+      "count": 3,
+      "life": 8,
+      "color": [
+        1,
+        0.35,
+        0.041,
+        0.93
+      ],
+      "size": 0.0028,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.8,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.43,
+          "fade_out": 0.85,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "on": "collision",
+      "source": "plate_all",
+      "trail": 3,
+      "speed": 0.018,
+      "shape": "hemisphere",
+      "gravity": [
+        0,
+        -0.0026,
+        0
+      ],
+      "life_spread": 0.6,
+      "spawn": [
+        {
+          "op": "kill",
+          "when": "water"
+        }
+      ]
+    },
+    {
+      "name": "fire_grit",
+      "count": 73,
+      "life": 19,
+      "color": [
+        1,
+        0.21,
+        0.018,
+        0.84
+      ],
+      "size": 0.0043,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 1,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.037,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        0,
+        -0.29,
+        0
+      ]
+    },
+    {
+      "name": "dust_wave",
+      "count": 78,
+      "life": 14,
+      "color": [
+        0.92,
+        0.86,
+        0.73,
+        0.42
+      ],
+      "size": 0.025,
+      "renderers": [
+        {
+          "kind": "volume",
+          "aspect": [
+            1.28,
+            0.84
+          ],
+          "steps": 6,
+          "density": 1.46,
+          "fade_out": 0.95,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.86,
+            "frequency": 1.4,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ],
+            "octaves": 2
+          }
+        }
+      ],
+      "start": 1,
+      "shape": "ring",
+      "radius": 0.05,
+      "spread": 1.5,
+      "speed": 0.05,
+      "speed_spread": 0.035,
+      "velocity": [
+        0,
+        0.0032,
+        0
+      ],
+      "drag": 0.057,
+      "turbulence": 0.0008,
+      "life_spread": 0.12,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.004166666666666667
+        }
+      ],
+      "position": [
+        0,
+        -0.355,
+        0
+      ]
+    }
+  ]
+}

@@ -23,6 +23,8 @@ mod transport;
 pub(crate) mod v3_test;
 mod vision;
 mod workbench;
+mod fields10;
+mod v10;
 use crate::{
     gpu::Gpu,
     mesh::Mesh,
@@ -55,6 +57,8 @@ pub(crate) fn isolate_component(p: &mut Project, source: u32, label: &str) -> Re
     effect.fx.wave &= label == "wave";
     effect.electric.enabled &= label == "electric";
     effect.orb.enabled &= label == "orb";
+    p.retain_obstacles();
+    p.simulation = None;
     Ok(())
 }
 fn err(x: impl std::fmt::Display) -> String {
@@ -259,6 +263,7 @@ impl Host {
         }
     }
     fn commit(&self, before: View, after: View, n: &str) -> Res<()> {
+        after.p.check_bindings()?;
         if !after.p.valid() {
             return Err(
                 "Invalid project. Check parameter_list, frame range, mesh or clip bounds.".into(),
@@ -341,12 +346,14 @@ impl Host {
                 let ro = self.0.ro;
                 let job = self.0.job.lock().unwrap();
                 return reply(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"4.0","read_only":ro,
+                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.0","read_only":ro,
                     "live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap(),
                     "tools":spec::tool_count(ro),"job":{"job":job["job"],"state":job["state"],"task":job["task"],"progress":job["progress"]},
                     "workspace":"relative paths, zero-based inclusive frame intervals, new output names",
                     "workflows":if ro{json!(["project_get","parameter_list","module_search","preview_animation","reference_profile","analyze_quality","scene_preview","review_get","export_validate"])}
-                    else{json!(["effect_create → event_apply → effect_improve → effect_review → effect_decide → effect_revision",
+                    else{json!(["simulation_graph_get → module_compile → simulation_graph_set → particle_trace → simulation_validate → render_passes",
+                        "weapon_create → weapon_inspect → weapon_export",
+                        "effect_create → event_apply → effect_improve → effect_review → effect_decide → effect_revision",
                         "reference_decompose → effect_match → effect_combine → effect_revision",
                         "effect_deliver → render_status → effect_status → effect_game_test",
                         "project_snapshot → project_patch → project_diff → project_restore",
@@ -389,6 +396,9 @@ impl Host {
         }
         let mut v = before.clone();
         let (mut out, image) = self.execute(n, a, &mut v)?;
+        if editing && !matches!(n, "undo" | "redo" | "fluid_bake") {
+            fields10::refresh(self,&mut v.p)?;
+        }
         if n == "project_get" {
             out["revision"] = json!(revision);
             out["change_number"] = json!(self.0.history.lock().unwrap().number);
@@ -418,6 +428,12 @@ impl Host {
     fn execute(&self, n: &str, a: &Value, v: &mut View) -> Res<Response> {
         if production::TOOLS.iter().any(|t| t.0 == n) {
             return production::dispatch(self, n, a, v);
+        }
+        if v10::TOOLS.iter().any(|t| t.0 == n) {
+            return v10::dispatch(self, n, a, v);
+        }
+        if fields10::TOOLS.iter().any(|t| t.0 == n) {
+            return fields10::dispatch(self, n, a, v);
         }
         if workbench::TOOLS.iter().any(|t| t.0 == n) {
             return workbench::dispatch(self, n, a, v);
@@ -510,6 +526,7 @@ impl Host {
                         "project":{"preset":p.preset,"frames":p.frames,"first":p.first,"last":p.last,"fps":p.fps,"grid":p.grid,
                             "size":p.size,"seed":p.seed,"faces":p.scene.faces,"view":p.scene.view,"mesh_count":p.scene.all().count(),
                             "curve_key_counts":counts,"layers":stack["layers"],"graph_enabled":p.stack.graph.enabled,
+                            "simulation":p.simulation.as_ref().map(|s| v10::summary(s)), "has_channels":p.channels.is_some(),
                             "brief":p.brief,"stage":p.stage.as_ref().map(|s|s.info()),"visible":p.visible()}}),
                     );
                 }
@@ -536,7 +553,11 @@ impl Host {
                 let summary = studio_api::summary(p);
                 p.stack = Default::default();
                 let stage = p.stage.take().map(|s| s.info());
+                let simulation = p.simulation.take().map(|s| v10::summary(&s));
+                let has_channels = p.channels.take().is_some();
                 let mut q = json!(p);
+                q["simulation"] = json!(simulation);
+                q["has_channels"] = json!(has_channels);
                 q["stage"] = json!(stage);
                 q["stack"] = summary;
                 q["scene"] = json!(p.scene);
@@ -711,10 +732,10 @@ impl Host {
                 let mut c = Mesh::load(&self.path(a, false, &["obj", "abc", "glb"])?, p.fps)?;
                 c.role = field(a, "role", c.role)?;
                 out["mesh"] = json!(c.mesh.name);
-                p.scene.insert(c, a["append"] == true)?;
+                p.insert_mesh(c, a["append"] == true)?;
             }
-            "mesh_remove" => p.scene.remove(),
-            "mesh_select" => p.scene.select(int(a, "slot", 0))?,
+            "mesh_remove" => p.remove_mesh()?,
+            "mesh_select" => p.select_mesh(int(a, "slot", 0))?,
             "mesh_transform" | "mesh_set_role" | "mesh_animation" => {
                 let c = p.scene.collider.as_mut().ok_or("Import a mesh first")?;
                 if n == "mesh_transform" {

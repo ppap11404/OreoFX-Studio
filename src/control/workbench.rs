@@ -10,7 +10,7 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "fluid_bake",
         false,
-        "Bake two-way gas-liquid exchange for a forward liquid layer (including time ramps) and a 1x base solver (up to 512 frames). start_fire enables the primary explosion. options accepts steam/quench/impulse/wind/evaporation 0..5 and passes 1..3. Re-bake after simulation edits or clear explicitly.",
+        "Bake two-way gas-liquid exchange for a forward liquid layer (including time ramps) and a 1x base solver (up to 512 frames). start_fire enables the primary explosion. options accepts steam/quench/impulse/wind/evaporation 0..5, grid 16..40, passes 1..3, auto=true for automatic refresh after simulation edits. Re-bake or clear explicitly to change options.",
         "layer:i options:obj start_fire:b clear:b dry_run:b",
     ),
     (
@@ -34,8 +34,8 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "stage_info",
         true,
-        "Inspect visible stage sources, socket list and per-frame attachment pixel/world positions. Actor markers use bone:hand_r, GLB targets are model, node:ID, node:unique name and socket:name.",
-        "frame:i markers:b",
+        "Inspect a multi-object scene. Markers include pixel/depth, camera-rotated stage world, fx position and a column-major, orientation-only frame world_matrix in unrotated simulation units. Targets include bone:hand_r, node:ID, socket:name, objectID/socket:name, objectID/root and mount:name. Optionally request one target.",
+        "frame:i markers:b target:s",
     ),
     (
         "asset_import",
@@ -46,8 +46,20 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "stage_update",
         false,
-        "Combine actor, GLB model and current FX. Mount object has target, start, end, pivot (default [.5,.5]), offset (stage XYZ, local=true for socket axes), size, front, follow. follow_yaw=true inherits horizontal node rotation (+Z reference) with optional heading degrees. The muzzle preset emits toward -Z at heading=0. framing defaults to camera [zoom,pan,offset] at bind. Moving the camera later will not move the effect off its socket. output=composite/models/effects. Set detach=true to release. Remove actor or model explicitly. Light accepts azimuth, elevation, exposure, key, bounce, sky, ambient, spill.",
-        "mount:obj detach:b output:s remove:s shadow:b light:obj brief:s clear_brief:b dry_run:b",
+        "Set one mount or replace all mounts (up to 64). Each binds target, optional name, layers (IDs, 0 primary, omit for whole FX), start/end, release frame, origin (actual 3D source) or pivot (normalized UV), offset (local=true uses socket axes), size, front, depth_bias, follow. Choose follow_yaw or follow_rotation, optional heading in degrees. Sockets can share a layer. Unbound layers play once in world. detach clears bindings. Output composite/models/effects, holdout=true clips transparent FX to the model. Light includes azimuth, elevation, exposure, key, bounce, sky, ambient, spill, occlusion (0..1).",
+        "mount:obj mounts:objects detach:b output:s remove:s shadow:b light:obj holdout:b brief:s clear_brief:b dry_run:b",
+    ),
+    (
+        "scene_object",
+        false,
+        "Create/edit a named GLB, actor or animated instance. Supply id with path (role auto/model/actor, optional mask), mannequin=true, or copy='model'/'actor'/other id. Patch values as glb_set or motion_edit, clip for an actor, visible, parent (e.g. bone:hand_r, otherID/socket:tip), detach, keys {frame:{translation,rotation,scale}} in stage units. Optional phase {keys:{frame:0..1},axis:[0,1,0],color:[68,236,255],noise:0.15,frequency:9,width:0.045,emission:2} dissolves an instance in bind coordinates. Phase 0 hides surfaces but keeps sockets, 1 reveals all. phase={} removes the effect. Use replace=true to replace source or remove=true to remove. Use stage_info to inspect targets.",
+        "id:s! path:s role:s mask:s mannequin:b copy:s replace:b values:obj clip:s visible:b parent:s detach:b keys:obj phase:obj remove:b new_scene:b dry_run:b",
+    ),
+    (
+        "scene_pass",
+        true,
+        "Preview a single scene pass at a chosen frame. pass=depth/normals/id/mask/models/albedo/emission/roughness/team/ao. Depth in unrotated FX units projected onto eye axis, grayscale [-2,2], larger nearer, background transparent. ID uses little-endian RGB. Returns PNG and object IDs. Optional probes are [{x,y}] in output pixels.",
+        "pass:s! frame:i width:i probes:objects",
     ),
     (
         "motion_library",
@@ -76,14 +88,14 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "glb_export",
         false,
-        "Write a new GLB. mode=model bakes the active node animation, keys, visibility and sockets in model space. assembly joins the character, held model and synchronized animation on the selected timeline. source preserves original file bytes. Separate .mask.png is copied for non-assembly exports with mask=true. FX remain image layers.",
+        "Write a new GLB. mode=scene bakes every visible model and actor in stage units over first..last including parent motion. Reimport with role=auto, address node:objectId/Name. model bakes active GLB animation, keys, visibility and sockets in model space. assembly joins the primary actor and prop. source preserves original model bytes. mask=true copies a sidecar for model/source only. FX and animated phase materials remain image layers. Scene export reports phase objects whose appearance is omitted.",
         "path:s! mode:s mask:b",
     ),
     (
         "glb_inspect",
         true,
         "GLB scene report with node hierarchy, material slots, map types, animated transforms, original bounds, mask coverage, frame and node pagination. Use node:<index> for duplicate names. Units are GLB local, world transform is before camera or attachments.",
-        "frame:i start:i count:i",
+        "frame:i start:i count:i object:s",
     ),
     (
         "glb_set",
@@ -135,6 +147,179 @@ fn asset(h: &Host, p: &mut Project, a: &Value) -> Res<()> {
             }
         },
     )
+}
+fn scene_object(h: &Host, p: &mut Project, a: &Value) -> Res<()> {
+    use bench::{Object, ObjectSource};
+    let id = a["id"].as_str().ok_or("scene_object needs id")?;
+    let s = p.stage_mut();
+    if a["remove"] == true {
+        if a.as_object().is_none_or(|o| {
+            o.keys()
+                .any(|k| !matches!(k.as_str(), "id" | "remove" | "dry_run" | "if_revision"))
+        }) {
+            return Err("删除对象时只能指定 id 和 remove".into());
+        }
+        s.objects.remove(id).ok_or("找不到场景对象")?;
+        return s.check_scene();
+    }
+    let new_sources = (a["path"].is_string() as usize)
+        + (a["mannequin"] == true) as usize
+        + (a["copy"].is_string() as usize);
+    if new_sources > 1 {
+        return Err("path、copy、mannequin 只能选择一种来源".into());
+    }
+    if a["replace"] == true && new_sources == 0 {
+        return Err("replace 必须同时指定新来源".into());
+    }
+    if new_sources > 0 && s.objects.contains_key(id) && a["replace"] != true {
+        return Err("对象已存在。仅更改参数时省略来源，替换时用 replace=true".into());
+    }
+    if a["role"].is_string() && !a["path"].is_string() {
+        return Err("role 只适用于导入路径".into());
+    }
+    if a["detach"] == true && a["parent"].is_string() {
+        return Err("parent 与 detach 不能同时设置".into());
+    }
+    let mut object = if let Some(from) = a["copy"].as_str() {
+        match from {
+            "model" => {
+                let mut v = s.model.clone().ok_or("舞台没有主模型")?;
+                let parent = v.settings.attach_bone.take().map(|k| format!("bone:{k}"));
+                Object {
+                    parent,
+                    ..Object::new(ObjectSource::Model(v))
+                }
+            }
+            "actor" => Object::new(ObjectSource::Actor(
+                s.actor.clone().ok_or("舞台没有主角色")?,
+            )),
+            source => s
+                .objects
+                .get(source)
+                .cloned()
+                .ok_or("找不到要复制的场景对象")?,
+        }
+    } else if a["path"].is_string() {
+        if matches!(a["role"].as_str(), Some("motion")) {
+            return Err("scene_object 需要可显示的 GLB 模型或角色".into());
+        }
+        let mut temp = Project::default();
+        asset(h, &mut temp, a)?;
+        let source = temp.stage_mut();
+        if let Some(m) = source.model.take() {
+            Object::new(ObjectSource::Model(m))
+        } else {
+            let actor = source.actor.take().ok_or("导入的场景没有可渲染对象")?;
+            if matches!(actor.clip, Clip::External(..)) {
+                return Err("纯动作 GLB 不能作为可显示对象".into());
+            }
+            Object::new(ObjectSource::Actor(actor))
+        }
+    } else if a["mannequin"] == true {
+        Object::new(ObjectSource::Actor(Actor::default()))
+    } else {
+        s.objects
+            .get(id)
+            .cloned()
+            .ok_or("创建对象需要 path、copy 或 mannequin")?
+    };
+    if a["detach"] == true {
+        object.parent = None
+    }
+    if let Some(parent) = a["parent"].as_str() {
+        object.parent = Some(parent.to_string());
+    }
+    if let Some(keys) = a.get("keys") {
+        object.keys = read(keys)?;
+    }
+    if let Some(settings) = a.get("phase") {
+        let patch = settings.as_object().ok_or("phase 需要对象")?;
+        if patch.is_empty() {
+            object.phase = None;
+        } else {
+            let mut phase = object.phase.take().unwrap_or_default();
+            bench::patch(&mut phase, settings)?;
+            if !phase.valid() {
+                return Err("phase 需要 1~4096 个 keys，帧 0~20479，显现进度 0~1。axis 须非零，noise 和 width 为 0~1，frequency 为 0.01~128，emission 为 0~32。".into());
+            }
+            object.phase = Some(phase);
+        }
+    }
+    object.visible = field(a, "visible", object.visible)?;
+    let mut values = a.get("values").cloned().unwrap_or_else(|| json!({}));
+    let transform = values.as_object_mut().and_then(|v| v.remove("transform"));
+    match &mut object.source {
+        ObjectSource::Actor(actor) => {
+            if a["mask"].is_string() {
+                return Err("角色对象不使用固定模型蒙版".into());
+            }
+            if let Some(name) = a["clip"].as_str() {
+                actor.play(if name == "rest" {
+                    Clip::Rest
+                } else if let Some(i) = name.strip_prefix("embedded:") {
+                    Clip::Embedded(i.parse().map_err(|_| "embedded:动作序号")?)
+                } else {
+                    Clip::Library(name.into())
+                })?;
+            }
+            if let Some(t) = transform {
+                bench::patch(&mut actor.settings.transform, &t)?
+            }
+            bench::patch(&mut actor.settings, &values)?;
+        }
+        ObjectSource::Model(v) => {
+            if a["clip"].is_string() {
+                return Err("GLB 模型请使用 values.clip 指定动画序号".into());
+            }
+            if !a["path"].is_string() && a["mask"].is_string() {
+                let mask = h.path(&json!({"path":a["mask"]}), false, &["png"])?;
+                v.mask = Some(Arc::new(bench::model::Mask::from_file(&mask)?));
+            }
+            if let Some(t) = transform {
+                bench::patch(&mut v.settings.transform, &t)?
+            }
+            bench::patch(&mut v.settings, &values)?;
+            if v.settings.attach_bone.is_some() {
+                return Err("附加对象使用 parent: bone:骨骼名".into());
+            }
+        }
+    }
+    s.objects.insert(id.to_owned(), object);
+    s.check_scene()
+}
+fn scene_pass(p: &Project, i: usize, a: &Value) -> Res<Response> {
+    let w = field(a, "width", p.size)?;
+    if !(64..=1024).contains(&w) || w % 8 != 0 {
+        return Err("width 64..1024 divisible by 8".into());
+    }
+    let pass = a["pass"].as_str().ok_or("pass")?;
+    let rgba = bench::scene_pass(p, i, w, pass)?;
+    let img = image::RgbaImage::from_raw(w, w, rgba).ok_or("舞台渲染尺寸异常")?;
+    let mut samples = vec![];
+    if let Some(probes) = a["probes"].as_array() {
+        let mut q = p.clone();
+        q.stage_mut().output = bench::Output::Composite;
+        let depths = bench::scene_depth(&q, i, w)?;
+        for point in probes {
+            let x = int(point, "x", usize::MAX);
+            let y = int(point, "y", usize::MAX);
+            if x >= w as usize || y >= w as usize {
+                return Err("采样位置不在图像内".into());
+            }
+            let depth = depths
+                .as_ref()
+                .map(|d| d[y * w as usize + x])
+                .filter(|&z| z > -f32::MAX);
+            let color = img.get_pixel(x as u32, y as u32);
+            samples.push(json!({"x":x,"y":y,"rgba":color.0,"depth":depth}));
+        }
+    }
+    let ids = p.stage.as_ref().map(|s| s.object_ids());
+    Ok((
+        json!({"pass":pass,"frame":i,"width":w,"object_ids":ids,
+          "depth_units":"dot(world_fx,eye), nearer = larger","depth_display_range":[-2.,2.],"probes":samples}),
+        graphics::png(img)?,
+    ))
 }
 fn export(h: &Host, p: &Project, a: &Value) -> Res<Response> {
     let actor = p
@@ -188,6 +373,8 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
     }
     let mut changed_length = false;
     match n {
+        "scene_object" => scene_object(h, p, a)?,
+        "scene_pass" => return scene_pass(p, frame, a),
         "fluid_info" => {
             return reply(
                 p.exchange
@@ -210,12 +397,12 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             }
             let mut opt = crate::liquid::coupling::Exchange::default();
             if let Some(q) = a.get("options") {
-                opt = read(q)?
+                bench::patch(&mut opt, q)?
             }
             opt.layer = field(a, "layer", direction::liquid_layer(p).unwrap_or(0))?;
             let mut lock = h.preview_gpu()?;
             let gpu = graphics::gpu(&h.0.gpu, &mut lock, p)?;
-            let mut result = gpu.exchange(p, opt, &|| !h.0.closed.load(Relaxed))?;
+            let mut result = gpu.exchange(p, opt, &mut || !h.0.closed.load(Relaxed))?;
             result["dry_run"] = json!(a["dry_run"] == true);
             return reply(result);
         }
@@ -263,6 +450,19 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
         "stage_info" => {
             let mut res = info(p);
             res["brief"] = json!(p.brief);
+            if let Some(s) = &p.stage {
+                for (id, obj) in &s.objects {
+                    if let Some(phase) = &obj.phase {
+                        res["objects"][id]["phase_progress"] = json!(phase.progress(frame));
+                    }
+                }
+            }
+            if let Some(target) = a["target"].as_str() {
+                let s = p.stage.as_ref().ok_or("尚未载入场景")?;
+                let pose = s.marker_info(p, frame)?;
+                let data = pose["markers"].get(target).ok_or("找不到指定挂点")?;
+                return reply(json!({"frame":frame,"target":target,"pose":data}));
+            }
             if a["markers"] != false
                 && let Some(s) = &p.stage
             {
@@ -291,9 +491,11 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             } else if a["brief"].is_string() {
                 p.brief = read(&a["brief"])?
             }
-            if ["remove", "detach", "mount", "light", "shadow", "output"]
-                .iter()
-                .any(|&k| a.get(k).is_some())
+            if [
+                "remove", "detach", "mount", "mounts", "light", "shadow", "output", "holdout",
+            ]
+            .iter()
+            .any(|&k| a.get(k).is_some())
             {
                 let framing = [p.zoom, p.pan, p.offset];
                 let s = Arc::make_mut(p.stage.get_or_insert_with(|| Arc::new(Stage::default())));
@@ -306,14 +508,27 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
                     }
                 }
                 if a["detach"] == true {
-                    s.mount = None
+                    s.mount = None;
+                    s.mounts.clear();
+                }
+                if a.get("mount").is_some() && a.get("mounts").is_some() {
+                    return Err("mount 或 mounts 只选择一项".into());
                 }
                 if let Some(m) = a.get("mount") {
                     let mut bind = read::<bench::Mount>(m)?;
                     if bind.framing.is_none() {
                         bind.framing = Some(framing)
                     }
-                    s.mount = Some(bind)
+                    s.mounts.clear();
+                    s.mount = Some(bind);
+                }
+                if let Some(m) = a.get("mounts") {
+                    let mut bindings = read::<Vec<bench::Mount>>(m)?;
+                    for bind in &mut bindings {
+                        bind.framing.get_or_insert(framing);
+                    }
+                    s.mount = None;
+                    s.mounts = bindings;
                 }
                 if let Some(q) = a.get("light") {
                     bench::patch(&mut s.light, q)?;
@@ -333,7 +548,9 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
                     }
                 }
                 s.shadow = field(a, "shadow", s.shadow)?;
+                s.holdout = field(a, "holdout", s.holdout)?;
                 s.output = field(a, "output", s.output)?;
+                s.check_scene()?;
                 if *s == Stage::default() {
                     p.stage = None
                 }
@@ -382,18 +599,15 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             }
         }
         "glb_export" => {
-            let model = p
-                .stage
-                .as_ref()
-                .and_then(|s| s.model.as_ref())
-                .ok_or("请先用 role=model 载入 GLB")?;
+            let stage = p.stage.as_ref().ok_or("请先载入舞台")?;
+            let model = || stage.model.as_ref().ok_or("请先用 role=model 载入 GLB");
             let mode = a["mode"].as_str().unwrap_or("model");
             let path = h.path(a, true, &["glb"])?;
             let mask = if a["mask"] == true {
-                if mode == "assembly" {
+                if matches!(mode, "assembly" | "scene") {
                     return Err("组合模型不共用阵营色 UV，请分别导出蒙版".into());
                 }
-                let m = model.mask.as_ref().ok_or("当前模型未装载蒙版")?;
+                let m = model()?.mask.as_ref().ok_or("当前模型未装载蒙版")?;
                 let name = path.with_extension("mask.png");
                 if name.exists() {
                     return Err("同名蒙版已存在".into());
@@ -402,7 +616,11 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             } else {
                 None
             };
-            let bytes = model.glb(p, mode)?;
+            let bytes = if mode == "scene" {
+                stage.scene_glb(p)?
+            } else {
+                model()?.glb(p, mode)?
+            };
             let written = storage::write_file(&path, |w| w.write_all(&bytes).map_err(err))?;
             let side = if let Some((name, m)) = mask {
                 storage::write_file(&name, |w| w.write_all(&m.data.0).map_err(err))?;
@@ -410,16 +628,30 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
             } else {
                 None
             };
-            return reply(
-                json!({"path":a["path"],"mode":mode,"mask":side,"bytes":written,"baked":mode!="source","frames":(mode!="source").then_some(p.last-p.first+1)}),
-            );
+            let mut result = json!({"path":a["path"],"mode":mode,"mask":side,"bytes":written,"baked":mode!="source","frames":(mode!="source").then_some(p.last-p.first+1)});
+            if mode == "scene" {
+                let omitted = stage
+                    .objects
+                    .iter()
+                    .filter_map(|(id, o)| (o.visible && o.phase.is_some()).then_some(id))
+                    .collect::<Vec<_>>();
+                if !omitted.is_empty() {
+                    result["phase_omitted"] = json!(omitted);
+                    result["warning"] =
+                        json!("GLB 保留模型和动作，溶解材质仅在工作台工程和图像输出中生效。");
+                }
+            }
+            return reply(result);
         }
         "glb_inspect" => {
-            let model = p
-                .stage
-                .as_ref()
-                .and_then(|s| s.model.as_ref())
-                .ok_or("请先用 role=model 载入 GLB")?;
+            let s = p.stage.as_ref().ok_or("请先载入舞台")?;
+            let model = match a["object"].as_str() {
+                None | Some("model") => s.model.as_ref().ok_or("请先用 role=model 载入 GLB")?,
+                Some(id) => match &s.objects.get(id).ok_or("找不到指定对象")?.source {
+                    bench::ObjectSource::Model(v) => v,
+                    bench::ObjectSource::Actor(_) => return Err("请选择 GLB 模型对象".into()),
+                },
+            };
             let count = int(a, "count", 64);
             if !(1..=256).contains(&count) {
                 return Err("count=1..256".into());
@@ -501,4 +733,123 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, v: &mut View) -> Res<Respon
     out["timeline"] = json!({"first":p.first,"last":p.last,"frames":p.frames,"fps":p.fps});
     out["dry_run"] = json!(a["dry_run"] == true);
     reply(out)
+}
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+    #[test]
+    fn animated_phase_edits_are_atomic_and_do_not_displace_sockets() -> Res<()> {
+        let h = Host::new(&std::env::temp_dir(), false, None)?;
+        h.call(
+            "scene_object",
+            &json!({"id":"scout","new_scene":true,"mannequin":true,"clip":"rest",
+            "phase":{"keys":{"2":0,"12":1},"axis":[-1,1,0],"noise":0.16}}),
+        )?;
+        let info = || {
+            h.call("stage_info", &json!({"markers":false,"frame":7}))
+                .map(|r| r.0["objects"]["scout"].clone())
+        };
+        let initial = info()?;
+        assert_eq!(initial["phase_progress"], 0.5);
+        assert_eq!(initial["phase"]["axis"][0], -1.);
+        for bad in [
+            json!({"axis":[0,0,0]}),
+            json!({"keys":{}}),
+            json!({"keys":{"8":2}}),
+            json!({"width":1.1}),
+            json!({"noise":-0.2}),
+            json!({"noisee":0.2}),
+            json!({"frequency":0}),
+            json!({"emission":-1}),
+            json!({"color":[300,125,1]}),
+        ] {
+            assert!(
+                h.call("scene_object", &json!({"id":"scout","phase":bad}))
+                    .is_err()
+            );
+            assert_eq!(info()?, initial);
+        }
+        h.call(
+            "scene_object",
+            &json!({"id":"scout","phase":{"width":0.13},"dry_run":true}),
+        )?;
+        assert_eq!(info()?, initial);
+        h.call(
+            "scene_object",
+            &json!({"id":"scout","phase":{"width":0.13}}),
+        )?;
+        let updated = info()?;
+        assert_ne!(updated["phase"]["width"], initial["phase"]["width"]);
+        assert_eq!(updated["phase_progress"], 0.5);
+        let p = h.view()?.p;
+        let pixels = |t| {
+            bench::scene_pass(&p, t, 144, "mask")
+                .map(|a| a.chunks_exact(4).filter(|px| px[3] != 0).count())
+        };
+        assert_eq!(pixels(1)?, 0);
+        assert!(pixels(7)? > 0 && pixels(7)? < pixels(12)?);
+        assert!(bench::world_marker(&p, "scout/bone:hand_r", 1)?.is_finite());
+        h.call("scene_object", &json!({"id":"scout","phase":{}}))?;
+        assert!(info()?.get("phase").is_none());
+        h.call("undo", &json!({}))?;
+        assert_eq!(info()?, updated);
+        Ok(())
+    }
+    #[test]
+    fn scene_api_guards_edit_history_and_resolves_named_sockets() -> Res<()> {
+        let root = std::env::temp_dir();
+        let h = Host::new(&root, false, None)?;
+        let request = json!({"id":"lead","new_scene":true,"mannequin":true,"clip":"rest",
+            "keys":{"0":{"translation":[-0.1,0,0]},"9":{"translation":[0.2,0,0]}}});
+        h.call("scene_object", &request)?;
+        let mut dry =
+            json!({"id":"wing","copy":"lead","values":{"transform":{"size":0.22}},"dry_run":true});
+        h.call("scene_object", &dry)?;
+        assert_eq!(h.view()?.p.stage.as_ref().unwrap().objects.len(), 1);
+        dry["dry_run"] = json!(false);
+        h.call("scene_object", &dry)?;
+        h.call(
+            "stage_update",
+            &json!({"mounts":[
+                {"name":"palm","target":"lead/bone:hand_r","follow_rotation":true},
+                {"name":"alt","target":"wing/bone:hand_l","start":4,"follow_yaw":true}
+            ]}),
+        )?;
+        let info = h
+            .call("stage_info", &json!({"frame":5,"target":"mount:palm"}))?
+            .0;
+        assert_eq!(info["pose"]["world_matrix"].as_array().unwrap().len(), 16);
+        let (pass, png) = h.call(
+            "scene_pass",
+            &json!({"pass":"depth","width":128,"probes":[{"x":64,"y":64}]}),
+        )?;
+        assert_eq!(pass["object_ids"]["lead"], 3);
+        assert!(png.unwrap().starts_with(b"\x89PNG"));
+        let before = h.view()?.p;
+        assert!(
+            h.call("scene_object", &json!({"id":"lead","remove":true}))
+                .is_err()
+        );
+        assert!(
+            h.call("scene_object", &json!({"id":"lead","parent":"lead/root"}))
+                .is_err()
+        );
+        assert!(
+            h.call("stage_update", &json!({"mount":{"target":"lead/node:999"}}))
+                .is_err()
+        );
+        assert!(
+            h.call("scene_object", &json!({"id":"new","path":"../outside.glb"}))
+                .is_err()
+        );
+        assert_eq!(h.view()?.p, before);
+        h.call("stage_update", &json!({"detach":true}))?;
+        h.call("scene_object", &json!({"id":"lead","remove":true}))?;
+        h.call("undo", &json!({}))?;
+        assert_eq!(h.view()?.p.stage.as_ref().unwrap().objects.len(), 2);
+        let ro = Host::new(&root, true, None)?;
+        assert!(ro.call("scene_object", &request).is_err());
+        Ok(())
+    }
 }

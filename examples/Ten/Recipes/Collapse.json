@@ -1,0 +1,629 @@
+{
+  "attributes": {
+    "heat": 3370
+  },
+  "emitters": [
+    {
+      "name": "fire_charge",
+      "count": 21,
+      "life": 17,
+      "color": [
+        1,
+        0.43,
+        0.12,
+        0.94
+      ],
+      "size": 0.071,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 2.48,
+          "steps": 11,
+          "fade_out": 0.78,
+          "material": {
+            "emission": 0.61,
+            "temperature_attr": "heat",
+            "turbulence": 1.69,
+            "frequency": 2.34
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 2.3,
+          "fade_out": 0.7,
+          "material": {
+            "emission": 0.27,
+            "glow": 0.23
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.47,
+          "fade_out": 0.94,
+          "material": {
+            "temperature_attr": "heat",
+            "emission": 0.4,
+            "glow": 0.4,
+            "blend": "add",
+            "softness": 0.76
+          }
+        }
+      ],
+      "start": 5,
+      "duration": 4,
+      "shape": "sphere",
+      "radius": 0.04898999999999999,
+      "speed": 0.025,
+      "speed_spread": 0.6,
+      "drag": 0.092,
+      "life_spread": 0.39,
+      "velocity": [
+        0,
+        0.013,
+        0
+      ],
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.905
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0018
+        }
+      ],
+      "position": [
+        -0.098,
+        -0.158,
+        0.17
+      ]
+    },
+    {
+      "name": "smoke_charge",
+      "count": 27,
+      "life": 50,
+      "color": [
+        0.237,
+        0.216,
+        0.185,
+        0.67
+      ],
+      "size": 0.074,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 12,
+          "fade_in": 0.18,
+          "fade_out": 0.81,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.74,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 8,
+      "duration": 8,
+      "shape": "hemisphere",
+      "radius": 0.04259999999999999,
+      "speed": 0.024,
+      "speed_spread": 0.7,
+      "velocity": [
+        0.003,
+        0.008,
+        0
+      ],
+      "drag": 0.061,
+      "turbulence": 0.0012,
+      "life_spread": 0.29,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        -0.098,
+        -0.158,
+        0.17
+      ]
+    },
+    {
+      "name": "sparks_charge",
+      "count": 63,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.003,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 5,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.031,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        -0.098,
+        -0.158,
+        0.17
+      ]
+    },
+    {
+      "name": "fire_relay",
+      "count": 21,
+      "life": 17,
+      "color": [
+        1,
+        0.43,
+        0.12,
+        0.94
+      ],
+      "size": 0.083,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 2.48,
+          "steps": 11,
+          "fade_out": 0.78,
+          "material": {
+            "emission": 0.61,
+            "temperature_attr": "heat",
+            "turbulence": 1.69,
+            "frequency": 2.34
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 2.3,
+          "fade_out": 0.7,
+          "material": {
+            "emission": 0.27,
+            "glow": 0.23
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.47,
+          "fade_out": 0.94,
+          "material": {
+            "temperature_attr": "heat",
+            "emission": 0.4,
+            "glow": 0.4,
+            "blend": "add",
+            "softness": 0.76
+          }
+        }
+      ],
+      "start": 13,
+      "duration": 4,
+      "shape": "sphere",
+      "radius": 0.05727,
+      "speed": 0.025,
+      "speed_spread": 0.6,
+      "drag": 0.092,
+      "life_spread": 0.39,
+      "velocity": [
+        0,
+        0.013,
+        0
+      ],
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.905
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0018
+        }
+      ],
+      "position": [
+        0.105,
+        0.17,
+        -0.046
+      ]
+    },
+    {
+      "name": "smoke_relay",
+      "count": 27,
+      "life": 50,
+      "color": [
+        0.237,
+        0.216,
+        0.185,
+        0.67
+      ],
+      "size": 0.074,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 12,
+          "fade_in": 0.18,
+          "fade_out": 0.81,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.74,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 16,
+      "duration": 8,
+      "shape": "hemisphere",
+      "radius": 0.049800000000000004,
+      "speed": 0.024,
+      "speed_spread": 0.7,
+      "velocity": [
+        0.003,
+        0.008,
+        0
+      ],
+      "drag": 0.061,
+      "turbulence": 0.0012,
+      "life_spread": 0.29,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        0.105,
+        0.17,
+        -0.046
+      ]
+    },
+    {
+      "name": "sparks_relay",
+      "count": 63,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.003,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 13,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.031,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        0.105,
+        0.17,
+        -0.046
+      ]
+    },
+    {
+      "name": "fire_motor",
+      "count": 21,
+      "life": 17,
+      "color": [
+        1,
+        0.43,
+        0.12,
+        0.94
+      ],
+      "size": 0.079,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 2.48,
+          "steps": 11,
+          "fade_out": 0.78,
+          "material": {
+            "emission": 0.61,
+            "temperature_attr": "heat",
+            "turbulence": 1.69,
+            "frequency": 2.34
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 2.3,
+          "fade_out": 0.7,
+          "material": {
+            "emission": 0.27,
+            "glow": 0.23
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.47,
+          "fade_out": 0.94,
+          "material": {
+            "temperature_attr": "heat",
+            "emission": 0.4,
+            "glow": 0.4,
+            "blend": "add",
+            "softness": 0.76
+          }
+        }
+      ],
+      "start": 22,
+      "duration": 4,
+      "shape": "sphere",
+      "radius": 0.054509999999999996,
+      "speed": 0.025,
+      "speed_spread": 0.6,
+      "drag": 0.092,
+      "life_spread": 0.39,
+      "velocity": [
+        0,
+        0.013,
+        0
+      ],
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.905
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0018
+        }
+      ],
+      "position": [
+        0.088,
+        -0.24,
+        0.16
+      ]
+    },
+    {
+      "name": "smoke_motor",
+      "count": 27,
+      "life": 50,
+      "color": [
+        0.237,
+        0.216,
+        0.185,
+        0.67
+      ],
+      "size": 0.074,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 12,
+          "fade_in": 0.18,
+          "fade_out": 0.81,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.74,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 25,
+      "duration": 8,
+      "shape": "hemisphere",
+      "radius": 0.0474,
+      "speed": 0.024,
+      "speed_spread": 0.7,
+      "velocity": [
+        0.003,
+        0.008,
+        0
+      ],
+      "drag": 0.061,
+      "turbulence": 0.0012,
+      "life_spread": 0.29,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        0.088,
+        -0.24,
+        0.16
+      ]
+    },
+    {
+      "name": "sparks_motor",
+      "count": 63,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.003,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 22,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.031,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        0.088,
+        -0.24,
+        0.16
+      ]
+    },
+    {
+      "name": "dust_blast",
+      "count": 85,
+      "life": 19,
+      "color": [
+        0.46,
+        0.31,
+        0.16,
+        0.5
+      ],
+      "size": 0.036,
+      "renderers": [
+        {
+          "kind": "volume",
+          "aspect": [
+            1.28,
+            0.84
+          ],
+          "steps": 6,
+          "density": 1.46,
+          "fade_out": 0.95,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.86,
+            "frequency": 1.4,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ],
+            "octaves": 2
+          }
+        }
+      ],
+      "start": 7,
+      "shape": "ring",
+      "radius": 0.05,
+      "spread": 1.5,
+      "speed": 0.049,
+      "speed_spread": 0.035,
+      "velocity": [
+        0,
+        0.0032,
+        0
+      ],
+      "drag": 0.057,
+      "turbulence": 0.0008,
+      "life_spread": 0.12,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.005999999999999999
+        }
+      ],
+      "position": [
+        0,
+        -0.35,
+        0
+      ]
+    }
+  ]
+}

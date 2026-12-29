@@ -14,27 +14,70 @@ use serde::{
 use std::fmt;
 
 pub const SIDE: usize = 7;
-pub const CELLS: usize = SIDE * SIDE * SIDE;
+pub const MAX_SIDE: usize = 33;
+pub const MAX_CELLS: usize = 524_288;
 pub const MAX_KEYS: usize = 64;
-pub const MAX_SOURCES: usize = 2;
-const STRIDE: usize = 6 + CELLS;
+pub const MAX_SOURCES: usize = 4;
+const STRIDE: usize = 6;
 pub(crate) const WORDS: usize = STRIDE * MAX_SOURCES;
+pub(crate) const BUFFER_BYTES: u64 = (16 * MAX_SOURCES * MAX_SIDE.pow(3)) as u64;
 
 // xyz = local acceleration per frame. w = scalar source mask.
-// Fixed nested arrays place a strict cap on untrusted project input.
+// The axis visitor rejects long rows before accepting the next full plane.
 type Cell = [f32; 4];
-type Lattice = [[[Cell; SIDE]; SIDE]; SIDE];
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(transparent)]
+struct Axis<T>(Vec<T>);
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Axis<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
+            type Value = Axis<T>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("A field axis with 7..33 samples")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut a = Vec::new();
+                while let Some(x) = seq.next_element()? {
+                    if a.len() >= MAX_SIDE {
+                        return Err(A::Error::custom("Field axis too long"));
+                    }
+                    a.push(x);
+                }
+                if a.len() < SIDE {
+                    return Err(A::Error::custom("Field axis too short"));
+                }
+                Ok(Axis(a))
+            }
+        }
+        d.deserialize_seq(V(std::marker::PhantomData))
+    }
+}
+type Lattice = Axis<Axis<Axis<Cell>>>;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Key {
     frame: usize,
-    cells: Box<Lattice>,
+    cells: Lattice,
 }
 
 impl Key {
     fn valid(&self) -> bool {
-        self.frame < MAX_FRAMES && self.cells.iter().flatten().flatten().all(valid_sample)
+        let n = self.cells.0.len();
+        self.frame < MAX_FRAMES
+            && self.cells.0.iter().all(|z| {
+                z.0.len() == n
+                    && z.0
+                        .iter()
+                        .all(|y| y.0.len() == n && y.0.iter().all(valid_sample))
+            })
+    }
+    fn data(&self) -> impl Iterator<Item = &Cell> {
+        self.cells
+            .0
+            .iter()
+            .flat_map(|z| z.0.iter().flat_map(|y| y.0.iter()))
     }
 }
 
@@ -57,14 +100,17 @@ impl<'de> Deserialize<'de> for Field {
         impl<'de> Visitor<'de> for V {
             type Value = Field;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("1..64 strictly ordered 7x7x7 source keys")
+                f.write_str("1..64 strictly ordered, equally sized source lattices")
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Field, A::Error> {
                 let mut data = Vec::new();
                 while let Some(k) = a.next_element::<Key>()? {
                     if data.len() >= MAX_KEYS
                         || !k.valid()
-                        || data.last().is_some_and(|v: &Key| v.frame >= k.frame)
+                        || (data.len() + 1) * k.cells.0.len().pow(3) > MAX_CELLS
+                        || data.last().is_some_and(|v: &Key| {
+                            v.frame >= k.frame || v.cells.0.len() != k.cells.0.len()
+                        })
                     {
                         return Err(A::Error::custom("Invalid source field data or time order"));
                     }
@@ -82,8 +128,20 @@ impl<'de> Deserialize<'de> for Field {
 impl Field {
     pub fn bake(
         keys: &[usize],
+        sample: impl FnMut(usize, [f64; 3]) -> Result<Cell, String>,
+    ) -> Result<Self, String> {
+        Self::bake_grid(keys, SIDE, sample)
+    }
+    pub fn bake_grid(
+        keys: &[usize],
+        n: usize,
         mut sample: impl FnMut(usize, [f64; 3]) -> Result<Cell, String>,
     ) -> Result<Self, String> {
+        if !(SIDE..=MAX_SIDE).contains(&n) || keys.len().saturating_mul(n.pow(3)) > MAX_CELLS {
+            return Err(
+                "Use grid 7..33 and no more than 524288 total lattice cells per field".into(),
+            );
+        }
         if keys.is_empty()
             || keys.len() > MAX_KEYS
             || keys.windows(2).any(|w| w[0] >= w[1])
@@ -93,11 +151,11 @@ impl Field {
         }
         let mut data = Vec::with_capacity(keys.len());
         for &frame in keys {
-            let mut cells = Box::new([[[[0.; 4]; SIDE]; SIDE]; SIDE]);
-            for (z, plane) in cells.iter_mut().enumerate() {
-                for (y, row) in plane.iter_mut().enumerate() {
-                    for (x, cell) in row.iter_mut().enumerate() {
-                        let coord = [x, y, z].map(|i| 2. * i as f64 / (SIDE - 1) as f64 - 1.);
+            let mut cells = Axis(vec![Axis(vec![Axis(vec![[0.; 4]; n]); n]); n]);
+            for (z, plane) in cells.0.iter_mut().enumerate() {
+                for (y, row) in plane.0.iter_mut().enumerate() {
+                    for (x, cell) in row.0.iter_mut().enumerate() {
+                        let coord = [x, y, z].map(|i| 2. * i as f64 / (n - 1) as f64 - 1.);
                         *cell = sample(frame, coord)
                             .map_err(|e| format!("Field F{frame} at {coord:?}: {e}"))?;
                         if !valid_sample(cell) {
@@ -115,13 +173,13 @@ impl Field {
     pub fn summary(&self) -> serde_json::Value {
         let (mut density, mut speed) = (0.0f32, 0.0f32);
         for key in &self.0 {
-            for cell in key.cells.iter().flatten().flatten() {
+            for cell in key.data() {
                 density = density.max(cell[3]);
                 speed = speed.max(Vec3::from_slice(cell).length());
             }
         }
         serde_json::json!({
-            "size":SIDE,
+            "size":self.0[0].cells.0.len(),
             "frames":self.0.iter().map(|k| k.frame).collect::<Vec<_>>(),
             "peak_density":density, "peak_acceleration":speed,
         })
@@ -135,8 +193,8 @@ impl Field {
         } else {
             (frame - a.frame) as f32 / (b.frame - a.frame) as f32
         };
-        let ac = a.cells.iter().flatten().flatten();
-        let bc = b.cells.iter().flatten().flatten();
+        let ac = a.data();
+        let bc = b.data();
         for ((out, l), r) in cells.iter_mut().zip(ac).zip(bc) {
             *out = std::array::from_fn(|j| l[j] + (r[j] - l[j]) * weight);
         }
@@ -148,6 +206,7 @@ const _: () = assert!(crate::project::UNIFORM_WORDS * 16 <= 16 * 1024);
 pub(crate) fn words(p: &Project, t: usize) -> Vec<Cell> {
     let mut words = vec![[0.; 4]; WORDS];
     let mut slots = words.chunks_exact_mut(STRIDE);
+    let mut offset = 0;
     for l in p.stack.injectors() {
         let Content::Jet(jet) = &l.content else {
             continue;
@@ -171,11 +230,36 @@ pub(crate) fn words(p: &Project, t: usize) -> Vec<Cell> {
             slot[i + 1] = dir.extend(jet.velocity[i]).to_array();
         }
         slot[4] = [jet.density, jet.heat, jet.fuel, power];
-        slot[5] = [jet.swirl, jet.turbulence, 0., 0.];
-        let frame = s.source_time(t, p.layer_source_length(s.id));
-        field.fill(frame, &mut slot[6..]);
+        let side = field.0[0].cells.0.len();
+        slot[5] = [jet.swirl, jet.turbulence, side as f32, offset as f32];
+        offset += side.pow(3);
     }
     words
+}
+
+/// Packed in the same order as the small descriptors above. Neither large
+/// uniforms nor fixed downsampling are needed when a single jet is complex.
+pub(crate) fn lattice(p: &Project, t: usize) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for l in p.stack.injectors() {
+        let Content::Jet(j) = &l.content else {
+            continue;
+        };
+        let Some(field) = &j.field else { continue };
+        let s = &l.strip;
+        if !p.stack.active(s) || !s.covers(t, p.frames) {
+            continue;
+        }
+        let pose = s.sample(t, p.frames);
+        if pose.gain * pose.opacity <= 0. {
+            continue;
+        }
+        let at = cells.len();
+        cells.resize(at + field.0[0].cells.0.len().pow(3), [0.; 4]);
+        let frame = s.source_time(t, p.layer_source_length(s.id));
+        field.fill(frame, &mut cells[at..]);
+    }
+    cells
 }
 
 #[cfg(test)]
@@ -207,9 +291,10 @@ mod tests {
         let w = words(&p, 5);
         assert_eq!(w.len(), WORDS);
         assert_eq!(w[0], [0.15, 0., 0., 0.375]);
-        assert_eq!(w[6], [-0.05, -0.1, -0.2, 2.]);
-        assert_eq!(w[STRIDE - 1], [0.05, 0.1, 0.2, 2.]);
-        assert_eq!(words(&p, 6)[6][3], 4.);
+        let cells = lattice(&p, 5);
+        assert_eq!(cells[0], [-0.05, -0.1, -0.2, 2.]);
+        assert_eq!(cells[SIDE.pow(3) - 1], [0.05, 0.1, 0.2, 2.]);
+        assert_eq!(lattice(&p, 6)[0][3], 4.);
         assert_eq!(words(&p, 7)[0][3], 0.);
         assert!(p.inject_words(5).iter().all(|c| *c == [0.; 4]));
         let r: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();

@@ -3,7 +3,142 @@ use super::*;
 use std::io::{Cursor, Read};
 use wgpu::*;
 
+// Exercise the real retry and frame validity paths without running the GPU
+// out of memory or interfering with other tests sharing the same adapter.
+#[cfg(test)]
+thread_local! {
+    pub(super) static FAIL_READBACKS: Cell<u8> = const { Cell::new(0) };
+    pub(super) static FAIL_UPLOADS: Cell<u8> = const { Cell::new(0) };
+}
+
 impl Gpu {
+    /// Queue writes allocate their own temporary staging buffers *after*
+    /// solver creation. A second renderer may have reduced the available
+    /// budget by then. Only retry idempotent writes, never a simulation pass.
+    pub(in crate::gpu) fn stage_upload(
+        &self,
+        what: &str,
+        mut write: impl FnMut(),
+    ) -> Result<(), String> {
+        for attempt in 0..2 {
+            #[cfg(not(test))]
+            let skip = false;
+            #[cfg(test)]
+            let skip = FAIL_UPLOADS.with(|remaining| {
+                let n = remaining.get();
+                remaining.set(n.saturating_sub(1));
+                n != 0
+            });
+            let scope = self.device.push_error_scope(ErrorFilter::OutOfMemory);
+            if !skip {
+                write();
+            }
+            if pollster::block_on(scope.pop()).is_none() && !skip {
+                return Ok(());
+            }
+            // Flush any successful writes in this group. The command buffer
+            // which consumes them has not been submitted and stays untouched.
+            if attempt == 0 {
+                self.shed_checkpoints(&format!("{what}上传"));
+            }
+            self.queue.submit([]);
+            self.device
+                .poll(PollType::wait_indefinitely())
+                .map_err(|e| e.to_string())?;
+        }
+        Err(format!(
+            "{}³ 的{what}上传重试后仍然显存不足，请暂停并行渲染或降低模拟精度",
+            self.grid
+        ))
+    }
+
+    fn shed_checkpoints(&self, what: &str) {
+        let c = &self.cache;
+        let n = c.gpu.borrow().len();
+        c.gpu.borrow_mut().clear();
+        c.gpu_slots.set(0);
+        // download() can already own the archive lock while streaming a
+        // checkpoint. A diagnostic must never block that transfer.
+        if let Ok(mut a) = c.store.0.try_lock() {
+            a.stats.evictions += n as u64;
+            a.stats.last_error = Some(format!(
+                "{what}遇到资源压力，已释放 {n} 个 GPU 检查点并暂停新建，保留当前模拟精度"
+            ));
+        }
+    }
+
+    /// Only remap the same completed copy. Replaying an already submitted
+    /// solver pass here could advance the simulation twice.
+    pub(in crate::gpu) fn read_map(
+        &self,
+        buffer: &Buffer,
+        transfer: u64,
+    ) -> Result<Vec<u8>, String> {
+        use std::sync::atomic::Ordering;
+        for attempt in 0..2 {
+            let result = self.read_once(buffer, transfer);
+            if self.failed.load(Ordering::Acquire) {
+                return Err(format!(
+                    "{}³ GPU 连接中断，当前帧未完成，请关闭其他高显存任务后重试",
+                    self.grid
+                ));
+            }
+            match result {
+                Ok(bytes) => return Ok(bytes),
+                Err(error) if attempt > 0 => {
+                    self.failed.store(true, Ordering::Release);
+                    return Err(format!(
+                        "{}³ GPU 回读两次失败，当前帧已中止。请释放显存后重新发起任务。{error}",
+                        self.grid
+                    ));
+                }
+                Err(_) => self.shed_checkpoints("回读"),
+            }
+        }
+        unreachable!()
+    }
+
+    fn read_once(&self, buffer: &Buffer, transfer: u64) -> Result<Vec<u8>, String> {
+        let slice = buffer.slice(0..transfer);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let result = self
+            .device
+            .poll(PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())
+            .and_then(|_| rx.recv().map_err(|e| e.to_string()))
+            .and_then(|s| s.map_err(|e| e.to_string()));
+        #[cfg(test)]
+        let result = result.and_then(|_| {
+            FAIL_READBACKS.with(|remaining| {
+                let n = remaining.get();
+                remaining.set(n.saturating_sub(1));
+                if n > 0 {
+                    Err("injected readback pressure".into())
+                } else {
+                    Ok(())
+                }
+            })
+        });
+        if let Err(e) = result {
+            // wgpu tracks a requested map even when the backend has already
+            // cancelled it. Reset that request before retrying. The backend
+            // may report that the failed range was already unmapped.
+            let cleanup = self.device.push_error_scope(ErrorFilter::Validation);
+            buffer.unmap();
+            let _ = pollster::block_on(cleanup.pop());
+            return Err(e);
+        }
+        let bytes = slice
+            .get_mapped_range()
+            .map(|x| x.to_vec())
+            .map_err(|e| e.to_string());
+        buffer.unmap();
+        bytes
+    }
+
     fn copy_fields(src: [&Texture; 3], dst: [&Texture; 3], e: &mut CommandEncoder) {
         for (a, b) in src.into_iter().zip(dst) {
             e.copy_texture_to_texture(a.as_image_copy(), b.as_image_copy(), a.size());
@@ -137,7 +272,14 @@ impl Gpu {
         self.slabs(tag, active, |tex, layout, size, bytes| {
             slab.resize(bytes as usize, 0);
             source.read_exact(&mut slab).map_err(|e| e.to_string())?;
+            // restore() is holding the archive and the hot queue. A failed
+            // slab must not recursively evict from either one. seek() already
+            // invalidated the target and can replay from an earlier state.
+            let scope = self.device.push_error_scope(ErrorFilter::OutOfMemory);
             self.queue.write_texture(tex, &slab, layout, size);
+            if pollster::block_on(scope.pop()).is_some() {
+                return Err("恢复检查点时显存不足，正在改用其他可用状态".into());
+            }
             // Commit the pending upload and bound wgpu's staging memory. In
             // particular cancellation must not leave a multi-GB staging queue.
             self.queue.submit([]);

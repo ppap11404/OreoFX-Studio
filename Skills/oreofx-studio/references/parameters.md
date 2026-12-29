@@ -15,7 +15,7 @@
 
 ## 流体和时间
 
-- v6.0 每个烟火效果有 97 条连续轨道。高阶解算用 fluid.advanced 启用。fluid.transport、fluid.cascade、fluid.mixing 控制平流修正、涡量和空气混合，fluid.scattering、fluid.reconstruction 控制多次散射和细节重建。燃烧参数为 fluid.fuel、fluid.heat、fluid.burn、fluid.cool、fluid.expansion、fluid.oxygen。用 fluid.eddy、fluid.swirl、fluid.radius 控制局部扰动，中心为 fluid.center.0 到 .2，风力为 fluid.wind.0 到 .2。simulation_set 传 axis 调涡轴向量。
+- 每个烟火效果有 97 条连续轨道。高阶解算用 fluid.advanced 启用。fluid.transport、fluid.cascade、fluid.mixing 控制平流修正、涡量和空气混合，fluid.scattering、fluid.reconstruction 控制多次散射和细节重建。燃烧参数为 fluid.fuel、fluid.heat、fluid.burn、fluid.cool、fluid.expansion、fluid.oxygen。用 fluid.eddy、fluid.swirl、fluid.radius 控制局部扰动，中心为 fluid.center.0 到 .2，风力为 fluid.wind.0 到 .2。simulation_set 传 axis 调涡轴向量。
 - 调外观优先用 fluid.micro、fluid.bounce、fluid.penumbra。fluid.jets_only 关闭内置喷发，请先确保主流体有可见的自定义发射源。
 - curve_set 和 keyframe_set 支持 Bezier。handles 为 [x1,y1,x2,y2]，两个 X 从 0 到 1 依次递增，Y 可在 −2 到 3 之间。主镜头用场景帧，普通内容曲线用源帧。每层的变换用 layer_pose 写入。
 - 见[图层、参考与渲染](studio.md)了解各类时间映射和输出。

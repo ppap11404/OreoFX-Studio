@@ -1,0 +1,22 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "thermal_value": 0,
+    "thermal_hot": false
+  },
+  "parameters": {
+    "thermal_band": [0.72,0.47]
+  },
+  "modules": {
+    "thermal_trigger": [
+      {"op": "sample","channel": "temperature","target": "thermal_value"},
+      {"op": "call","module": "thermal_check"}
+    ],
+    "thermal_check": [
+      {"op": "emit","event": "thermal_high","when": "!thermal_hot && thermal_value >= max(system.thermal_band.x,system.thermal_band.y)"},
+      {"op": "emit","event": "thermal_low","when": "thermal_hot && thermal_value < min(system.thermal_band.x,system.thermal_band.y)"},
+      {"op": "set","target": "thermal_hot","value": true,"when": "thermal_value >= max(system.thermal_band.x,system.thermal_band.y)"},
+      {"op": "set","target": "thermal_hot","value": false,"when": "thermal_value < min(system.thermal_band.x,system.thermal_band.y)"}
+    ]
+  }
+}

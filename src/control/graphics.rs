@@ -328,7 +328,8 @@ impl Host {
         } else {
             Vec::new()
         };
-        (p.first, p.last) = span(a, &p)?;
+        let (first,last)=span(a,&p)?;
+        p.select_output_range(first,last);
         if p.first >= p.last && !vdb {
             return Err("Use at least two frames".into());
         }
@@ -399,6 +400,7 @@ impl Host {
         self.0.cancel.store(false, Relaxed);
         let host = self.clone();
         std::thread::spawn(move || {
+            let observation=output::audit::Observe::begin();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Res<bool> {
                 let mut lock = host.0.gpu.request()?;
                 let active = || !host.0.cancel.load(Relaxed) && !host.0.closed.load(Relaxed);
@@ -463,6 +465,7 @@ impl Host {
             }))
             .unwrap_or_else(|_| Err("GPU task failed".into()));
             let mut j = host.0.job.lock().unwrap();
+            j["render_audit"]=json!(observation.report());
             match result {
                 Ok(clip) => {
                     j["clipped"] = json!(clip);

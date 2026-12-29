@@ -1,0 +1,31 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "smoke_density": 0,
+    "smoke_charge": 0,
+    "smoke_wait": 0,
+    "smoke_tip": [0,0,0]
+  },
+  "parameters": {
+    "smoke_pulse": [0.16,0.36,0.47,4],
+    "smoke_reach": 0.14
+  },
+  "modules": {
+    "smoke_discharge": [
+      {"op": "sample","channel": "density","target": "smoke_density"},
+      {"op": "call","module": "smoke_accumulate"}
+    ],
+    "smoke_accumulate": [
+      {"op": "set","target": "smoke_wait","value": "max(0,smoke_wait-1)"},
+      {"op": "set","target": "smoke_charge","value": "saturate(smoke_charge+system.smoke_pulse.y*saturate(smoke_density))","when": "smoke_density>system.smoke_pulse.x && smoke_wait<=0"},
+      {"op": "mul","target": "smoke_charge","value": 0.6,"when": "smoke_density<=system.smoke_pulse.x"},
+      {"op": "call","module": "smoke_bolt","when": "smoke_wait<=0 && smoke_charge>=0.75 && smoke_density>system.smoke_pulse.x && rand(frame+83)<system.smoke_pulse.z*smoke_charge"}
+    ],
+    "smoke_bolt": [
+      {"op": "set","target": "smoke_tip","value": "position+normalize(vec3(rand(frame+11)-0.5,rand(frame+12)-0.5,rand(frame+13)-0.5))*system.smoke_reach*(0.6+0.4*rand(frame+14))"},
+      {"op": "set","target": "smoke_wait","value": "max(1,round(system.smoke_pulse.w))"},
+      {"op": "set","target": "smoke_charge","value": 0},
+      {"op": "emit","event": "smoke_flash"}
+    ]
+  }
+}

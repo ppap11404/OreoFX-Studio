@@ -1,0 +1,1369 @@
+{
+  "emitters": [
+    {
+      "name": "round_0",
+      "count": 1,
+      "life": 33,
+      "color": [
+        0.78,
+        0.73,
+        0.62,
+        1
+      ],
+      "size": 0.066,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.29,
+            "roughness": 0.43
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.114,
+          "taper": 1.9,
+          "end_width": 0.18,
+          "fade_out": 0.12,
+          "material": {
+            "emission": 0.65,
+            "glow": 0.49,
+            "blend": "add",
+            "tint": [
+              1,
+              0.42,
+              0.087,
+              1
+            ]
+          }
+        }
+      ],
+      "start": 3,
+      "trail": 8,
+      "velocity": [
+        0.025,
+        0.047,
+        -0.013
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "velocity.y",
+          "value": "0.046-0.00173*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.x",
+          "value": "0.022+0.00047*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.z",
+          "value": "-0.007-0.0005*age"
+        },
+        {
+          "op": "emit",
+          "event": "exhaust",
+          "when": "age<32"
+        }
+      ],
+      "position": [
+        -0.51,
+        -0.32,
+        0.15
+      ]
+    },
+    {
+      "name": "wake_0",
+      "count": 2,
+      "life": 35,
+      "color": [
+        0.43,
+        0.47,
+        0.53,
+        0.56
+      ],
+      "size": 0.022,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 7,
+          "density": 2.5,
+          "fade_out": 0.84,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.41,
+            "frequency": 2.04,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "source": "round_0",
+      "on": "exhaust",
+      "velocity": [
+        -0.002,
+        0.0011,
+        0
+      ],
+      "jitter": 0.0012,
+      "turbulence": 0.00028,
+      "drag": 0.028,
+      "life_spread": 0.32,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0026
+        }
+      ]
+    },
+    {
+      "name": "spark_0",
+      "count": 2,
+      "life": 8,
+      "color": [
+        1,
+        0.41,
+        0.13,
+        0.92
+      ],
+      "size": 0.0031,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.9,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_0",
+      "on": "exhaust",
+      "inherit_velocity": -0.21,
+      "speed": 0.007,
+      "speed_spread": 0.7
+    },
+    {
+      "name": "burst_0",
+      "count": 31,
+      "life": 12,
+      "color": [
+        1,
+        0.47,
+        0.095,
+        0.85
+      ],
+      "size": 0.039,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "temperature": 2330,
+            "emission": 1.31,
+            "turbulence": 1.56
+          }
+        }
+      ],
+      "source": "round_0",
+      "on": "death",
+      "shape": "sphere",
+      "speed": 0.023,
+      "speed_spread": 0.71,
+      "drag": 0.1,
+      "life_spread": 0.43
+    },
+    {
+      "name": "fragments_0",
+      "count": 66,
+      "life": 18,
+      "color": [
+        1,
+        0.25,
+        0.041,
+        0.93
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.84,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.61,
+          "fade_out": 0.81,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_0",
+      "on": "death",
+      "trail": 3,
+      "gravity": [
+        0,
+        -0.0018,
+        0
+      ],
+      "shape": "sphere",
+      "speed": 0.033,
+      "speed_spread": 0.62,
+      "drag": 0.091,
+      "size_spread": 0.6,
+      "life_spread": 0.53
+    },
+    {
+      "name": "launch_0",
+      "count": 12,
+      "life": 21,
+      "color": [
+        0.38,
+        0.32,
+        0.24,
+        0.45
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 1.0,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 3,
+      "shape": "hemisphere",
+      "speed": 0.019,
+      "speed_spread": 0.63,
+      "life_spread": 0.32,
+      "drag": 0.043,
+      "position": [
+        -0.51,
+        -0.31,
+        0.15
+      ]
+    },
+    {
+      "name": "round_1",
+      "count": 1,
+      "life": 34,
+      "color": [
+        0.78,
+        0.73,
+        0.62,
+        1
+      ],
+      "size": 0.066,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.29,
+            "roughness": 0.43
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.114,
+          "taper": 1.9,
+          "end_width": 0.18,
+          "fade_out": 0.12,
+          "material": {
+            "emission": 0.65,
+            "glow": 0.49,
+            "blend": "add",
+            "tint": [
+              1,
+              0.42,
+              0.087,
+              1
+            ]
+          }
+        }
+      ],
+      "start": 7,
+      "trail": 8,
+      "velocity": [
+        0.026000000000000002,
+        0.049,
+        -0.0155
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "velocity.y",
+          "value": "0.046-0.00173*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.x",
+          "value": "0.022+0.00047*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.z",
+          "value": "-0.007-0.0005*age"
+        },
+        {
+          "op": "emit",
+          "event": "exhaust",
+          "when": "age<32"
+        }
+      ],
+      "position": [
+        -0.454,
+        -0.32,
+        0.216
+      ]
+    },
+    {
+      "name": "wake_1",
+      "count": 2,
+      "life": 35,
+      "color": [
+        0.43,
+        0.47,
+        0.53,
+        0.56
+      ],
+      "size": 0.022,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 7,
+          "density": 2.5,
+          "fade_out": 0.84,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.41,
+            "frequency": 2.04,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "source": "round_1",
+      "on": "exhaust",
+      "velocity": [
+        -0.002,
+        0.0011,
+        0
+      ],
+      "jitter": 0.0012,
+      "turbulence": 0.00028,
+      "drag": 0.028,
+      "life_spread": 0.32,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0026
+        }
+      ]
+    },
+    {
+      "name": "spark_1",
+      "count": 2,
+      "life": 8,
+      "color": [
+        1,
+        0.41,
+        0.13,
+        0.92
+      ],
+      "size": 0.0031,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.9,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_1",
+      "on": "exhaust",
+      "inherit_velocity": -0.21,
+      "speed": 0.007,
+      "speed_spread": 0.7
+    },
+    {
+      "name": "burst_1",
+      "count": 31,
+      "life": 12,
+      "color": [
+        1,
+        0.47,
+        0.095,
+        0.85
+      ],
+      "size": 0.039,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "temperature": 2330,
+            "emission": 1.31,
+            "turbulence": 1.56
+          }
+        }
+      ],
+      "source": "round_1",
+      "on": "death",
+      "shape": "sphere",
+      "speed": 0.023,
+      "speed_spread": 0.71,
+      "drag": 0.1,
+      "life_spread": 0.43
+    },
+    {
+      "name": "fragments_1",
+      "count": 66,
+      "life": 18,
+      "color": [
+        1,
+        0.25,
+        0.041,
+        0.93
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.84,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.61,
+          "fade_out": 0.81,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_1",
+      "on": "death",
+      "trail": 3,
+      "gravity": [
+        0,
+        -0.0018,
+        0
+      ],
+      "shape": "sphere",
+      "speed": 0.033,
+      "speed_spread": 0.62,
+      "drag": 0.091,
+      "size_spread": 0.6,
+      "life_spread": 0.53
+    },
+    {
+      "name": "launch_1",
+      "count": 12,
+      "life": 21,
+      "color": [
+        0.38,
+        0.32,
+        0.24,
+        0.45
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 1.0,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 7,
+      "shape": "hemisphere",
+      "speed": 0.019,
+      "speed_spread": 0.63,
+      "life_spread": 0.32,
+      "drag": 0.043,
+      "position": [
+        -0.454,
+        -0.31,
+        0.216
+      ]
+    },
+    {
+      "name": "round_2",
+      "count": 1,
+      "life": 35,
+      "color": [
+        0.78,
+        0.73,
+        0.62,
+        1
+      ],
+      "size": 0.066,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.29,
+            "roughness": 0.43
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.114,
+          "taper": 1.9,
+          "end_width": 0.18,
+          "fade_out": 0.12,
+          "material": {
+            "emission": 0.65,
+            "glow": 0.49,
+            "blend": "add",
+            "tint": [
+              1,
+              0.42,
+              0.087,
+              1
+            ]
+          }
+        }
+      ],
+      "start": 11,
+      "trail": 8,
+      "velocity": [
+        0.027000000000000003,
+        0.051000000000000004,
+        -0.018
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "velocity.y",
+          "value": "0.046-0.00173*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.x",
+          "value": "0.022+0.00047*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.z",
+          "value": "-0.007-0.0005*age"
+        },
+        {
+          "op": "emit",
+          "event": "exhaust",
+          "when": "age<32"
+        }
+      ],
+      "position": [
+        -0.398,
+        -0.32,
+        0.28200000000000003
+      ]
+    },
+    {
+      "name": "wake_2",
+      "count": 2,
+      "life": 35,
+      "color": [
+        0.43,
+        0.47,
+        0.53,
+        0.56
+      ],
+      "size": 0.022,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 7,
+          "density": 2.5,
+          "fade_out": 0.84,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.41,
+            "frequency": 2.04,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "source": "round_2",
+      "on": "exhaust",
+      "velocity": [
+        -0.002,
+        0.0011,
+        0
+      ],
+      "jitter": 0.0012,
+      "turbulence": 0.00028,
+      "drag": 0.028,
+      "life_spread": 0.32,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0026
+        }
+      ]
+    },
+    {
+      "name": "spark_2",
+      "count": 2,
+      "life": 8,
+      "color": [
+        1,
+        0.41,
+        0.13,
+        0.92
+      ],
+      "size": 0.0031,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.9,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_2",
+      "on": "exhaust",
+      "inherit_velocity": -0.21,
+      "speed": 0.007,
+      "speed_spread": 0.7
+    },
+    {
+      "name": "burst_2",
+      "count": 31,
+      "life": 12,
+      "color": [
+        1,
+        0.47,
+        0.095,
+        0.85
+      ],
+      "size": 0.039,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "temperature": 2330,
+            "emission": 1.31,
+            "turbulence": 1.56
+          }
+        }
+      ],
+      "source": "round_2",
+      "on": "death",
+      "shape": "sphere",
+      "speed": 0.023,
+      "speed_spread": 0.71,
+      "drag": 0.1,
+      "life_spread": 0.43
+    },
+    {
+      "name": "fragments_2",
+      "count": 66,
+      "life": 18,
+      "color": [
+        1,
+        0.25,
+        0.041,
+        0.93
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.84,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.61,
+          "fade_out": 0.81,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_2",
+      "on": "death",
+      "trail": 3,
+      "gravity": [
+        0,
+        -0.0018,
+        0
+      ],
+      "shape": "sphere",
+      "speed": 0.033,
+      "speed_spread": 0.62,
+      "drag": 0.091,
+      "size_spread": 0.6,
+      "life_spread": 0.53
+    },
+    {
+      "name": "launch_2",
+      "count": 12,
+      "life": 21,
+      "color": [
+        0.38,
+        0.32,
+        0.24,
+        0.45
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 1.0,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 11,
+      "shape": "hemisphere",
+      "speed": 0.019,
+      "speed_spread": 0.63,
+      "life_spread": 0.32,
+      "drag": 0.043,
+      "position": [
+        -0.398,
+        -0.31,
+        0.28200000000000003
+      ]
+    },
+    {
+      "name": "round_3",
+      "count": 1,
+      "life": 33,
+      "color": [
+        0.78,
+        0.73,
+        0.62,
+        1
+      ],
+      "size": 0.066,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.29,
+            "roughness": 0.43
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.114,
+          "taper": 1.9,
+          "end_width": 0.18,
+          "fade_out": 0.12,
+          "material": {
+            "emission": 0.65,
+            "glow": 0.49,
+            "blend": "add",
+            "tint": [
+              1,
+              0.42,
+              0.087,
+              1
+            ]
+          }
+        }
+      ],
+      "start": 15,
+      "trail": 8,
+      "velocity": [
+        0.028,
+        0.047,
+        -0.020499999999999997
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "velocity.y",
+          "value": "0.046-0.00173*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.x",
+          "value": "0.022+0.00047*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.z",
+          "value": "-0.007-0.0005*age"
+        },
+        {
+          "op": "emit",
+          "event": "exhaust",
+          "when": "age<32"
+        }
+      ],
+      "position": [
+        -0.34199999999999997,
+        -0.32,
+        0.348
+      ]
+    },
+    {
+      "name": "wake_3",
+      "count": 2,
+      "life": 35,
+      "color": [
+        0.43,
+        0.47,
+        0.53,
+        0.56
+      ],
+      "size": 0.022,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 7,
+          "density": 2.5,
+          "fade_out": 0.84,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.41,
+            "frequency": 2.04,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "source": "round_3",
+      "on": "exhaust",
+      "velocity": [
+        -0.002,
+        0.0011,
+        0
+      ],
+      "jitter": 0.0012,
+      "turbulence": 0.00028,
+      "drag": 0.028,
+      "life_spread": 0.32,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0026
+        }
+      ]
+    },
+    {
+      "name": "spark_3",
+      "count": 2,
+      "life": 8,
+      "color": [
+        1,
+        0.41,
+        0.13,
+        0.92
+      ],
+      "size": 0.0031,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.9,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_3",
+      "on": "exhaust",
+      "inherit_velocity": -0.21,
+      "speed": 0.007,
+      "speed_spread": 0.7
+    },
+    {
+      "name": "burst_3",
+      "count": 31,
+      "life": 12,
+      "color": [
+        1,
+        0.47,
+        0.095,
+        0.85
+      ],
+      "size": 0.039,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "temperature": 2330,
+            "emission": 1.31,
+            "turbulence": 1.56
+          }
+        }
+      ],
+      "source": "round_3",
+      "on": "death",
+      "shape": "sphere",
+      "speed": 0.023,
+      "speed_spread": 0.71,
+      "drag": 0.1,
+      "life_spread": 0.43
+    },
+    {
+      "name": "fragments_3",
+      "count": 66,
+      "life": 18,
+      "color": [
+        1,
+        0.25,
+        0.041,
+        0.93
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.84,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.61,
+          "fade_out": 0.81,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_3",
+      "on": "death",
+      "trail": 3,
+      "gravity": [
+        0,
+        -0.0018,
+        0
+      ],
+      "shape": "sphere",
+      "speed": 0.033,
+      "speed_spread": 0.62,
+      "drag": 0.091,
+      "size_spread": 0.6,
+      "life_spread": 0.53
+    },
+    {
+      "name": "launch_3",
+      "count": 12,
+      "life": 21,
+      "color": [
+        0.38,
+        0.32,
+        0.24,
+        0.45
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 1.0,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 15,
+      "shape": "hemisphere",
+      "speed": 0.019,
+      "speed_spread": 0.63,
+      "life_spread": 0.32,
+      "drag": 0.043,
+      "position": [
+        -0.34199999999999997,
+        -0.31,
+        0.348
+      ]
+    },
+    {
+      "name": "round_4",
+      "count": 1,
+      "life": 34,
+      "color": [
+        0.78,
+        0.73,
+        0.62,
+        1
+      ],
+      "size": 0.066,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.29,
+            "roughness": 0.43
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.114,
+          "taper": 1.9,
+          "end_width": 0.18,
+          "fade_out": 0.12,
+          "material": {
+            "emission": 0.65,
+            "glow": 0.49,
+            "blend": "add",
+            "tint": [
+              1,
+              0.42,
+              0.087,
+              1
+            ]
+          }
+        }
+      ],
+      "start": 19,
+      "trail": 8,
+      "velocity": [
+        0.029,
+        0.049,
+        -0.023
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "velocity.y",
+          "value": "0.046-0.00173*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.x",
+          "value": "0.022+0.00047*age"
+        },
+        {
+          "op": "set",
+          "target": "velocity.z",
+          "value": "-0.007-0.0005*age"
+        },
+        {
+          "op": "emit",
+          "event": "exhaust",
+          "when": "age<32"
+        }
+      ],
+      "position": [
+        -0.28600000000000003,
+        -0.32,
+        0.41400000000000003
+      ]
+    },
+    {
+      "name": "wake_4",
+      "count": 2,
+      "life": 35,
+      "color": [
+        0.43,
+        0.47,
+        0.53,
+        0.56
+      ],
+      "size": 0.022,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 7,
+          "density": 2.5,
+          "fade_out": 0.84,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.41,
+            "frequency": 2.04,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "source": "round_4",
+      "on": "exhaust",
+      "velocity": [
+        -0.002,
+        0.0011,
+        0
+      ],
+      "jitter": 0.0012,
+      "turbulence": 0.00028,
+      "drag": 0.028,
+      "life_spread": 0.32,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0026
+        }
+      ]
+    },
+    {
+      "name": "spark_4",
+      "count": 2,
+      "life": 8,
+      "color": [
+        1,
+        0.41,
+        0.13,
+        0.92
+      ],
+      "size": 0.0031,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.9,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_4",
+      "on": "exhaust",
+      "inherit_velocity": -0.21,
+      "speed": 0.007,
+      "speed_spread": 0.7
+    },
+    {
+      "name": "burst_4",
+      "count": 31,
+      "life": 12,
+      "color": [
+        1,
+        0.47,
+        0.095,
+        0.85
+      ],
+      "size": 0.039,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "temperature": 2330,
+            "emission": 1.31,
+            "turbulence": 1.56
+          }
+        }
+      ],
+      "source": "round_4",
+      "on": "death",
+      "shape": "sphere",
+      "speed": 0.023,
+      "speed_spread": 0.71,
+      "drag": 0.1,
+      "life_spread": 0.43
+    },
+    {
+      "name": "fragments_4",
+      "count": 66,
+      "life": 18,
+      "color": [
+        1,
+        0.25,
+        0.041,
+        0.93
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.84,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.61,
+          "fade_out": 0.81,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "source": "round_4",
+      "on": "death",
+      "trail": 3,
+      "gravity": [
+        0,
+        -0.0018,
+        0
+      ],
+      "shape": "sphere",
+      "speed": 0.033,
+      "speed_spread": 0.62,
+      "drag": 0.091,
+      "size_spread": 0.6,
+      "life_spread": 0.53
+    },
+    {
+      "name": "launch_4",
+      "count": 12,
+      "life": 21,
+      "color": [
+        0.38,
+        0.32,
+        0.24,
+        0.45
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 1.0,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 19,
+      "shape": "hemisphere",
+      "speed": 0.019,
+      "speed_spread": 0.63,
+      "life_spread": 0.32,
+      "drag": 0.043,
+      "position": [
+        -0.28600000000000003,
+        -0.31,
+        0.41400000000000003
+      ]
+    }
+  ]
+}

@@ -34,7 +34,7 @@ pub enum Reply {
     Card(usize, ColorImage),
     Frame(u64, usize, ColorImage, bool),
     Progress(usize, usize),
-    Done(Result<bool, String>),
+    Done(Result<(bool,String), String>),
     Error(String),
     GridError(u64, String),
     PreviewError(u64, String),
@@ -327,13 +327,14 @@ impl Worker {
                             if result.is_err() {
                                 drop(engine.take());
                             }
-                            send(Reply::Done(result.map(|()| false)));
+                            send(Reply::Done(result.map(|()| (false,String::new()))));
                         }
                         Job::Export(p, render, path) => {
                             let tick = |i, n| {
                                 send(Reply::Progress(i, n));
                                 !cancel.load(Relaxed)
                             };
+                            let observation=output::audit::Observe::begin();
                             let result = guarded(|| match render {
                                 Render::Image(fmt) => output::render(gpu, &p, &path, fmt, tick),
                                 Render::Sprite(settings) => crate::control::shp::render(
@@ -349,7 +350,7 @@ impl Worker {
                             if result.is_err() && !cancel.load(Relaxed) {
                                 drop(engine.take());
                             }
-                            send(Reply::Done(result));
+                            send(Reply::Done(result.map(|clip|(clip,observation.report().message()))));
                         }
                     }
                 }

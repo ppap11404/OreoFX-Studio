@@ -1,0 +1,328 @@
+{
+  "colliders": [
+    {
+      "shape": "water",
+      "center": [
+        0,
+        -0.34,
+        0
+      ],
+      "material": 6
+    }
+  ],
+  "emitters": [
+    {
+      "name": "blast_heat",
+      "count": 21,
+      "life": 8,
+      "color": [
+        1,
+        0.454,
+        0.156,
+        0.82
+      ],
+      "size": 0.074,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 12,
+          "fade_out": 0.87,
+          "material": {
+            "emission": 0.54,
+            "temperature": 2450,
+            "turbulence": 2,
+            "frequency": 1.85
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 2.1,
+          "fade_out": 0.92,
+          "material": {
+            "emission": 0.19
+          }
+        }
+      ],
+      "start": 1,
+      "duration": 2,
+      "life_spread": 0.5,
+      "shape": "hemisphere",
+      "radius": 0.061,
+      "speed": 0.025,
+      "speed_spread": 0.47,
+      "position": [
+        0,
+        -0.29,
+        0
+      ]
+    },
+    {
+      "name": "steam_front",
+      "count": 29,
+      "life": 44,
+      "color": [
+        0.58,
+        0.67,
+        0.75,
+        0.43
+      ],
+      "size": 0.072,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 10,
+          "density": 1.83,
+          "fade_out": 0.8,
+          "fade_in": 0.2,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 2.4,
+            "frequency": 2.4,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 4,
+      "duration": 10,
+      "life_spread": 0.3,
+      "shape": "hemisphere",
+      "speed": 0.024,
+      "speed_spread": 0.72,
+      "velocity": [
+        0.003,
+        0.013,
+        0
+      ],
+      "drag": 0.063,
+      "turbulence": 0.0014,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.002
+        }
+      ],
+      "position": [
+        0,
+        -0.25,
+        0
+      ]
+    },
+    {
+      "name": "spray_glitter",
+      "count": 181,
+      "life": 44,
+      "color": [
+        0.52,
+        0.79,
+        0.91,
+        0.7
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.33,
+          "stretch": 0.21,
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "rim": 0.35,
+            "emission": 0.13,
+            "softness": 0.27
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.31,
+          "fade_out": 0.56,
+          "material": {
+            "emission": 0.053
+          }
+        }
+      ],
+      "start": 2,
+      "duration": 9,
+      "trail": 2,
+      "shape": "hemisphere",
+      "speed": 0.042,
+      "speed_spread": 0.72,
+      "gravity": [
+        0,
+        -0.0031,
+        0
+      ],
+      "velocity": [
+        0,
+        0.022,
+        0
+      ],
+      "drag": 0.015,
+      "size_spread": 0.67,
+      "collide": true,
+      "collision": [
+        {
+          "op": "kill"
+        }
+      ],
+      "position": [
+        0,
+        -0.26,
+        0
+      ]
+    },
+    {
+      "name": "spray_secondary",
+      "count": 3,
+      "life": 9,
+      "color": [
+        0.64,
+        0.86,
+        1,
+        0.62
+      ],
+      "size": 0.0043,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.72,
+          "align": true,
+          "stretch": 0.41,
+          "material": {
+            "softness": 0.31,
+            "emission": 0.19
+          }
+        }
+      ],
+      "on": "water",
+      "source": "spray_glitter",
+      "shape": "hemisphere",
+      "speed": 0.014,
+      "speed_spread": 0.61,
+      "gravity": [
+        0,
+        -0.0032,
+        0
+      ]
+    },
+    {
+      "name": "wave_outer",
+      "count": 114,
+      "life": 17,
+      "color": [
+        0.51,
+        0.69,
+        0.84,
+        0.38
+      ],
+      "size": 0.025,
+      "renderers": [
+        {
+          "kind": "volume",
+          "aspect": [
+            1.28,
+            0.84
+          ],
+          "steps": 6,
+          "density": 1.46,
+          "fade_out": 0.95,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.86,
+            "frequency": 1.4,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ],
+            "octaves": 2
+          }
+        }
+      ],
+      "start": 2,
+      "shape": "ring",
+      "radius": 0.05,
+      "spread": 1.5,
+      "speed": 0.041,
+      "speed_spread": 0.035,
+      "velocity": [
+        0,
+        0.0032,
+        0
+      ],
+      "drag": 0.057,
+      "turbulence": 0.0008,
+      "life_spread": 0.12,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.004166666666666667
+        }
+      ],
+      "position": [
+        0,
+        -0.34,
+        0
+      ]
+    },
+    {
+      "name": "blast_embers",
+      "count": 24,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.0033,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 2,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.029,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        0,
+        -0.23,
+        0
+      ]
+    }
+  ]
+}

@@ -207,13 +207,25 @@ fn summarize(plan: &Plan, receipts: &[Receipt]) -> Value {
         .collect::<Vec<_>>();
     let mut files = json!({"project":format!("{}.json",plan.name)});
     let mut reports = json!({});
-    let mut valid = todo.is_empty();
     for r in receipts {
         files[&r.stage] = json!(r.artifact);
         reports[&r.stage] = r.summary.clone();
-        valid &= r.summary["valid"] != false;
     }
-    json!({"schema":SCHEMA,"revision":plan.revision,"files":files,"stages":reports,"pending":todo,"complete":todo.is_empty(),"valid":valid})
+    // Only the newest receipt for each stage is authoritative after a resume.
+    // Decoding can exactly match the project even if its simulation ran out
+    // of particles. Do not send a degraded result straight into the game.
+    let latest = reports.as_object().unwrap();
+    let valid = todo.is_empty() && latest.values().all(|s| s["valid"] != false);
+    let degraded = latest.values().any(|s| s["render_audit"]["degraded"] == true);
+    let next = if !todo.is_empty() {
+        "effect_resume"
+    } else if valid && !degraded {
+        "effect_game_test"
+    } else {
+        "effect_revision"
+    };
+    json!({"schema":SCHEMA,"revision":plan.revision,"files":files,"stages":reports,
+        "pending":todo,"complete":todo.is_empty(),"valid":valid,"degraded":degraded,"next":next})
 }
 pub(super) fn status(h: &Host, a: &Value) -> Res<Response> {
     let dir = storage::directory(h, a["path"].as_str().ok_or("Expected folder")?, false)?;
@@ -231,17 +243,10 @@ pub(super) fn status(h: &Host, a: &Value) -> Res<Response> {
     let mut out = summarize(&plan, &r);
     out["verified_hashes"] = json!(verified);
     out["path"] = a["path"].clone();
-    out["next"] = json!(if out["complete"] == false {
-        "effect_resume"
-    } else if out["valid"] == true {
-        "effect_game_test"
-    } else {
-        "effect_revision"
-    });
     reply(out)
 }
 fn info(a: &Value) -> Res<Response> {
-    let current = (4u32, 0u32);
+    let current = (5u32, 0u32);
     if let Some(s) = a["min_interface"].as_str() {
         let (x, y) = s.split_once('.').unwrap_or((s, "0"));
         if (
@@ -255,9 +260,13 @@ fn info(a: &Value) -> Res<Response> {
         }
     }
     reply(
-        json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"4.0",
-        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts"],
+        json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.0",
+        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts","programmable_simulation","particle_events","gpu_particles","field_channels","materials","fracture","scene_objects","weapon_pipeline"],
         "families":["splash","underwater","jet","explosion","smoke","vapor","muzzle","electric","chrono"],
+        "weapon_families":super::v10::TEMPLATES,
+        "system_examples":crate::gallery::ITEMS.iter().filter(|e|e.id.starts_with("Ten")).map(|e|json!({"example":e.id,"title":e.title,"frame":e.focus})).collect::<Vec<_>>(),
+        "renderers":["sprite","mesh","ribbon","beam","light","volume","decal","distortion"],
+        "simulation_workflow":["project_create example or weapon_create family","simulation_graph_get vocabulary=true","module_compile","simulation_patch dry_run=true","simulation_patch","particle_inspect / event_trace / field_probe","simulation_validate","render_passes / preview_sheet","sprite_optimize","weapon_inspect","weapon_export or render_animation","render_status","export_validate"],
         "limits":{"frames":project::MAX_FRAMES,"grids":project::GRIDS,"directions":[1,8,16,32],"drops":[128,48000],"surface_grid":[64,384],"liquid_substeps":[1,5]},
         "liquid_parameters":crate::liquid::CONTROLS,
         "read_first":["session_info","project_get","parameter_list"],
@@ -466,6 +475,7 @@ fn run(h: &Host, dir: PathBuf, plan: &Plan, p: &Project) -> Res<Value> {
         };
         let (path, summary) = match stage {
             "render" => {
+                let observation=output::audit::Observe::begin();
                 let mut spool = Cache::new(h, &dir, 0, &plan_hash, plan.checkpoint)?;
                 let mut slot = h.0.gpu.request()?;
                 let gpu = graphics::gpu(&h.0.gpu, &mut slot, p)?;
@@ -491,10 +501,11 @@ fn run(h: &Host, dir: PathBuf, plan: &Plan, p: &Project) -> Res<Value> {
                 new_render = true;
                 (
                     path,
-                    json!({"clipped":clipped,"views":p.scene.faces,"frames":p.last+1-p.first,"grid":p.grid,"reused_frames":total_reused}),
+                    json!({"clipped":clipped,"views":p.scene.faces,"frames":p.last+1-p.first,"grid":p.grid,"reused_frames":total_reused,"render_audit":observation.report()}),
                 )
             }
             "shp" => {
+                let observation=output::audit::Observe::begin();
                 let path = artifact(&dir, "Indexed", "");
                 let mut slot = h.0.gpu.request()?;
                 let gpu = graphics::gpu(&h.0.gpu, &mut slot, p)?;
@@ -503,7 +514,7 @@ fn run(h: &Host, dir: PathBuf, plan: &Plan, p: &Project) -> Res<Value> {
                 new_shp = true;
                 (
                     path,
-                    json!({"clipped":clipped,"half":plan.half,"diffusion":plan.diffusion,"custom_palette":true}),
+                    json!({"clipped":clipped,"half":plan.half,"diffusion":plan.diffusion,"custom_palette":true,"render_audit":observation.report()}),
                 )
             }
             "validate" | "palette_check" => {
@@ -576,4 +587,48 @@ fn run(h: &Host, dir: PathBuf, plan: &Plan, p: &Project) -> Res<Value> {
     r["reused_frames"] = json!(total_reused);
     r["stage"] = json!("finished");
     Ok(r)
+}
+
+#[test]
+fn delivery_checks_the_latest_render_and_palette_audits_separately_from_decoding() {
+    let plan = Plan {
+        schema: SCHEMA.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        revision: "test".into(),
+        name: "clip".into(),
+        format: "apng".into(),
+        checkpoint: true,
+        compare: true,
+        expect_fade: false,
+        shp: true,
+        half: true,
+        diffusion: 30,
+        scene: None,
+    };
+    let receipt = |stage: &str, summary: Value| Receipt {
+        stage: stage.into(), plan: "test".into(), artifact: stage.into(),
+        digest: "test".into(), summary, stamp: 0,
+    };
+    let draw = |stage, degraded: bool| receipt(stage, json!({"render_audit":{"degraded":degraded}}));
+    let mut all = vec![
+        draw("render", true),
+        receipt("validate", json!({"valid":true})),
+        draw("shp", false),
+    ];
+    assert_eq!(summarize(&plan, &all)["next"], "effect_resume");
+    all.push(receipt("palette_check", json!({"valid":true})));
+    let report = summarize(&plan, &all);
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["degraded"], true);
+    assert_eq!(report["next"], "effect_revision");
+    all.push(draw("render", false));
+    assert_eq!(summarize(&plan, &all)["next"], "effect_game_test");
+    all.push(draw("shp", true));
+    assert_eq!(summarize(&plan, &all)["next"], "effect_revision");
+    all.push(draw("shp", false));
+    all.push(receipt("validate", json!({"valid":false})));
+    let report = summarize(&plan, &all);
+    assert_eq!(report["degraded"], false);
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["next"], "effect_revision");
 }

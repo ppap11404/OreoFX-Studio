@@ -56,6 +56,194 @@ mod tests {
         p.fluid.advanced = true;
         p
     }
+    #[test]
+    #[ignore = "GPU"]
+    fn high_order_crown_has_its_own_gas_history_and_phase() -> Result<(), String> {
+        let gpu = Gpu::new(128)?;
+        let mut p: Project =
+            serde_json::from_str(include_str!("../../examples/Crown61.json")).unwrap();
+        p.grid = 128;
+        assert!(!p.solver());
+        let original = gpu.frame(&p, 13, 192)?;
+        let mut q = p.clone();
+        q.fluid.profile("cinematic")?;
+        assert!(q.solver());
+        let result = gpu.frame(&q, 13, 192)?;
+        assert!(original.iter().zip(&result).filter(|(a, b)| a != b).count() > 250);
+        let probe = |scene: &Project| {
+            gpu.sample_gas(
+                scene,
+                13,
+                &[
+                    glam::Vec3::new(0., -0.15, 0.),
+                    glam::Vec3::new(0.27, 0.10, 0.),
+                ],
+                &mut || true,
+            )
+        };
+        let data = probe(&q)?;
+        assert!(data.iter().any(|a| a[4] > 0.05));
+        let mut different = q.clone();
+        different.shading.mushroom = false;
+        assert!(!q.same_simulation(&different));
+        assert_ne!(probe(&different)?, data);
+        different = q.clone();
+        different.resize(81);
+        assert!(!q.same_simulation(&different));
+        assert_ne!(probe(&different)?, data);
+        different = q.clone();
+        different.shading.mist_tail = 12;
+        assert!(!q.same_simulation(&different));
+        assert_ne!(probe(&different)?, data);
+        assert!(gpu.frame(&p, 13, 192)? == original);
+        assert!(gpu.frame(&q, 13, 192)? == result);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn v10_adaptive_front_seek_and_relight() -> Result<(), String> {
+        use glam::Vec3;
+        let gpu = Gpu::new(128)?;
+        let mut p = plume();
+        p.fluid.profile("burst")?;
+        let ref0 = gpu.frame(&p, 17, 192)?;
+        let (at, bricks) = gpu.active_front.get().ok_or("No combustion counters")?;
+        assert_eq!(at, 17);
+        assert!(bricks > 0 && bricks < (p.grid / 4).pow(3));
+        println!(
+            "F17 combustion {bricks} / {} active bricks",
+            (p.grid / 4).pow(3)
+        );
+        let points = [Vec3::new(0., -0.36, 0.), Vec3::new(0.1, -0.21, 0.04)];
+        let first = gpu.sample_gas(&p, 11, &points, &mut || true)?;
+        assert!(first.iter().any(|row| row[4] > 0.));
+        assert!(first.iter().flatten().all(|x| x.is_finite()));
+        assert_eq!(gpu.frame(&p, 17, 192)?, ref0);
+        assert_eq!(gpu.sample_gas(&p, 11, &points, &mut || true)?, first);
+        let mut q = p.clone();
+        q.fluid.phase = -0.4;
+        q.fluid.scatter_passes = 4;
+        q.fluid.grain = 1.6;
+        q.fluid.volume_blur = 1.25;
+        assert!(p.same_simulation(&q));
+        assert_ne!(gpu.frame(&q, 17, 192)?, ref0);
+        assert_eq!(gpu.frame(&p, 17, 192)?, ref0);
+        let gas = gpu.snapshot(&p, 13, || true)?;
+        for changed in 0..4 {
+            let mut q = p.clone();
+            match changed {
+                0 => q.fluid.adaptive_steps = 1,
+                1 => q.fluid.front = 0.,
+                2 => q.fluid.micro_roll = 0.,
+                _ => q.fluid.material = crate::fluid::Fuel::Oil,
+            }
+            assert!(!p.same_simulation(&q));
+            assert!(
+                gas.packed != gpu.snapshot(&q, 13, || true)?.packed,
+                "Unresponsive gas setting {changed}"
+            );
+        }
+        assert!(gpu.sample_gas(&p, 9, &points, &mut || false).is_err());
+        Ok(())
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn v10_exchange_sparse_overflow_and_determinism() -> Result<(), String> {
+        use crate::field::{Channels, GridChannel, GridKey, Injection};
+        use glam::Vec3;
+        use std::collections::BTreeMap;
+        let gpu = Gpu::new(128)?;
+        let mut p = plume();
+        p.fluid.profile("cinematic")?;
+        p.fluid.jets_only = true;
+        let sample = |p: &Project| {
+            gpu.sample_gas(p, 0, &[Vec3::ZERO], &mut || true)
+                .map(|v| v[0])
+        };
+        assert_eq!(sample(&p)?[4], 0.);
+        let mut fields = BTreeMap::new();
+        for (name, target, gain) in [
+            ("density", Injection::Density, 0.14),
+            ("temperature", Injection::Temperature, 0.42),
+            ("fuel", Injection::Fuel, 0.17),
+        ] {
+            fields.insert(
+                name.into(),
+                GridChannel {
+                    grid: 8,
+                    components: 1,
+                    source: "test".into(),
+                    stamp: None,
+                    injection: target,
+                    gain,
+                    hold: true,
+                    keys: vec![GridKey::new(0, &vec![1.; 8 * 8 * 8])?],
+                },
+            );
+        }
+        p.channels = Some(std::sync::Arc::new(Channels::new(fields)?));
+        let live = sample(&p)?;
+        assert!((live[4] - 0.14).abs() < 0.001 && (live[5] - 0.42).abs() < 0.001);
+        let first = gpu.frame(&p, 0, 128)?;
+        let active = gpu.active_bricks.get();
+        let refined = gpu.selected_bricks.get();
+        let cap = super::super::cache::budget::fine_cap(128);
+        assert!(active > cap && (cap / 2..=cap).contains(&refined));
+        println!("Dense test selected {refined} / {active}, atlas capacity {cap}");
+        gpu.clear_cache();
+        assert_eq!(first, gpu.frame(&p, 0, 128)?);
+        assert_eq!(gpu.selected_bricks.get(), refined);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "GPU"]
+    fn v10_water_exchange_tracks_source_changes() -> Result<(), String> {
+        use crate::liquid::{self, coupling::Exchange};
+        let gpu = Gpu::new(128)?;
+        let mut p = liquid::project("splash", 5501)?;
+        p.resize(18);
+        p.stack.base.enabled = true;
+        p.shading.show_smoke = true;
+        p.shading.show_fire = true;
+        p.fluid.profile("burst")?;
+        for grid in [20, 40] {
+            let options = Exchange {
+                auto: true,
+                grid,
+                ..Default::default()
+            };
+            let info = gpu.exchange(&mut p, options, &mut || true)?;
+            assert_eq!(info["grid"], grid);
+            assert_eq!(info["stale"], false);
+            assert!(info["hot_cells"].as_u64().unwrap() > 0);
+            assert!(info["evaporated_volume"].as_f64().unwrap() > 0.);
+            assert!(gpu.current_exchange(&p, &mut || true)?.is_none());
+            assert!(gpu.current_exchange(&p, &mut || true)?.is_none());
+            let camera = p.clone();
+            let mut wider = p.clone();
+            wider.spread += 0.1;
+            assert!(p.exchange.as_ref().unwrap().stale(&wider));
+            p.stack.base.enabled = false;
+            assert_eq!(p.exchange.as_ref().unwrap().info(&p)["suspended"], true);
+            let muted = gpu.current_exchange(&p, &mut || true)?.unwrap();
+            assert!(muted.exchange.is_none());
+            p.stack.base.enabled = true;
+            p.yaw += 90.;
+            assert!(!p.exchange.as_ref().unwrap().stale(&p));
+            p.fluid.heat *= 0.9;
+            assert!(p.exchange.as_ref().unwrap().stale(&p));
+            let refreshed = gpu.current_exchange(&p, &mut || true)?.unwrap();
+            let link = refreshed.exchange.as_ref().unwrap();
+            assert!(!link.stale(&refreshed));
+            assert_ne!(link.driver, camera.exchange.as_ref().unwrap().driver);
+            let second = gpu.current_exchange(&p, &mut || true)?.unwrap();
+            assert!(std::sync::Arc::ptr_eq(
+                link,
+                second.exchange.as_ref().unwrap()
+            ));
+        }
+        Ok(())
+    }
 
     #[test]
     fn high_grid_preflight() {

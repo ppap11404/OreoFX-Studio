@@ -6,12 +6,13 @@ pub struct Surface {
     pub light: Light,
     pub(super) z: Vec<f32>,
     pub(super) rgba: Vec<[u8; 4]>,
-}
-#[derive(Clone, Copy)]
-pub struct Vertex {
-    pub p: Vec3,
-    pub color: Vec3,
-    pub uv: Vec2,
+    pub(super) pass: Option<model::Mode>,
+    pub(super) object_id: u32,
+    pub(super) phase: Option<phase::Sample>,
+    pub(super) ids: Vec<u32>,
+    /// Camera-space surface normal (Y up, +Z toward the eye). A zero
+    /// vector excludes emissive and unlit surfaces from light receivers.
+    pub(super) receivers: Vec<[i8; 3]>,
 }
 pub(super) fn pack(c: Vec3, a: f32) -> [u8; 4] {
     let c = (c.clamp(Vec3::ZERO, Vec3::ONE) * 255. + Vec3::splat(0.5)).as_uvec3();
@@ -34,6 +35,99 @@ impl Surface {
             light,
             z: vec![-f32::MAX; count],
             rgba: vec![[0; 4]; count],
+            pass: None,
+            object_id: 0,
+            phase: None,
+            ids: vec![],
+            receivers: vec![],
+        }
+    }
+    pub(super) fn write_depth(&mut self, i: usize, depth: f32) {
+        self.z[i] = depth;
+        if let Some(id) = self.ids.get_mut(i) {
+            *id = self.object_id;
+        }
+    }
+    pub(super) fn write_normal(&mut self, i: usize, normal: Vec3) {
+        if let Some(packed) = self.receivers.get_mut(i) {
+            *packed = (self.cam.screen * normal * 127.)
+                .to_array()
+                .map(|x| x.round() as i8);
+        }
+    }
+    pub(super) fn receiver(&self, i: usize) -> Vec3 {
+        self.receivers
+            .get(i)
+            .map_or(Vec3::ZERO, |v| Vec3::from(v.map(f32::from)) / 127.)
+    }
+    /// Screen-space contact shadows. Measure the horizon along eight
+    /// azimuths in orthographic camera space. Keep one horizon per ray to
+    /// avoid counting the same foreground occluder at every sample radius.
+    pub(super) fn ambient_contact(&mut self, diagnostic: bool) {
+        let w = self.cam.width;
+        let radius = (w as f32 * self.cam.zoom * 0.055).clamp(3., 160.);
+        let reach2 = radius * radius;
+        let taps = [
+            (1., 0.),
+            (0.707, 0.707),
+            (0., 1.),
+            (-0.707, 0.707),
+            (-1., 0.),
+            (-0.707, -0.707),
+            (0., -1.),
+            (0.707, -0.707),
+        ]
+        .map(|(dx, dy)| {
+            [0.16, 0.51].map(|frac| {
+                let r = (radius * frac).max(1.);
+                ((dx * r).round() as i32, (dy * r).round() as i32)
+            })
+        });
+        for i in 0..self.z.len() {
+            let z = self.z[i];
+            if z == -f32::MAX || self.rgba[i][3] < 128 {
+                if diagnostic {
+                    self.rgba[i] = [0; 4];
+                }
+                continue;
+            }
+            let n = self.receiver(i);
+            let mut sum = 0.;
+            if n != Vec3::ZERO {
+                let px = (i % w) as i32;
+                let py = (i / w) as i32;
+                for ray in &taps {
+                    let mut horizon = 0.0_f32;
+                    for &(dx, dy) in ray {
+                        let x = (px + dx) as usize;
+                        let y = (py + dy) as usize;
+                        if x >= w || y >= w {
+                            continue;
+                        }
+                        let j = y * w + x;
+                        let dz = self.z[j] - z;
+                        if dz.abs() >= radius || self.rgba[j][3] < 128 {
+                            continue;
+                        }
+                        let v = Vec3::new(dx as f32, -(dy as f32), dz);
+                        let d2 = v.length_squared();
+                        if d2 < reach2 {
+                            let visibility = n.dot(v) / d2.sqrt() - 0.085;
+                            horizon = horizon.max(visibility * (1. - d2 / reach2));
+                        }
+                    }
+                    sum += horizon;
+                }
+            }
+            let occlusion = (sum * (1.64 / 8.)).min(0.84);
+            if diagnostic {
+                self.rgba[i] = pack(Vec3::splat(1. - occlusion), 1.);
+            } else if occlusion > 0. {
+                let gain = 1. - self.light.occlusion * occlusion;
+                for channel in &mut self.rgba[i][..3] {
+                    *channel = (*channel as f32 * gain + 0.5) as u8;
+                }
+            }
         }
     }
     pub fn spot(&mut self, center: Vec3, radius: f32, color: Vec3, smooth: bool) {
@@ -55,53 +149,10 @@ impl Surface {
                         0.
                     };
                 if z > self.z[i] {
-                    self.z[i] = z;
+                    self.write_depth(i, z);
+                    self.write_normal(i, Vec3::ZERO);
                     self.rgba[i] = pack(color, 1.)
                 }
-            }
-        }
-    }
-    pub fn triangle(&mut self, v: [Vertex; 3], tex: Option<&image::RgbaImage>) {
-        let [a, b, c] = v;
-        let n = self.cam.width;
-        let low = a.p.min(b.p).min(c.p).floor().max(Vec3::ZERO);
-        let high = a.p.max(b.p).max(c.p).ceil().min(Vec3::splat(n as f32));
-        let ab = (b.p - a.p).truncate();
-        let ac = (c.p - a.p).truncate();
-        let det = ab.perp_dot(ac);
-        if det.abs() < 1e-7_f32 || !det.is_finite() {
-            return;
-        }
-        for y in low.y as usize..high.y as usize {
-            for x in low.x as usize..high.x as usize {
-                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a.p.truncate();
-                let u = q.perp_dot(ac) / det;
-                let t = ab.perp_dot(q) / det;
-                let s = 1. - u - t;
-                if u < -1e-5 || t < -1e-5 || s < -1e-5 {
-                    continue;
-                }
-                let z = a.p.z * s + b.p.z * u + c.p.z * t;
-                let i = x + n * y;
-                if z <= self.z[i] {
-                    continue;
-                }
-                let mut rgb = a.color * s + b.color * u + c.color * t;
-                if let Some(tex) = tex {
-                    let uv = a.uv * s + b.uv * u + c.uv * t;
-                    let w = tex.width();
-                    let h = tex.height();
-                    let pix = tex.get_pixel(
-                        ((uv.x.rem_euclid(1.) * w as f32) as u32).min(w - 1),
-                        ((uv.y.rem_euclid(1.) * h as f32) as u32).min(h - 1),
-                    );
-                    if pix[3] < 96 {
-                        continue;
-                    }
-                    rgb *= Vec3::new(pix[0] as f32, pix[1] as f32, pix[2] as f32) / 255.;
-                }
-                self.z[i] = z;
-                self.rgba[i] = pack(rgb, 1.);
             }
         }
     }
@@ -115,23 +166,6 @@ impl Surface {
         let mut tip = a;
         tip.z += self.cam.width as f32 * 1.1;
         self.spot(tip, r * 1.9, Vec3::new(1., 0.63, 0.24), true)
-    }
-    pub fn shadow(&mut self, world: Vec3, floor: f32, r: f32) {
-        let light = self.light.sun();
-        let dir = light / light.y.max(0.22);
-        let p = self.cam.project(world - dir * (world.y - floor).max(0.));
-        let n = self.cam.width as i32;
-        let r = r.clamp(0.75, 0.05 * n as f32);
-        for y in ((p.y - r) as i32).max(0)..((p.y + r + 1.) as i32).min(n) {
-            for x in ((p.x - r) as i32).max(0)..((p.x + r + 1.) as i32).min(n) {
-                let k = (y * n + x) as usize;
-                let d = ((x as f32 - p.x).powi(2) + (y as f32 - p.y).powi(2)) / (r * r);
-                let a = (104. * (1. - d)) as u8;
-                if a > self.rgba[k][3] {
-                    self.rgba[k] = [12, 18, 28, a]
-                }
-            }
-        }
     }
     pub fn finish(
         self,

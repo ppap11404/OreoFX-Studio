@@ -1,0 +1,29 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "mag_locked": false,
+    "mag_delta": [0,0,0]
+  },
+  "parameters": {
+    "mag_center": [0,-0.24,0,0.45],
+    "mag_tuning": [0.088,0.31,0.021,0.055]
+  },
+  "modules": {
+    "magnetic_capture": [
+      {"op": "set","target": "mag_delta","value": "system.mag_center.xyz - position"},
+      {"op": "call","module": "magnetic_release","when": "mag_locked && length(mag_delta) > max(system.mag_tuning.z,system.mag_tuning.w)"},
+      {"op": "emit","event": "mag_capture","when": "!mag_locked && length(mag_delta) <= system.mag_tuning.z"},
+      {"op": "set","target": "mag_locked","value": true,"when": "length(mag_delta) <= system.mag_tuning.z"},
+      {"op": "set","target": "velocity","value": "mix(velocity,velocity*(1-saturate(system.mag_tuning.y))+mag_delta*system.mag_tuning.x,1-smoothstep(system.mag_center.w*0.7,system.mag_center.w,length(mag_delta)))","when": "!mag_locked && system.mag_center.w > 0"},
+      {"op": "call","module": "magnetic_hold"}
+    ],
+    "magnetic_hold": [
+      {"op": "set","target": "position","value": "system.mag_center.xyz","when": "mag_locked"},
+      {"op": "set","target": "velocity","value": 0,"when": "mag_locked"}
+    ],
+    "magnetic_release": [
+      {"op": "emit","event": "mag_release","when": "mag_locked"},
+      {"op": "set","target": "mag_locked","value": false}
+    ]
+  }
+}

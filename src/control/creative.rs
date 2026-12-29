@@ -73,7 +73,7 @@ fn info() -> Value {
             "stage":"layer?, index (2 or 3), frame, gain?, scale?, enabled?. Use 3 <= second < third <= frames-2.",
             "motion":"layer?, from?, to?, step?, ease?, position?, rotation?, scale?, gain?, opacity?, tint?. Bake strip-local pose channels, preserving unrelated keys.",
             "curve":"layer?, parameter, percent, from?, to?, step?, ease?. Replace a source-time effect/particle track. 100 neutral, 0..1000.",
-            "field":"as?, layer? (existing jet; omitted creates a jet), strip?, values?, density? and/or velocity?:[x,y,z], from?, to?, step?. Bakes a local 7³ lattice. Default single key F0. Density 0..8, velocity is local acceleration, each axis -0.25..0.25."
+            "field":"as?, layer? (existing jet; omitted creates a jet), strip?, values?, density? and/or velocity?:[x,y,z], grid?, from?, to?, step?. Bakes a local lattice with grid 7..33 (default 7), up to 524288 cells per field. Default single key F0. Density 0..8, velocity is local acceleration, each axis -0.25..0.25."
         },
         "layer_kinds":crate::layers::KINDS,
         "expressions":{

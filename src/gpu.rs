@@ -4,6 +4,7 @@ pub(crate) mod cache;
 mod compose;
 mod exchange;
 mod solver;
+mod probe;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -20,7 +21,7 @@ enum Mode {
 
 use crate::project::Project;
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::Instant;
 use wgpu::*;
 // Even size preserves the solver's ping-pong parity on wrap.
@@ -117,7 +118,14 @@ impl Pool {
     }
     pub fn acquire(&self) -> std::sync::MutexGuard<'_, Option<Gpu>> {
         match self.inner.lock() {
-            Ok(g) => g,
+            Ok(mut g) => {
+                // A failed readback or a lost device also invalidates child
+                // solvers. Never pass it on to another AI request.
+                if g.as_ref().is_some_and(|gpu| gpu.failed.load(std::sync::atomic::Ordering::Acquire)) {
+                    drop(g.take());
+                }
+                g
+            },
             Err(poisoned) => {
                 // A plugin or renderer may have unwound while borrowing the
                 // shared device. Discard it before allowing the next job.
@@ -142,6 +150,7 @@ impl Pool {
 #[derive(Clone)]
 struct Allocation {
     store: Arc<cache::Store>,
+    failed: Arc<std::sync::atomic::AtomicBool>,
     basis: [u8; 32],
     root: bool,
     pending: usize,
@@ -150,11 +159,12 @@ pub struct Gpu {
     pub name: String,
     pub grid: u32,
     device: Device,
+    failed: Arc<std::sync::atomic::AtomicBool>,
     queue: Queue,
     uniform: Buffer,
     obstacles: Buffer,
     mask: RefCell<crate::mesh::Mask>,
-    mask_key: RefCell<Option<(Vec<crate::mesh::Collider>, usize, u16)>>,
+    mask_key: RefCell<Option<(Vec<crate::mesh::Collider>, usize, u16, Option<[u8;32]>)>>,
     output: Buffer,
     strands: Buffer,
     discharge: Texture,
@@ -165,6 +175,10 @@ pub struct Gpu {
     coarse: Buffer,
     coarse_pass: [Kernel; 2],
     wet: Buffer,
+    probe: probe::Probe,
+    auto_exchange: RefCell<Option<probe::AutoExchange>>,
+    lattice: Buffer,
+    channel_inputs: Buffer,
     field: RefCell<Field>,
     liquids: RefCell<crate::liquid::Pool>,
     children: RefCell<HashMap<u32, Box<Gpu>>>,
@@ -181,10 +195,19 @@ pub struct Gpu {
     fine_page: Buffer,
     fine_work: Buffer,
     launch_fine: Kernel,
+    fine_ranks:Buffer,
+    compact_fine:Kernel,
+    selected_bricks:Cell<u32>,
+    scan_front:[Kernel;2],
+    launch_front:Kernel,
+    resolve_front:[Kernel;2],
+    active_front:Cell<Option<(usize,u32)>>,
     refine: Vec<Kernel>,
     pub(crate) active_bricks: Cell<u32>,
     incident: Kernel,
     diffuse: Kernel,
+    scatter_extra:[Kernel;2],
+    scatter_pair:[Texture;2],
     render: Vec<[Kernel; 2]>,
     blur: Kernel,
     composite: Kernel,
@@ -218,7 +241,8 @@ impl Gpu {
         Self::build(grid, Default::default(), 0)
     }
     pub fn suitable(&self, p: &Project) -> bool {
-        self.grid == p.grid && self.cache.fits(peak_children(p), self.grid)
+        !self.failed.load(std::sync::atomic::Ordering::Acquire)
+            && self.grid == p.grid && self.cache.fits(peak_children(p), self.grid)
     }
     fn build(grid: u32, store: Arc<cache::Store>, pending: usize) -> Result<Self, String> {
         if !GRIDS.contains(&grid) {
@@ -250,6 +274,11 @@ impl Gpu {
             }))
         }
         .map_err(|e| e.to_string())?;
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let on_lost = failed.clone();
+        device.set_device_lost_callback(move |_, _| {
+            on_lost.store(true, std::sync::atomic::Ordering::Release);
+        });
         store.device(&info);
         let basis = cache::Cache::signature(grid, &info);
         Self::create(
@@ -259,6 +288,7 @@ impl Gpu {
             queue,
             Allocation {
                 store,
+                failed,
                 basis,
                 root: true,
                 pending,
@@ -335,6 +365,7 @@ impl Gpu {
                     .replace("// VAPOR_VOLUME", include_str!("vapor.wgsl"))
                     .replace("// PROCEDURAL_VOLUME", include_str!("procedural.wgsl"))
                     .replace("PROC_WORDS", &crate::procedural::WORDS.to_string())
+                    .replace("FLOW_RES", &crate::field::RES.to_string())
                     .replace("GRID_SIZE", &grid.to_string())
                     .replace("STAGE_WORDS", &crate::project::STAGE_WORDS.to_string())
                     .into(),
@@ -357,11 +388,16 @@ impl Gpu {
             BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
         let output = buf(2 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
-        let profiles = buf(4 * MAX, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let profiles = buf(
+            4 * MAX,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+        );
         let wet = buf(
             VELOCITY_BYTES + 16,
             BufferUsages::STORAGE | BufferUsages::COPY_DST,
         );
+        let lattice=buf(crate::procedural::BUFFER_BYTES, BufferUsages::STORAGE|BufferUsages::COPY_DST);
+        let channel_inputs=buf(crate::field::INJECTION_BYTES, BufferUsages::STORAGE|BufferUsages::COPY_DST);
         let coarse = buf(
             VELOCITY_BYTES,
             BufferUsages::STORAGE | BufferUsages::COPY_SRC,
@@ -499,6 +535,7 @@ impl Gpu {
             kernel(
                 "rkPredict",
                 &[
+                    (0,uniform.as_entire_binding()),
                     (20, obstacles.as_entire_binding()),
                     (1, S(&sampler)),
                     (2, T(&vel)),
@@ -531,6 +568,9 @@ impl Gpu {
                     high,
                     &[
                         (28, wet.as_entire_binding()),
+                        (31, lattice.as_entire_binding()),
+                        (32, channel_inputs.as_entire_binding()),
+                        (15,divergence.as_entire_binding()),
                         (20, obstacles.as_entire_binding()),
                         (0, uniform.as_entire_binding()),
                         (1, S(&sampler)),
@@ -590,19 +630,44 @@ impl Gpu {
             )
         });
         let mut snapshots = Vec::new();
+        let probe={
+            let buffer=buf(probe::BYTES,BufferUsages::STORAGE|BufferUsages::COPY_SRC|BufferUsages::COPY_DST);
+            let passes=[0usize,1].map(|i|kernel("probeGas",&[
+                (0,uniform.as_entire_binding()),(1,S(&sampler)),(2,T(&vel)),(3,T(&inks[1-i])),
+                (6,pressures[0].as_entire_binding()),(17,T(&history[1-i])),(33,buffer.as_entire_binding())
+            ]));
+            probe::Probe {samples:buffer,passes}
+        };
         let mut capture = Vec::new();
         let fine_page = buf(
             cache::budget::fine_bytes(grid),
             BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         );
-        let fine_work = buf(12, BufferUsages::STORAGE | BufferUsages::INDIRECT);
+        let fine_work = buf(12, BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_SRC);
+        let fine_ranks=buf((4096+2)*4,BufferUsages::STORAGE|BufferUsages::COPY_DST);
+        let scan_front=[0usize,1].map(|i|kernel("scanFront",&[
+            (3,T(&inks[i])),(17,T(&history[i])),
+            (15,divergence.as_entire_binding()),(29,fine_page.as_entire_binding())
+        ]));
+        let launch_front=kernel("launchFront",&[
+            (29,fine_page.as_entire_binding()),(30,fine_work.as_entire_binding())
+        ]);
+        let resolve_front=[0usize,1].map(|i|kernel("resolveFront",&[
+            (0,uniform.as_entire_binding()),(1,S(&sampler)),(2,T(&vel)),(3,T(&inks[i])),
+            (15,divergence.as_entire_binding()),(17,T(&history[i])),
+            (20,obstacles.as_entire_binding()),(29,fine_page.as_entire_binding())
+        ]));
         let launch_fine = kernel(
             "launchFine",
             &[
                 (29, fine_page.as_entire_binding()),
                 (30, fine_work.as_entire_binding()),
+                (35, fine_ranks.as_entire_binding()),
             ],
         );
+        let compact_fine=kernel("compactFine",&[
+            (29,fine_page.as_entire_binding()),(35,fine_ranks.as_entire_binding())
+        ]);
         let mut refine = Vec::new();
         let mut gather = Vec::new();
         let incident = kernel(
@@ -625,6 +690,10 @@ impl Gpu {
                 (4, T(&irradiance)),
             ],
         );
+        let scatter_extra=[(&irradiance,&rays),(&rays,&irradiance)].map(|(read,write)|kernel(
+            "diffuseFar",&[(0,uniform.as_entire_binding()),(1,S(&sampler)),(25,T(&medium)),(26,T(read)),(4,T(write))]
+        ));
+        let scatter_pair=[rays.texture().clone(),irradiance.texture().clone()];
         let mut render = Vec::new();
         for i in 0..slots + usize::from(reserve_vdb) {
             let pair = [
@@ -661,6 +730,7 @@ impl Gpu {
                 &[
                     (0, uniform.as_entire_binding()),
                     (29, fine_page.as_entire_binding()),
+                    (35, fine_ranks.as_entire_binding()),
                     (1, S(&sampler)),
                     (3, T(&sample)),
                     (17, T(&motion)),
@@ -710,6 +780,7 @@ impl Gpu {
             name,
             grid,
             device,
+            failed: alloc.failed.clone(),
             queue,
             uniform,
             obstacles,
@@ -724,6 +795,10 @@ impl Gpu {
             coarse,
             coarse_pass,
             wet,
+            probe,
+            auto_exchange:RefCell::default(),
+            lattice,
+            channel_inputs,
             uploaded: RefCell::default(),
             field: RefCell::default(),
             liquids: RefCell::default(),
@@ -741,10 +816,19 @@ impl Gpu {
             fine_page,
             fine_work,
             launch_fine,
+            fine_ranks,
+            compact_fine,
+            selected_bricks:Cell::new(0),
+            scan_front,
+            launch_front,
+            resolve_front,
+            active_front:Cell::new(None),
             refine,
             active_bricks: Cell::new(0),
             incident,
             diffuse,
+            scatter_extra,
+            scatter_pair,
             render,
             blur,
             composite,
@@ -773,6 +857,10 @@ impl Gpu {
     }
     pub fn clear_cache(&self) {
         self.reset_live();
+        self.auto_exchange.replace(None);
+        self.active_front.set(None);
+        self.active_bricks.set(0);
+        self.selected_bricks.set(0);
         self.cache.clear();
         self.recent.replace(Recent::default());
         self.uploaded.replace(None);
@@ -818,11 +906,17 @@ impl Gpu {
         width: u32,
         mut active: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, String> {
+        if self.failed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("显卡会话已失效，请重新发起任务以重建 GPU 资源".into());
+        }
         if p.grid != self.grid {
             return Err("请切换至工程指定的模拟精度".into());
         }
         if width > 1024 || width % 8 != 0 {
             return Err("画面边长必须是 8 的倍数且不超过 1024".into());
+        }
+        if let Some(current)=self.current_exchange(p,&mut active)? {
+            return self.frame_checked(&current,i,width,&mut active as &mut dyn FnMut()->bool);
         }
         if let Some(hold) = &p.stack.hold
             && width > 0
@@ -850,7 +944,8 @@ impl Gpu {
         if width > 0 && !p.finish.simple() {
             let mut inner = p.clone();
             inner.finish = crate::finish::Finish::default();
-            return p.finish.process(i, p.first, p.last, width, |t, w| {
+            let (first,last)=p.finish_span.unwrap_or((p.first,p.last));
+            return p.finish.process(i, first, last, width, |t, w| {
                 self.frame_checked(&inner, t, w, &mut active as &mut dyn FnMut() -> bool)
             });
         }
@@ -866,45 +961,58 @@ impl Gpu {
             env.shadow(width as usize, &mut pixels);
             return Ok(pixels);
         }
-        if let Some(stage) = &p.stage {
+        // Render each exposure with the matching collision surfaces, smoke
+        // profile and model animation. Resolve the full image only afterwards.
+        if width > 0 && p.simulation.is_some() && (p.stack.post != Default::default()
+            || p.stack.loop_blend != 0 || p.stack.backwards) {
             let mut inner = p.clone();
-            inner.stage = None;
-            stage.local_effect(p, i, &mut inner)?;
-            let (f, shown) = if let Some(m) = &stage.mount {
-                (
-                    i.saturating_sub(m.start),
-                    i >= m.start && m.end.is_none_or(|end| i <= end),
-                )
-            } else {
-                (i, true)
-            };
-            let render = stage.output != crate::bench::Output::Models
-                && shown
-                && (inner.stack.base.enabled || !inner.stack.layers.is_empty());
-            let fx = if render {
-                self.frame_checked(&inner, f, width, &mut active as &mut dyn FnMut() -> bool)?
-            } else {
-                vec![]
-            };
-            if width == 0 {
-                return Ok(vec![]);
+            inner.stack.post = Default::default();
+            inner.stack.loop_blend = 0;
+            inner.stack.backwards = false;
+            let mut output = Vec::new();
+            let mut total = 0.;
+            for (t, w) in Self::exposures(p,i) {
+                if w<=0. {continue}
+                let mut rgba = self.frame_checked(&inner, t, width, &mut active as &mut dyn FnMut()->bool)?;
+                p.stack.post.apply(width,t as f32,&mut rgba);
+                total+=w;
+                if output.is_empty(){output=rgba;}else{crate::post::mix(&mut output,&rgba,w/total);}
             }
-            if !active() {
-                return Err("已取消渲染".into());
+            return Ok(output);
+        }
+        if let Some(stage) = &p.stage {
+            let mut optical = false;
+            let passthrough = p.simulation.is_some() && stage.all_mounts().next().is_none()
+                && width>0 && stage.output != crate::bench::Output::Models;
+            let pixels = stage.assemble(p,i,width,|inner,f|{
+                if passthrough {
+                    let mut q=inner.clone();
+                    q.view.record=true;
+                    optical=true;
+                    self.frame_checked(&q, f, width, &mut active as &mut dyn FnMut() -> bool)
+                }else{
+                    self.frame_checked(inner, f, width, &mut active as &mut dyn FnMut() -> bool)
+                }
+            })?;
+            if stage.output == crate::bench::Output::Models {
+                return Ok(pixels);
             }
-            return stage.render(p, i, width, fx);
+            let field=self.field.borrow();
+            return crate::fx_render::composite(p,i,width,pixels,&mut active,optical.then_some(&field));
         }
         if !p.stack.simple() {
-            return self.composed(p, i, width, &mut active);
+            let pixels = self.composed(p, i, width, &mut active)?;
+            return crate::fx_render::composite(p,i,width,pixels,&mut active,Some(&self.field.borrow()));
         }
         self.children.borrow_mut().clear();
         self.uploaded.replace(None);
         self.recent.replace(Recent::default());
         let mut field = self.field.borrow_mut();
         field.clear();
+        field.stage_clip = p.stage_clip.clone();
         let mut sample = p.evaluated(i);
         sample.view.record =
-            width > 0 && p.shading.show_sparks && (p.shading.show_smoke || p.shading.show_fire);
+            width > 0 && (p.shading.show_sparks || p.simulation.is_some() || p.view.record) && (p.shading.show_smoke || p.shading.show_fire);
         let mode = if p.solver() {
             Mode::Solver
         } else {
@@ -935,17 +1043,10 @@ impl Gpu {
         if !active() {
             return Err("已取消模拟".into());
         }
-        self.raw(
-            p,
-            i,
-            width,
-            &sample,
-            mode,
-            &mut field,
-            1.,
-            false,
-            &mut active,
-        )
+        let pixels = self.raw(
+            p, i, width, &sample, mode, &mut field, 1., false, &mut active,
+        )?;
+        crate::fx_render::composite(p, i, width, pixels, &mut active,Some(&field))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -993,37 +1094,69 @@ impl Gpu {
         let start = Instant::now();
         let mut e = self.device.create_command_encoder(&Default::default());
         let meshes = p.scene.enabled().cloned().collect::<Vec<_>>();
-        let time = if meshes.iter().any(|m| m.animated()) {
+        let barriers=crate::colliders::Obstacles::gas(p);
+        let time = if meshes.iter().any(|m| m.animated()) || barriers.as_ref().is_some_and(|b|b.animated()) {
             i
         } else {
             0
         };
-        let key = (!meshes.is_empty()).then_some((meshes, time, p.fps));
+        let key = (!meshes.is_empty()||barriers.is_some()).then_some((meshes, time, p.fps,barriers.as_ref().map(|b|b.stamp())));
         if *self.mask_key.borrow() != key {
-            let mask = crate::mesh::Mask::scene(
+            let mut mask = crate::mesh::Mask::composite(
                 key.as_ref().map_or(&[], |k| k.0.as_slice()),
                 self.grid as usize,
                 i,
                 p.fps,
+                barriers.is_some(),
             );
-            self.queue
-                .write_buffer(&self.obstacles, 0, bytemuck::cast_slice(&mask.words));
+            if let Some(b)=barriers{b.raster(&mut mask,i)?;}
+            self.stage_upload("碰撞网格", || {
+                self.queue
+                    .write_buffer(&self.obstacles, 0, bytemuck::cast_slice(&mask.words));
+            })?;
             self.mask.replace(mask);
             self.mask_key.replace(key);
         }
         let uniforms = sample.uniforms(i, width);
-        self.queue
-            .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
-        if advance {
-            if let Some(wet) = p.exchange.as_ref().and_then(|link| link.injection(i)) {
-                self.queue
-                    .write_buffer(&self.wet, 0, bytemuck::cast_slice(&wet));
-            } else {
-                self.queue.write_buffer(&self.wet, 0, &[0u8; 16]);
+        let adaptive=advance&&i>0&&sample.fluid.advanced&&sample.fluid.front>0.;
+        let front_readback=adaptive&&width>0;
+        self.stage_upload("流体参数", || {
+            self.queue
+                .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniforms));
+            if advance {
+                if uniforms[uniforms.len() - crate::procedural::WORDS][3] > 0. {
+                    let cells = crate::procedural::lattice(p, i);
+                    self.queue
+                        .write_buffer(&self.lattice, 0, bytemuck::cast_slice(&cells));
+                }
+                if let Some(bank) = &p.channels {
+                    self.queue
+                        .write_buffer(&self.channel_inputs, 0, bytemuck::cast_slice(&bank.upload(i)));
+                } else {
+                    self.queue.write_buffer(&self.channel_inputs, 0, &[0; 4]);
+                }
+                if let Some(wet) = p.exchange.as_ref().and_then(|link| link.injection(i)) {
+                    self.queue
+                        .write_buffer(&self.wet, 0, bytemuck::cast_slice(&wet));
+                } else {
+                    self.queue.write_buffer(&self.wet, 0, &[0; 16]);
+                }
             }
+        })?;
+        if advance {
             let g = self.grid / 4;
             if i > 0 {
                 if sample.fluid.advanced {
+                    if adaptive {
+                        e.clear_buffer(&self.fine_page,0,Some(4));
+                        self.scan_front[i%2].dispatch(&mut e,g,g);
+                        self.launch_front.dispatch(&mut e,1,1);
+                        let mut pass=e.begin_compute_pass(&Default::default());
+                        let k=&self.resolve_front[i%2];
+                        pass.set_pipeline(&k.pipe);
+                        pass.set_bind_group(0,&k.group,&[]);
+                        pass.dispatch_workgroups_indirect(&self.fine_work,0);
+                    }
                     self.rk_predict[i % 2].dispatch(&mut e, g, g);
                     self.correct[i % 2].dispatch(&mut e, g, g);
                 } else {
@@ -1044,7 +1177,8 @@ impl Gpu {
             }
             self.project.dispatch(&mut e, g, g);
             if flow {
-                self.coarse_pass[i % 2].dispatch(&mut e, 6, 6);
+                let dim=crate::field::RES as u32 / 4;
+                self.coarse_pass[i % 2].dispatch(&mut e, dim, dim);
             }
             self.capture[i % slots].dispatch(&mut e, g, g);
         }
@@ -1057,7 +1191,21 @@ impl Gpu {
             && mode != Mode::Analytic
             && sample.fluid.advanced
             && sample.fluid.refinement > 0.;
+        let read=transfer+optical+velocity+if fine{8}else{0};
+        if front_readback {
+            e.copy_buffer_to_buffer(&self.fine_page,0,&self.staging,read,4);
+        }
         if width > 0 {
+            // A ray owns its entire profileOut word. The scene's nearest
+            // surface in that ray's coordinates is consumed before the
+            // normal optical history overwrites it, with no cross-ray read.
+            if let Some(clip) = &sample.stage_clip {
+                let z = clip.words(width, sample.view.origin, sample.view.scale)?;
+                self.stage_upload("场景深度", || {
+                    self.queue
+                        .write_buffer(&self.profiles, 0, bytemuck::cast_slice(&z));
+                })?;
+            }
             if electric {
                 let mut map = crate::electric::raster(sample, p, i, width);
                 if field.has_profiles() && sample.electric.occlusion > 0. {
@@ -1072,21 +1220,23 @@ impl Gpu {
                         }
                     }
                 }
-                self.queue
-                    .write_buffer(&self.strands, 0, bytemuck::cast_slice(&map.strands));
-                if sample.electric.scatter > 0. {
-                    let dim = crate::electric::LIGHT_SIZE;
-                    self.queue.write_texture(
-                        self.discharge.as_image_copy(),
-                        &map.field,
-                        TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(dim),
-                            rows_per_image: Some(dim),
-                        },
-                        self.discharge.size(),
-                    );
-                }
+                self.stage_upload("电弧与散射", || {
+                    self.queue
+                        .write_buffer(&self.strands, 0, bytemuck::cast_slice(&map.strands));
+                    if sample.electric.scatter > 0. {
+                        let dim = crate::electric::LIGHT_SIZE;
+                        self.queue.write_texture(
+                            self.discharge.as_image_copy(),
+                            &map.field,
+                            TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(dim),
+                                rows_per_image: Some(dim),
+                            },
+                            self.discharge.size(),
+                        );
+                    }
+                })?;
             }
             let index = if mode == Mode::Volume {
                 slots
@@ -1098,10 +1248,12 @@ impl Gpu {
                 let b = self.grid / 16;
                 if fine {
                     e.clear_buffer(&self.fine_page, 0, Some(4));
+                    e.clear_buffer(&self.fine_ranks,0,None);
                 }
                 self.gather[index].dispatch(&mut e, b, b);
                 if fine {
                     self.launch_fine.dispatch(&mut e, 1, 1);
+                    self.compact_fine.dispatch(&mut e,b,b);
                     let mut pass = e.begin_compute_pass(&Default::default());
                     pass.set_pipeline(&self.refine[index].pipe);
                     pass.set_bind_group(0, &self.refine[index].group, &[]);
@@ -1109,6 +1261,14 @@ impl Gpu {
                 }
                 self.incident.dispatch(&mut e, b, b);
                 self.diffuse.dispatch(&mut e, b, b);
+                if sample.fluid.scattering>0. {
+                    let extra=sample.fluid.scatter_passes.saturating_sub(1);
+                    for j in 0..extra { self.scatter_extra[j as usize %2].dispatch(&mut e,b,b); }
+                    if extra%2==1 {
+                        let [from,to]=&self.scatter_pair;
+                        e.copy_texture_to_texture(from.as_image_copy(),to.as_image_copy(),from.size());
+                    }
+                }
             }
             self.render[index][usize::from(high)].dispatch(&mut e, width / 8, 1);
             self.blur.dispatch(&mut e, width / 8, 1);
@@ -1129,6 +1289,7 @@ impl Gpu {
                 transfer + optical + velocity,
                 4,
             );
+            e.copy_buffer_to_buffer(&self.fine_work,0,&self.staging,transfer+optical+velocity+4,4);
         }
         self.queue.submit([e.finish()]);
         if width == 0 && velocity == 0 {
@@ -1147,14 +1308,22 @@ impl Gpu {
         }
         let mut bytes = self.read_map(
             &self.staging,
-            transfer + optical + velocity + if fine { 4 } else { 0 },
+            read + if front_readback{4}else{0},
         )?;
+        if front_readback {
+            let offset=bytes.len()-4;
+            self.active_front.set(Some((i,u32::from_le_bytes(bytes[offset..].try_into().unwrap()))));
+            bytes.truncate(offset);
+        }else if advance {self.active_front.set(None)}
         if fine {
-            let offset = bytes.len() - 4;
+            let offset = bytes.len() - 8;
             self.active_bricks
-                .set(u32::from_le_bytes(bytes[offset..].try_into().unwrap()));
+                .set(u32::from_le_bytes(bytes[offset..offset+4].try_into().unwrap()));
+            self.selected_bricks.set(u32::from_le_bytes(bytes[offset+4..].try_into().unwrap()));
+            crate::output::audit::refinement(i,self.active_bricks.get(),self.selected_bricks.get());
             bytes.truncate(offset);
         } else if width > 0 {
+            self.selected_bricks.set(0);
             self.active_bricks.set(0)
         }
         if advance {
@@ -1215,25 +1384,7 @@ impl Gpu {
         );
         Ok(bytes)
     }
-    fn read_map(&self, buffer: &Buffer, transfer: u64) -> Result<Vec<u8>, String> {
-        let slice = buffer.slice(0..transfer);
-        let (tx, rx) = mpsc::channel();
-        slice.map_async(MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device
-            .poll(PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
-        rx.recv()
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let bytes = slice
-            .get_mapped_range()
-            .map_err(|e| e.to_string())?
-            .to_vec();
-        buffer.unmap();
-        Ok(bytes)
-    }
+
 }
 
 impl Gpu {
@@ -1241,11 +1392,13 @@ impl Gpu {
         &self,
         p: &mut Project,
         options: crate::liquid::coupling::Exchange,
-        active: &dyn Fn() -> bool,
+        active: &mut dyn FnMut() -> bool,
     ) -> Result<serde_json::Value, String> {
         if self.grid != p.grid {
             return Err("请在工程网格精度下烘焙".into());
         }
+        let enabled=RefCell::new(active);
+        let active=||enabled.borrow_mut()();
         let result = crate::liquid::coupling::solve(
             p,
             options,
@@ -1272,7 +1425,7 @@ impl Gpu {
                 }
                 Ok(())
             },
-            active,
+            &active,
         );
         self.reset_live();
         result

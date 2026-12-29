@@ -72,7 +72,7 @@ fn paths(e: &Emitter, p: &Project, frame: usize, start: usize, field: &Field) ->
 }
 fn render(e: &Emitter, p: &Project, f: usize, field: &Field) -> Vec<u8> {
     let mut pixels = vec![0; 128 * 128 * 4];
-    draw(e, p, f, 0, 128, Mat4::IDENTITY, field, &mut pixels);
+    draw(e, p, f, 0, 128, Mat4::IDENTITY, field, &mut pixels).unwrap();
     pixels
 }
 

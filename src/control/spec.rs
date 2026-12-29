@@ -130,6 +130,8 @@ pub fn parameters(p: &Project) -> Value {
     plain.scene = Default::default();
     plain.stack = Default::default();
     plain.stage = None;
+    plain.simulation = None;
+    plain.channels = None;
     plain.exchange = None;
     plain.environment = None;
     let now = json!(plain);
@@ -351,7 +353,7 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "preset_list",
         true,
-        "List preset names with zero-based indexes and layered project examples with their ids, hero frames and focus layers.",
+        "List preset names with zero-based indexes and editable examples. Ten* projects include programmable systems, and may include GLBs, animations and fields. The gallery reports focus frames and layer ids.",
         "",
     ),
     (
@@ -407,7 +409,7 @@ const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "timeline_set",
         false,
-        "Set frame count 8..20480, inclusive playback interval, fps 1..300, size or playhead. Set apng_loop for infinite playback, loop_blend for seam overlap in frames.",
+        "Set frame count 8..20480, inclusive playback interval, fps 1..300, size or playhead. Set apng_loop for infinite playback, loop_blend for seam overlap in frames. For programmed emitters use fps to change speed, frames with stretch=false to extend or trim.",
         "frames:i first:i last:i frame:i fps:i size:size stretch:b backwards:b loop_blend:i apng_loop:b",
     ),
     (
@@ -564,6 +566,8 @@ fn catalog() -> impl Iterator<Item = &'static Entry> {
         super::delivery::TOOLS,
         super::game_test::TOOLS,
         super::workbench::TOOLS,
+        super::fields10::TOOLS,
+        super::v10::TOOLS,
         super::production::TOOLS,
     ]
     .into_iter()

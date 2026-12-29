@@ -1,0 +1,852 @@
+{
+  "colliders": [
+    {
+      "shape": "plane",
+      "center": [
+        0,
+        -0.38,
+        0
+      ],
+      "material": 1,
+      "bounce": 0.82,
+      "friction": 0.21
+    },
+    {
+      "shape": "box",
+      "center": [
+        0,
+        -0.15,
+        -0.55
+      ],
+      "half": [
+        0.38,
+        0.34,
+        0.025
+      ],
+      "material": 4
+    }
+  ],
+  "attributes": {
+    "heat": 3650.0,
+    "a0": 0,
+    "reach": 0
+  },
+  "emitters": [
+    {
+      "name": "flash_main",
+      "count": 1,
+      "life": 5,
+      "color": [
+        1,
+        0.475,
+        0.132,
+        0.72
+      ],
+      "size": 0.086,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 1,
+          "material": {
+            "blend": "add",
+            "emission": 2.6,
+            "glow": 1.27,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 3.1,
+          "fade_out": 1,
+          "material": {
+            "emission": 1.6
+          }
+        }
+      ],
+      "start": 6,
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ]
+    },
+    {
+      "name": "fire_main",
+      "count": 46,
+      "life": 8,
+      "color": [
+        1,
+        0.59,
+        0.24,
+        0.83
+      ],
+      "size": 0.045,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 3.7,
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "emission": 1.03,
+            "turbulence": 1.31,
+            "frequency": 1.49,
+            "octaves": 3,
+            "temperature_attr": "heat"
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.78,
+          "fade_out": 0.87,
+          "material": {
+            "emission": 0.46,
+            "glow": 0.52,
+            "blend": "add"
+          }
+        }
+      ],
+      "duration": 2,
+      "radius": 0.012,
+      "life_spread": 0.56,
+      "speed": 0.073,
+      "speed_spread": 0.76,
+      "spread": 19,
+      "drag": 0.159,
+      "turbulence": 0.002,
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.86
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0031
+        }
+      ],
+      "start": 6,
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ]
+    },
+    {
+      "name": "sparks_main",
+      "count": 39,
+      "life": 13,
+      "color": [
+        1,
+        0.41,
+        0.066,
+        1
+      ],
+      "size": 0.0041,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.58,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.5,
+          "fade_out": 0.8,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "trail": 4,
+      "duration": 3,
+      "life_spread": 0.61,
+      "speed": 0.098,
+      "spread": 23,
+      "speed_spread": 0.83,
+      "drag": 0.12,
+      "gravity": [
+        0,
+        -0.0016,
+        0
+      ],
+      "size_spread": 0.69,
+      "start": 6,
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ]
+    },
+    {
+      "name": "smoke_main",
+      "count": 27,
+      "life": 28,
+      "color": [
+        0.19,
+        0.16,
+        0.135,
+        0.58
+      ],
+      "size": 0.036,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 9,
+          "density": 2.34,
+          "fade_in": 0.14,
+          "fade_out": 0.82,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 7,
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "shape": "cone",
+      "duration": 6,
+      "life_spread": 0.3,
+      "speed": 0.039,
+      "velocity": [
+        0.001,
+        0.007,
+        0
+      ],
+      "spread": 24,
+      "speed_spread": 0.73,
+      "drag": 0.086,
+      "turbulence": 0.0014,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ]
+    },
+    {
+      "name": "shell_main",
+      "count": 1,
+      "life": 33,
+      "color": [
+        0.94,
+        0.52,
+        0.16,
+        1
+      ],
+      "size": 0.026,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "shell",
+          "fade_out": 0.22,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.72,
+            "roughness": 0.28,
+            "rim": 0.13
+          }
+        }
+      ],
+      "start": 7,
+      "velocity": [
+        0.029,
+        0.029,
+        0.004
+      ],
+      "spin": [
+        0.23,
+        0.35,
+        0.056
+      ],
+      "gravity": [
+        0,
+        -0.0036,
+        0
+      ],
+      "drag": 0.018,
+      "bounce": 0.52,
+      "friction": 0.42,
+      "collide": true,
+      "position": [
+        0,
+        -0.186,
+        0.75
+      ]
+    },
+    {
+      "name": "charge_focus",
+      "count": 27,
+      "life": 7,
+      "color": [
+        1,
+        0.62,
+        0.24,
+        1
+      ],
+      "size": 0.006,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_in": 0.3,
+          "fade_out": 0.24,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        }
+      ],
+      "shape": "sphere",
+      "radius": 0.164,
+      "speed": -0.025,
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ]
+    },
+    {
+      "name": "round_main",
+      "count": 1,
+      "life": 25,
+      "color": [
+        0.93,
+        0.72,
+        0.34,
+        1
+      ],
+      "size": 0.06,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "missile",
+          "align": true,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.72,
+            "roughness": 0.28,
+            "rim": 0.13
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.263,
+          "tube": true,
+          "material": {
+            "blend": "add",
+            "emission": 1.96,
+            "glow": 1.32,
+            "softness": 0.83
+          }
+        }
+      ],
+      "trail": 9,
+      "start": 6,
+      "velocity": [
+        0,
+        0,
+        -0.054
+      ],
+      "collide": true,
+      "collision_radius": 0.012,
+      "collision": [
+        {
+          "op": "kill"
+        }
+      ],
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ],
+      "update": [
+        {
+          "op": "emit",
+          "event": "exhaust"
+        }
+      ]
+    },
+    {
+      "name": "impact_core",
+      "count": 39,
+      "life": 14,
+      "color": [
+        1,
+        0.24,
+        0.042,
+        0.89
+      ],
+      "size": 0.069,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 8,
+          "fade_out": 0.74,
+          "material": {
+            "emission": 1.21,
+            "turbulence": 1.93,
+            "flow": [
+              0.002,
+              -0.033,
+              0.012
+            ],
+            "frequency": 1.77
+          }
+        },
+        {
+          "kind": "sprite",
+          "fade_out": 1,
+          "material": {
+            "blend": "add",
+            "emission": 0.34,
+            "glow": 0.41,
+            "softness": 0.83
+          },
+          "scale": 0.5
+        }
+      ],
+      "source": "round_main",
+      "on": "collision",
+      "shape": "hemisphere",
+      "speed": 0.035,
+      "speed_spread": 0.84,
+      "drag": 0.108,
+      "life_spread": 0.44
+    },
+    {
+      "name": "impact_dust",
+      "count": 61,
+      "life": 34,
+      "color": [
+        0.115,
+        0.102,
+        0.088,
+        0.72
+      ],
+      "size": 0.073,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 10,
+          "fade_in": 0.16,
+          "fade_out": 0.81,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "shape": "hemisphere",
+      "source": "round_main",
+      "on": "collision",
+      "speed": 0.019,
+      "speed_spread": 0.88,
+      "drag": 0.078,
+      "velocity": [
+        0,
+        0.007,
+        0
+      ],
+      "turbulence": 0.00114,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ]
+    },
+    {
+      "name": "impact_sparks",
+      "count": 97,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.0043,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 0,
+      "duration": 1,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.048,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "source": "round_main",
+      "on": "collision"
+    },
+    {
+      "name": "trail_shock",
+      "source": "round_main",
+      "on": "exhaust",
+      "count": 3,
+      "size": 0.025,
+      "life": 13,
+      "speed": 0.004,
+      "shape": "sphere",
+      "color": [
+        0.22,
+        0.198,
+        0.178,
+        0.66
+      ],
+      "renderers": [
+        {
+          "kind": "volume",
+          "fade_out": 0.92,
+          "steps": 9,
+          "density": 1.62,
+          "material": {
+            "illuminate": 0.8,
+            "turbulence": 1.71,
+            "frequency": 1.93,
+            "flow": [
+              0.01,
+              -0.03,
+              0
+            ]
+          }
+        }
+      ],
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0018
+        }
+      ]
+    },
+    {
+      "name": "charge_field",
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ],
+      "count": 29,
+      "life": 7,
+      "start": 0,
+      "color": [
+        1,
+        0.48,
+        0.12,
+        0.8
+      ],
+      "size": 0.0065,
+      "trail": 5,
+      "spawn": [
+        {
+          "op": "set",
+          "target": "a0",
+          "value": "index*2.39996"
+        },
+        {
+          "op": "set",
+          "target": "reach",
+          "value": "rand(0.121,0.222)"
+        },
+        {
+          "op": "set",
+          "target": "position",
+          "value": "vec3(reach*cos(a0),-.15+reach*sin(a0),.56+cos(index*1.754)*reach*.67)"
+        }
+      ],
+      "update": [
+        {
+          "op": "add",
+          "target": "a0",
+          "value": "0.42"
+        },
+        {
+          "op": "set",
+          "target": "reach",
+          "value": "reach*(1-t*t)"
+        },
+        {
+          "op": "set",
+          "target": "position",
+          "value": "vec3(reach*cos(a0),-.15+reach*sin(a0),.56+cos(index*1.754)*reach*.67)"
+        }
+      ],
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_in": 0.25,
+          "fade_out": 0.15,
+          "material": {
+            "blend": "add",
+            "emission": 2.14,
+            "glow": 0.71
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.58,
+          "fade_in": 0.31,
+          "fade_out": 0.25,
+          "material": {
+            "blend": "add",
+            "glow": 0.84,
+            "emission": 0.95
+          }
+        }
+      ]
+    },
+    {
+      "name": "charge_wick",
+      "position": [
+        0,
+        -0.15,
+        0.56
+      ],
+      "count": 1,
+      "start": 0,
+      "life": 7,
+      "color": [
+        1,
+        0.51,
+        0.045,
+        0.94
+      ],
+      "size": 0.014,
+      "update": [
+        {
+          "op": "set",
+          "target": "size",
+          "value": "0.020+0.089*t*t"
+        }
+      ],
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_in": 0.36,
+          "fade_out": 0.16,
+          "material": {
+            "blend": "add",
+            "softness": 0.71,
+            "emission": 2.1,
+            "glow": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "impact_arc",
+      "source": "round_main",
+      "on": "collision",
+      "count": 81,
+      "life": 15,
+      "size": 0.014,
+      "life_spread": 0.25,
+      "color": [
+        1,
+        0.67,
+        0.39,
+        0.65
+      ],
+      "trail": 3,
+      "spawn": [
+        {
+          "op": "set",
+          "target": "a0",
+          "value": "index*2.39996"
+        },
+        {
+          "op": "set",
+          "target": "velocity",
+          "value": "vec3(cos(a0),.06,sin(a0))*.052"
+        }
+      ],
+      "drag": 0.17,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": "0.0018"
+        }
+      ],
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 5,
+          "fade_out": 0.89,
+          "material": {
+            "emission": 0.5,
+            "frequency": 2.23,
+            "turbulence": 1.12
+          }
+        }
+      ]
+    },
+    {
+      "name": "impact_burst",
+      "source": "round_main",
+      "on": "collision",
+      "count": 1,
+      "life": 3,
+      "size": 0.095,
+      "color": [
+        1,
+        0.48,
+        0.094,
+        0.82
+      ],
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 1.0,
+          "material": {
+            "blend": "add",
+            "emission": 2.41,
+            "glow": 1.55
+          }
+        }
+      ]
+    },
+    {
+      "name": "impact_shards",
+      "source": "round_main",
+      "on": "collision",
+      "count": 23,
+      "life": 27,
+      "size": 0.017,
+      "life_spread": 0.36,
+      "radius": 0.031,
+      "speed": 0.037,
+      "shape": "hemisphere",
+      "speed_spread": 0.55,
+      "size_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0017,
+        0
+      ],
+      "drag": 0.092,
+      "color": [
+        0.51,
+        0.18,
+        0.046,
+        0.95
+      ],
+      "spin": [
+        0.071,
+        -0.089,
+        0.04
+      ],
+      "trail": 4,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "box",
+          "stretch_xyz": [
+            0.83,
+            1.32,
+            0.41
+          ],
+          "fade_out": 0.56,
+          "material": {
+            "illuminate": 0.9,
+            "roughness": 0.62,
+            "metal": 0.66
+          }
+        },
+        {
+          "kind": "ribbon",
+          "fade_out": 0.79,
+          "scale": 0.41,
+          "material": {
+            "emission": 0.42,
+            "blend": "add"
+          }
+        }
+      ],
+      "collide": true,
+      "friction": 0.41,
+      "bounce": 0.27,
+      "collision_radius": 0.007
+    }
+  ]
+}

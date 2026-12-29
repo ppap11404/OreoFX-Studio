@@ -7,14 +7,14 @@ import path from 'node:path';
 
 export async function runV4({call,emit,client,invoked,root}) {
     const session=await call('session_info');
-    assert.equal(session.version,'6.0.0');
-    assert.equal(session.ai_interface,'4.0');
+    assert.equal(session.version,'10.0.0');
+    assert.equal(session.ai_interface,'5.0');
     await call('project_get',{compact:true});
     const schema=await call('parameter_list',{names:['seed','shading.sun','fluid.transport']});
     assert(JSON.stringify(schema).includes('fluid.transport'));
-    const info=await call('effect_info',{min_interface:'4.0'});
+    const info=await call('effect_info',{min_interface:'5.0'});
     assert(info.limits.grids.includes(512));
-    await call('effect_info',{min_interface:'4.1'},true);
+    await call('effect_info',{min_interface:'5.1'},true);
     for (const mesh of ['wall.obj','travel.glb','deform.abc']) {
         await call('effect_create',{family:'jet',size:256,seed:2025});
         await call('mesh_import',{path:mesh,role:'Emit'});
@@ -54,7 +54,7 @@ export async function runV4({call,emit,client,invoked,root}) {
     await call('effect_revision',{release:true});
     assert.equal((await call('undo')).revision,revision.revision);
     await call('project_open',{path:'v4-hold.json'});
-    assert.equal((await call('project_get')).revision,revision.revision);
+    assert.equal((await call('project_get',{compact:true})).revision,revision.revision);
     await call('effect_create',{family:'jet',size:256,seed:9});
     await call('effect_combine',{parts:[{path:'v4-hold.json',layers:[1],position:[0.1,0,0],scale:0.67}]});
     assert.equal((await call('layer_list')).layers.length,3);

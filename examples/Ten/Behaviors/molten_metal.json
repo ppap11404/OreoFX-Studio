@@ -1,0 +1,28 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "metal_heat": 0,
+    "metal_liquid": false,
+    "metal_fraction": 0
+  },
+  "parameters": {
+    "metal_phase": [0.82,0.56,0.28,0.0016]
+  },
+  "modules": {
+    "molten_metal": [
+      {"op": "sample","channel": "temperature","target": "metal_heat"},
+      {"op": "call","module": "metal_exchange"}
+    ],
+    "metal_exchange": [
+      {"op": "set","target": "metal_fraction","value": "mix(metal_fraction,smoothstep(system.metal_phase.y,system.metal_phase.x,metal_heat),saturate(system.metal_phase.z))"},
+      {"op": "emit","event": "metal_melt","when": "!metal_liquid && metal_fraction >= 0.8"},
+      {"op": "emit","event": "metal_freeze","when": "metal_liquid && metal_fraction <= 0.2"},
+      {"op": "set","target": "metal_liquid","value": true,"when": "metal_fraction >= 0.8"},
+      {"op": "set","target": "metal_liquid","value": false,"when": "metal_fraction <= 0.2"},
+      {"op": "mul","target": "velocity","value": "mix(0.22,0.965,metal_fraction)"},
+      {"op": "add","target": "velocity.y","value": "-system.metal_phase.w*metal_fraction"},
+      {"op": "mul","target": "spin","value": "1-0.16*metal_fraction"},
+      {"op": "set","target": "color.rgb","value": "mix(vec3(0.20,0.235,0.29),vec3(4.75,1.35,0.17),metal_fraction*metal_fraction)"}
+    ]
+  }
+}

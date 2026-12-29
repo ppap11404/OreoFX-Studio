@@ -10,6 +10,7 @@ mod scene;
 pub(crate) mod session;
 mod studio;
 pub(crate) mod workbench;
+const AQUA: Color32 = Color32::from_rgb(91, 215, 198);
 use crate::{
     output::{self, Format},
     project::*,
@@ -345,8 +346,11 @@ impl Editor {
             }
         }
         ctx.set_fonts(fonts);
-        ctx.set_visuals(Visuals::dark());
-        ctx.global_style_mut(|s| {
+        // Windows can report a light preference after the first egui frame.
+        // The workbench panels and canvas are intentionally always dark.
+        ctx.set_theme(ThemePreference::Dark);
+        ctx.all_styles_mut(|s| {
+            s.visuals=Visuals::dark();
             s.spacing.item_spacing = vec2(7., 5.);
             s.spacing.button_padding = vec2(11., 6.);
             s.spacing.interact_size.y = 25.;
@@ -447,7 +451,11 @@ impl Editor {
                 me.studio.layers = true;
                 me.focus_layer(id as u32);
             }
-            if has("--examples") {
+            if has("--systems") || has("--examples") || has("--water") {
+                me.studio.systems = has("--systems");
+                me.studio.water = false;
+            }
+            if has("--examples") || has("--systems") {
                 me.studio.layers = false;
                 me.studio.examples = true;
             }
@@ -495,6 +503,26 @@ impl Editor {
         self.frames.clear();
         self.reused = 0;
         self.draft_floor = self.revision + 1;
+    }
+    // History and live MCP edits both replace a project without going through
+    // the file picker. Keep the library selection exclusive on these paths.
+    fn sync_project_ui(&mut self, old: &Project, replacement: bool) {
+        let systems = self.p.simulation.is_some();
+        let changed = old.simulation.is_some() != systems
+            || studio::Tools::has_water(old) != studio::Tools::has_water(&self.p);
+        if replacement || changed {
+            self.studio.systems = systems;
+            self.studio.water = !systems && studio::Tools::has_water(&self.p);
+            self.studio.examples = systems || self.studio.water;
+            if systems && (replacement || old.simulation.is_none()) {
+                self.studio.layers = false;
+            }
+        }
+        let page = workbench::Desk::page_for(&self.p);
+        if replacement || changed || workbench::Desk::page_for(old) != page {
+            self.desk.page = page;
+            self.desk.compare = 0;
+        }
     }
     fn refresh(&mut self) {
         self.revision += 1;
@@ -552,8 +580,9 @@ impl Editor {
                 Reply::Done(result) => {
                     self.progress = None;
                     self.status = match result {
-                        Ok(clip) => format!(
-                            "已导出 {}{}",
+                        Ok((clip,warning)) => format!(
+                            "{}已导出 {}{}",
+                            if warning.is_empty() {String::new()} else {format!("{warning} · ")},
                             self.output.as_ref().unwrap().display(),
                             if clip { "  ·  边缘有像素" } else { "" }
                         ),
@@ -733,15 +762,11 @@ impl Editor {
             self.status = format!("已打开工程  {}", file.display());
         } else {
             self.studio.examples = true;
-            self.studio.water = self
-                .p
-                .stack
-                .layers
-                .iter()
-                .any(|l| matches!(&l.content, crate::layers::Content::Liquid(_)));
+            self.studio.systems = self.p.simulation.is_some();
+            self.studio.water = !self.studio.systems && studio::Tools::has_water(&self.p);
             self.focus_layer(layer);
             self.seek(focus);
-            self.status = "已打开分层示例副本  ·  Ctrl + S 另存工程，T 展开或收起轨道".into();
+            self.status = "已打开示例副本  ·  Ctrl + S 另存工程，T 展开或收起轨道".into();
         }
         self.desk.page = workbench::Desk::page_for(&self.p);
         self.desk.compare = 0;
@@ -1633,6 +1658,21 @@ impl Editor {
                 );
             }
         }
+        if let Some(s) = &self.p.simulation {
+            let hover = resp.hover_pos();
+            let mut names = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for e in s.emitters.iter().filter(|e| e.enabled && e.on.is_empty() && (start..end).contains(&e.start)) {
+                let pos = x(e.start)+r.width()/(2.*total as f32);
+                if seen.insert(e.start) {
+                    paint.line_segment([pos2(pos,r.bottom()-3.),pos2(pos,r.bottom()-10.)],Stroke::new(2.,AQUA));
+                }
+                if hover.is_some_and(|v| (v.x-pos).abs()<=5.) && names.len()<12 {
+                    names.push(format!("F{:02}   {}",e.start,e.name));
+                }
+            }
+            if !names.is_empty() {resp.on_hover_text(names.join("\n"));}
+        }
         let cursor = x(self.playhead) + r.width() / (2. * total as f32);
         paint.vline(cursor, r.y_range(), Stroke::new(2., HOT));
         paint.circle_filled(pos2(cursor, r.top() + 3.), 3., HOT);
@@ -1644,6 +1684,7 @@ pub fn load_project(path: &std::path::Path) -> Result<Project, String> {
         .map_err(|e| format!("无法读取工程  {e}"))?;
     let p = p.upgrade();
     if p.valid() {
+        p.check_bindings()?;
         Ok(p)
     } else {
         Err("工程版本或参数范围不受支持".into())
@@ -1757,7 +1798,8 @@ impl Editor {
                 self.ground = !self.ground;
             }
             if key(Key::C) && !ctrl {
-                self.curve.open = !self.curve.open;
+                self.curve.open = !self.desk.detail || !self.curve.open;
+                self.desk.detail = true;
             }
             if key(Key::Space) {
                 self.toggle();
@@ -1927,14 +1969,7 @@ impl Editor {
             self.pending = None;
         }
         if (undo || redo) && self.p != before {
-            if studio::Tools::has_water(&before) != studio::Tools::has_water(&self.p) {
-                self.studio.water = studio::Tools::has_water(&self.p);
-                self.studio.examples = self.studio.water;
-            }
-            if workbench::Desk::page_for(&before) != workbench::Desk::page_for(&self.p) {
-                self.desk.page = workbench::Desk::page_for(&self.p);
-                self.desk.compare = 0;
-            }
+            self.sync_project_ui(&before, false);
             self.forget_preview();
             if self.p.preset != before.preset && self.studio.active == 0 {
                 self.tab = Self::effect_tab(&self.p);
@@ -2017,10 +2052,12 @@ impl Editor {
                 .frame(frame().fill(BASE))
                 .show(root, |ui| self.canvas(ui));
             self.reference_window(&ctx);
-            self.batch_windows(&ctx);
             self.graph_window(&ctx);
             self.studio_windows(&ctx);
         }
+        // Queue dispatch and completion belong to the editor, including when
+        // the export window is closed or the user changes pages mid-render.
+        self.batch_windows(&ctx);
         self.task_window(&ctx);
         self.export_window(&ctx);
         self.playhead = self.playhead.clamp(self.p.first, self.p.last);

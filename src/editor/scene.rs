@@ -36,7 +36,7 @@ impl Editor {
                         return;
                     }
                     self.status = format!("已导入 {} · 拖动参数对齐网格与发射点", c.mesh.name);
-                    if let Err(e) = self.p.scene.insert(c, true) {
+                    if let Err(e) = self.p.insert_mesh(c, true) {
                         self.status = e;
                     }
                     self.p.scene.wire = true;
@@ -164,7 +164,7 @@ impl Editor {
             } else if self.p.scene.collider.is_some() {
                 ui.checkbox(&mut self.p.scene.wire, "线框");
                 if ui.button("移除").clicked() {
-                    self.p.scene.remove();
+                    if let Err(e)=self.p.remove_mesh(){self.status=e;}
                 }
             } else {
                 ui.label("OBJ  /  GLB  /  ABC");
@@ -184,7 +184,7 @@ impl Editor {
                     }
                 });
             if choice != 0 {
-                let _ = self.p.scene.select(choice);
+                if let Err(e)=self.p.select_mesh(choice){self.status=e;}
             }
         }
         let Some(c) = self.p.scene.collider.as_mut() else {

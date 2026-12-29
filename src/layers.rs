@@ -560,7 +560,7 @@ pub const KINDS: [(&str, &str); 15] = [
 ];
 impl Project {
     pub fn solver(&self) -> bool {
-        (self.shading.show_fire || self.shading.show_smoke) && !self.shading.mushroom
+        (self.shading.show_fire || self.shading.show_smoke) && (!self.shading.mushroom || self.fluid.advanced)
     }
     pub fn preview_grid(&self) -> u32 {
         if self.stack.draft == 0 {
@@ -574,6 +574,10 @@ impl Project {
         p.stack = Stack::default();
         p.exchange = None;
         p.stage = None;
+        p.stage_clip = None;
+        p.solver_obstacles=None;
+        p.simulation = None;
+        p.channels = None;
         p.brief.clear();
         p.finish = Default::default();
         p.scene = Default::default();
@@ -699,6 +703,12 @@ impl Project {
         if !(8..=MAX_FRAMES).contains(&to) {
             return Err("总帧数须在 8 到 20480 之间".into());
         }
+        if self.frames == to {return Ok(())}
+        // Behavior expressions can schedule events at arbitrary source ticks.
+        // Moving only the editor keys would desync those events and contacts.
+        if self.simulation.as_ref().is_some_and(|s|!s.emitters.is_empty()) {
+            return Err("可编程系统使用逐帧事件。请用帧率调整整体速度，或关闭拉伸后裁剪、扩展帧数。".into());
+        }
         let mut q = self.clone();
         let from = self.frames - 1;
         let end = to - 1;
@@ -799,6 +809,9 @@ impl Project {
     pub fn solo_export(&self, id: u32) -> Result<Self, String> {
         let mut p = self.clone();
         p.stack.isolated(id)?;
+        // Shared channel bakes stay alive, but global renderers belong to their own pass.
+        p.retain_obstacles();
+        p.simulation = None;
         if p.stack
             .layer(id)
             .is_some_and(|l| matches!(l.content, Content::Jet(_)))

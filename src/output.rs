@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub(crate) mod audit;
 use crate::{gpu::Gpu, project::*};
 use std::{
     fs::{self, File},

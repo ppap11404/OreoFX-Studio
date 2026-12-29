@@ -1,0 +1,537 @@
+[
+  {
+    "name": "weapon_create",
+    "arguments": {
+      "family": "chrono",
+      "grid": 192
+    }
+  },
+  {
+    "name": "scene_object",
+    "arguments": {
+      "id": "arrival",
+      "role": "model",
+      "path": "Models/Ardent.glb",
+      "mask": "Models/Ardent.mask.png",
+      "values": {
+        "team": [
+          33,
+          141,
+          233
+        ],
+        "transform": {
+          "size": 0.581,
+          "yaw": 221,
+          "speed": 0,
+          "offset": [
+            0,
+            -0.043,
+            0
+          ],
+          "repeat": false
+        }
+      },
+      "keys": {
+        "0": {
+          "translation": [
+            -0.02,
+            0,
+            0
+          ]
+        },
+        "53": {
+          "translation": [
+            -0.02,
+            0,
+            0
+          ]
+        },
+        "62": {
+          "translation": [
+            -0.026,
+            0,
+            0.007
+          ]
+        },
+        "84": {
+          "translation": [
+            -0.176,
+            0,
+            0.158
+          ]
+        }
+      },
+      "phase": {
+        "keys": {
+          "0": 0,
+          "22": 0,
+          "28": 0.19,
+          "36": 0.499,
+          "48": 0.796,
+          "55": 1,
+          "84": 1
+        },
+        "color": [
+          81,
+          230,
+          255
+        ],
+        "axis": [
+          0.074,
+          1,
+          0.14
+        ],
+        "noise": 0.13,
+        "frequency": 8.9,
+        "width": 0.036,
+        "emission": 2.15
+      }
+    }
+  },
+  {
+    "name": "stage_update",
+    "arguments": {
+      "shadow": true,
+      "output": "composite",
+      "holdout": true,
+      "light": {
+        "ambient": 0.53,
+        "spill": 1.19
+      }
+    }
+  },
+  {
+    "name": "parameter_set",
+    "arguments": {
+      "values": {
+        "zoom": 0.925,
+        "offset": -0.047,
+        "orb.power": 0.55,
+        "orb.density": 0.52,
+        "orb.core": 0.56,
+        "orb.breakup": 0.67,
+        "orb.streak": 0.55,
+        "shading.glow": 1.37,
+        "orb.tint": [
+          39,
+          177,
+          232
+        ],
+        "orb.hot": [
+          186,
+          249,
+          253
+        ]
+      }
+    }
+  },
+  {
+    "name": "curve_set",
+    "arguments": {
+      "parameter": "orb.power",
+      "keys": [
+        {
+          "frame": 0,
+          "percent": 54
+        },
+        {
+          "frame": 15,
+          "percent": 87
+        },
+        {
+          "frame": 23,
+          "percent": 138
+        },
+        {
+          "frame": 28,
+          "percent": 93
+        },
+        {
+          "frame": 36,
+          "percent": 41
+        },
+        {
+          "frame": 46,
+          "percent": 28
+        },
+        {
+          "frame": 56,
+          "percent": 18
+        },
+        {
+          "frame": 65,
+          "percent": 8
+        },
+        {
+          "frame": 77,
+          "percent": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "curve_set",
+    "arguments": {
+      "parameter": "orb.density",
+      "keys": [
+        {
+          "frame": 0,
+          "percent": 60
+        },
+        {
+          "frame": 22,
+          "percent": 100
+        },
+        {
+          "frame": 26,
+          "percent": 115
+        },
+        {
+          "frame": 36,
+          "percent": 65
+        },
+        {
+          "frame": 47,
+          "percent": 35
+        },
+        {
+          "frame": 58,
+          "percent": 30
+        },
+        {
+          "frame": 77,
+          "percent": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "material_set",
+    "arguments": {
+      "emitter": "rift_lens",
+      "index": 0,
+      "material": {
+        "distortion": -0.026,
+        "frequency": 5
+      }
+    }
+  },
+  {
+    "name": "timeline_set",
+    "arguments": {
+      "frame": 36
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "field_spokes",
+      "add": true,
+      "values": {
+        "count": 85,
+        "start": 6,
+        "duration": 8,
+        "life": 53,
+        "shape": "point",
+        "position": [
+          0,
+          -0.33,
+          0
+        ],
+        "size": 0.0072,
+        "size_spread": 0.57,
+        "color": [
+          0.08,
+          0.55,
+          1,
+          0.72
+        ],
+        "trail": 5,
+        "spawn": [
+          {
+            "op": "set",
+            "target": "theta",
+            "value": "index*2.39996"
+          },
+          {
+            "op": "set",
+            "target": "tilt",
+            "value": "rand(-0.1,0.1)"
+          }
+        ],
+        "update": [
+          {
+            "op": "add",
+            "target": "theta",
+            "value": ".064+tilt*.12"
+          },
+          {
+            "op": "set",
+            "target": "ring",
+            "value": "(0.72+tilt)*smoothstep(0,0.27,t)*(1-smoothstep(0.7,1,t))"
+          },
+          {
+            "op": "set",
+            "target": "position",
+            "value": "vec3(ring*cos(theta),-0.355+sin(theta*5+frame*.33)*.011,ring*sin(theta))"
+          }
+        ],
+        "renderers": [
+          {
+            "kind": "ribbon",
+            "scale": 0.47,
+            "fade_in": 0.23,
+            "fade_out": 0.31,
+            "taper": 0.6,
+            "material": {
+              "blend": "add",
+              "emission": 0.74,
+              "glow": 0.55
+            }
+          },
+          {
+            "kind": "sprite",
+            "fade_in": 0.18,
+            "fade_out": 0.42,
+            "material": {
+              "blend": "add",
+              "glow": 0.46,
+              "emission": 1.45
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "light_scan",
+      "add": true,
+      "values": {
+        "count": 1,
+        "position": [
+          0,
+          -0.25,
+          0.05
+        ],
+        "start": 16,
+        "life": 49,
+        "size": 0.54,
+        "color": [
+          0.13,
+          0.69,
+          1,
+          0.92
+        ],
+        "update": [
+          {
+            "op": "set",
+            "target": "position.y",
+            "value": "-.36 + .63*t"
+          },
+          {
+            "op": "set",
+            "target": "color.a",
+            "value": "sin(t*pi)"
+          }
+        ],
+        "renderers": [
+          {
+            "kind": "light",
+            "fade_in": 0.21,
+            "fade_out": 0.33,
+            "scale": 1.48,
+            "material": {
+              "emission": 2.17
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "field_lift",
+      "add": true,
+      "values": {
+        "count": 87,
+        "position": [
+          0,
+          -0.35,
+          0
+        ],
+        "start": 15,
+        "duration": 35,
+        "life": 17,
+        "life_spread": 0.38,
+        "shape": "ring",
+        "radius": 0.47,
+        "speed": 0.024,
+        "spread": 14,
+        "drag": 0.023,
+        "turbulence": 0.001,
+        "frequency": 5,
+        "trail": 3,
+        "size": 0.0046,
+        "size_spread": 0.44,
+        "speed_spread": 0.41,
+        "color": [
+          0.11,
+          0.48,
+          1,
+          0.91
+        ],
+        "renderers": [
+          {
+            "kind": "sprite",
+            "fade_in": 0.19,
+            "fade_out": 0.49,
+            "material": {
+              "blend": "add",
+              "emission": 1.7,
+              "glow": 0.97
+            }
+          },
+          {
+            "kind": "ribbon",
+            "scale": 0.31,
+            "fade_in": 0.17,
+            "fade_out": 0.55,
+            "material": {
+              "blend": "add",
+              "emission": 0.61
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "field_spokes",
+      "values": {
+        "count": 63,
+        "color": [
+          0.06,
+          0.46,
+          0.95,
+          0.36
+        ],
+        "life": 50,
+        "trail": 6,
+        "size": 0.006
+      }
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "light_scan",
+      "values": {
+        "size": 0.46,
+        "color": [
+          0.08,
+          0.54,
+          0.89,
+          0.86
+        ],
+        "life": 42
+      }
+    }
+  },
+  {
+    "name": "simulation_patch",
+    "arguments": {
+      "emitter": "field_lift",
+      "values": {
+        "size": 0.0052,
+        "trail": 4,
+        "count": 138,
+        "shape": "ring",
+        "speed": 0.015
+      }
+    }
+  },
+  {
+    "name": "stage_update",
+    "arguments": {
+      "brief": "超时空传送   ·   Ardent  /  力场汇聚、履带重构、撤离。先看 F22，再比较 F36–55 车体边缘。"
+    }
+  },
+  {
+    "name": "simulation_validate",
+    "arguments": {
+      "first": 0
+    }
+  },
+  {
+    "name": "project_save",
+    "arguments": {
+      "path": "Arrival.json"
+    }
+  },
+  {
+    "name": "preview_sheet",
+    "arguments": {
+      "frames": [
+        8,
+        15,
+        23,
+        28,
+        32,
+        36,
+        40,
+        46,
+        50,
+        56,
+        64,
+        78
+      ],
+      "width": 256,
+      "columns": 4,
+      "background": [
+        30,
+        35,
+        42
+      ]
+    },
+    "out": "Arrival.png"
+  },
+  {
+    "name": "preview_frame",
+    "arguments": {
+      "frame": 40,
+      "width": 512,
+      "background": [
+        34,
+        39,
+        47
+      ]
+    },
+    "out": "Arrival-large.png"
+  },
+  {
+    "name": "preview_frame",
+    "arguments": {
+      "frame": 40,
+      "width": 128,
+      "background": [
+        20,
+        24,
+        32
+      ]
+    },
+    "out": "Arrival-card.png"
+  },
+  {
+    "name": "analyze_quality",
+    "arguments": {
+      "width": 192,
+      "stride": 1,
+      "expect_fade": true
+    }
+  }
+]

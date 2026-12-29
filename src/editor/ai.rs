@@ -27,10 +27,8 @@ impl Default for Panel {
     }
 }
 impl Editor {
-    pub(super) fn ai_update(&mut self, ctx: &Context) {
-        if let Some((_, rx)) = &self.ai.live
-            && let Ok(event) = rx.try_recv()
-        {
+    fn service_request(&mut self, ctx: &Context, request: Option<Request>) {
+        if let Some(event) = request {
             match event {
                 Request::Read(s) => {
                     let _ = s.send(View {
@@ -49,6 +47,7 @@ impl Editor {
                         || before.p != self.p
                         || self.pending.is_some()
                         || self.loading.is_some()
+                        || self.studio.importing()
                         || self.pack.is_some()
                         || self.progress.is_some()
                         || ctx.input(|i| i.pointer.any_down())
@@ -77,38 +76,26 @@ impl Editor {
                             }
                         };
                         if let Some(p) = change {
-                            if matches!(
+                            let replacement = matches!(
                                 action.as_str(),
                                 "project_open"
                                     | "project_create"
+                                    | "weapon_create"
                                     | "candidate_apply"
                                     | "project_restore"
-                            ) {
+                            );
+                            if replacement {
                                 self.studio.reuse_scene = false;
+                                self.studio.only = false;
                             }
-                            if old != p
-                                && matches!(
-                                    action.as_str(),
-                                    "project_open"
-                                        | "project_create"
-                                        | "candidate_apply"
-                                        | "project_restore"
-                                        | "undo"
-                                        | "redo"
-                                )
-                            {
+                            if old != p && (replacement || matches!(action.as_str(), "undo" | "redo")) {
                                 self.forget_preview();
                             }
                             if workbench::Desk::page_for(&old) != workbench::Desk::page_for(&p) {
-                                self.desk.page = workbench::Desk::page_for(&p);
-                                self.desk.compare = 0;
                                 self.desk.detail = false;
                             }
-                            if studio::Tools::has_water(&old) != studio::Tools::has_water(&p) {
-                                self.studio.water = studio::Tools::has_water(&p);
-                                self.studio.examples = self.studio.water;
-                            }
                             self.p = p;
+                            self.sync_project_ui(&old, replacement);
                             self.curve.reset_selection();
                             self.playing = false;
                             self.seek(after.frame);
@@ -130,6 +117,10 @@ impl Editor {
             }
             ctx.request_repaint();
         }
+    }
+    pub(super) fn ai_update(&mut self, ctx: &Context) {
+        let request = self.ai.live.as_ref().and_then(|(_, rx)| rx.try_recv().ok());
+        self.service_request(ctx, request);
         let panel = &mut self.ai;
         if !panel.open {
             return;
@@ -239,6 +230,57 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_mcp_changes_and_history_select_the_correct_library() {
+        use crate::editor::review_ui::tests::run;
+        let ctx = Context::default();
+        let mut initial = Project::preset(0);
+        initial.grid = 128;
+        let mut water = initial.clone();
+        water.add_layer("splash", 0).unwrap();
+        let mut naval = water.clone();
+        naval.stack.base.enabled = false;
+        naval.simulation = Some(std::sync::Arc::new(serde_json::from_value(serde_json::json!({
+            "emitters":[{"name":"spray","count":1}]
+        })).unwrap()));
+        let mut app = Editor::new(&ctx, None, initial.clone(), None);
+        let apply = |app: &mut Editor, action: &str, project: &Project| {
+            let (ack, result) = std::sync::mpsc::channel();
+            let request = Request::Change {
+                before: Box::new(View { p: app.p.clone(), frame: app.playhead }),
+                after: Box::new(View { p: project.clone(), frame: 3 }),
+                action: action.into(),
+                ack,
+                deadline: Instant::now() + Duration::from_secs(5),
+            };
+            app.service_request(&ctx, Some(request));
+            result.try_recv().unwrap().unwrap();
+            assert_eq!(app.playhead, 3);
+        };
+        let library = |app: &Editor| {
+            (app.studio.examples, app.studio.systems, app.studio.water)
+        };
+        app.desk.page = 2;
+        app.studio.only = true;
+        apply(&mut app, "weapon_create", &naval);
+        assert_eq!(library(&app), (true, true, false));
+        assert_eq!(app.desk.page, 0);
+        assert!(!app.studio.only);
+        let labels = run(&ctx, &mut app, vec![], vec2(1180., 800.));
+        assert!(labels.iter().any(|(text, _)| text.contains("1 个发射器")));
+        apply(&mut app, "undo", &naval);
+        assert_eq!(library(&app), (false, false, false));
+        apply(&mut app, "redo", &initial);
+        assert_eq!(library(&app), (true, true, false));
+        apply(&mut app, "project_patch", &water);
+        assert_eq!(library(&app), (true, false, true));
+        apply(&mut app, "project_patch", &naval);
+        assert_eq!(library(&app), (true, true, false));
+        apply(&mut app, "project_open", &initial);
+        assert_eq!(library(&app), (false, false, false));
+    }
+
     #[test]
     #[ignore = "requires a GPU"]
     fn live_http_edits_and_human_undo() {

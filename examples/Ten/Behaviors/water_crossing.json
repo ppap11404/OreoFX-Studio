@@ -1,0 +1,29 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "water_wet": false,
+    "water_ready": false,
+    "water_distance": 0
+  },
+  "parameters": {
+    "water_surface": [-0.36,0.003]
+  },
+  "modules": {
+    "water_crossing": [
+      {"op": "set","target": "water_distance","value": "position.y-system.water_surface.x"},
+      {"op": "call","module": "water_check"}
+    ],
+    "water_field_crossing": [
+      {"op": "sample","channel": "distance","target": "water_distance"},
+      {"op": "call","module": "water_check"}
+    ],
+    "water_check": [
+      {"op": "set","target": "water_wet","value": "water_distance < 0","when": "!water_ready"},
+      {"op": "emit","event": "water_enter","when": "water_ready && !water_wet && water_distance < -abs(system.water_surface.y)"},
+      {"op": "emit","event": "water_exit","when": "water_ready && water_wet && water_distance > abs(system.water_surface.y)"},
+      {"op": "set","target": "water_wet","value": true,"when": "water_distance < -abs(system.water_surface.y)"},
+      {"op": "set","target": "water_wet","value": false,"when": "water_distance > abs(system.water_surface.y)"},
+      {"op": "set","target": "water_ready","value": true}
+    ]
+  }
+}

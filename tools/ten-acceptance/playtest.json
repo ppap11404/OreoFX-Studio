@@ -1,0 +1,22 @@
+[
+  {"name":"session_info","arguments":{}},
+  {"name":"game_test_info","arguments":{}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Naval.png","out":"InGame/Naval","frames":[1,4,9,15,22,30,43,59],"performance":false,"terrain":"water","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Naval"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Collapse.png","out":"InGame/Collapse","frames":[0,6,13,18,22,30,34,47,54],"performance":false,"terrain":"grass","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Collapse"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Armor.png","out":"InGame/Armor","frames":[0,3,7,14,20,30,39,53],"performance":false,"terrain":"grass","divisor":4,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Armor"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Tesla.png","out":"InGame/Tesla","frames":[5,8,9,13,20,21,25,40,41,46],"performance":false,"terrain":"night","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Tesla"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Chrono.png","out":"InGame/Chrono","frames":[8,15,22,30,40,48,55,65,75],"performance":false,"terrain":"night","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Chrono"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Mushroom.png","out":"InGame/Mushroom","frames":[3,7,13,19,23,29,39,52,69,86],"performance":false,"terrain":"grass","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Mushroom"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Salvo.png","out":"InGame/Salvo","frames":[3,9,14,19,26,32,38,44,53],"performance":false,"terrain":"grass","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Salvo"}},
+  {"name":"effect_game_test","arguments":{"path":"Export/Weapon.png","out":"InGame/Weapon","frames":[2,6,9,14,21,26,30,45],"performance":false,"terrain":"grass","divisor":2,"mount":"cell"}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Weapon"}},
+  {"name":"effect_game_test","arguments":{"path":"Twin_8","out":"InGame/Twin","frames":[3,6,7,9,13,21,32],"performance":false,"terrain":"grass","divisor":4,"mount":"cell","views":[0,1,2,3,4,5,6,7]}},
+  {"name":"game_test_info","arguments":{"path":"InGame/Twin"}}
+]

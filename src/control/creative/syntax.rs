@@ -20,7 +20,7 @@ const OPS: &[(&str, &str, &str, &str)] = &[
     (
         "field",
         "",
-        "layer as from to step strip values",
+        "layer as from to step strip values grid",
         "density velocity",
     ),
     (

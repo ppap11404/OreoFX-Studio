@@ -1,0 +1,29 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "shock_axis": [0,0,0],
+    "shock_radius": 0
+  },
+  "parameters": {
+    "shock_center": [0,-0.36,0],
+    "shock_motion": [0.057,0.115,0.038,0.012]
+  },
+  "modules": {
+    "ground_shock": [
+      {"op": "call","module": "ground_shock_seed","when": "length(shock_axis) < 0.5"},
+      {"op": "add","target": "shock_radius","value": "max(0,system.shock_motion.x)*exp(-max(0,system.shock_motion.y)*(age-1))","when": "age > 0"},
+      {"op": "set","target": "position","value": "system.shock_center+shock_axis*shock_radius"},
+      {"op": "add","target": "position.y","value": "system.shock_motion.z*sin(pi*saturate(t*1.85))"},
+      {"op": "set","target": "velocity","value": 0},
+      {"op": "set","target": "size","value": "max(0,system.shock_motion.w)*(1+1.45*t)"},
+      {"op": "set","target": "color.a","value": "1-smoothstep(0.10,1,t)"},
+      {"op": "emit","event": "shock_lift","when": "age == 1"}
+    ],
+    "ground_shock_seed": [
+      {"op": "set","target": "shock_axis","value": "position-system.shock_center"},
+      {"op": "set","target": "shock_axis.y","value": 0},
+      {"op": "set","target": "shock_radius","value": "length(shock_axis)"},
+      {"op": "set","target": "shock_axis","value": "if(shock_radius>0.0001,normalize(shock_axis),vec3(cos(index*2.399963),0,sin(index*2.399963)))"}
+    ]
+  }
+}

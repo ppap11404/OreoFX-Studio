@@ -2,7 +2,7 @@
 
 ## 先选工程
 
-调用 session_info、project_get、workspace_list、parameter_list。确认工作目录、只读权限、当前工程与导出区间。v6.0 的完整服务提供 136 个工具，只读服务提供 51 个。若服务只列出旧版工具，检查实际可执行文件路径和版本，重连新版进程后再编辑。也可用便携包内的 OreoFX-MCP.exe --batch 执行同一组操作。
+调用 session_info、project_get、workspace_list、parameter_list。确认工作目录、只读权限、当前工程与导出区间。v10.0 的完整服务提供 164 个工具，只读服务提供 66 个。若服务只列出旧版工具，检查实际可执行文件路径和版本，重连新版进程后再编辑。也可用便携包内的 OreoFX-MCP.exe --batch 执行同一组操作。
 
 已有工程先另存。新建查 preset_list，project_create 的 preset 和 example 二选一。example 可选 EmberDrift（多源爆燃）、CrownStorm（雷暴蘑菇云）、ChronoGate（超时空穹顶）、Vortex（离子漩涡）。新建或打开后再取 project_get、layer_list 和 parameter_list。编辑子效果用 parameter_list 传 layer，粒子、发射源与 VDB 用 layer_get 查 id。
 

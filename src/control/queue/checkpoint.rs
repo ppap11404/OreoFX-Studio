@@ -5,7 +5,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 
-const MAGIC: &[u8] = b"OreoFX/3 RGBA\0";
+const MAGIC: &[u8] = b"OreoFX/10 RGBA+audit\0";
 pub(in crate::control) struct Cache {
     root: Option<PathBuf>,
     source: String,
@@ -65,21 +65,22 @@ impl Cache {
         }
         let name = format!("f{i:05}-d{:02}-{w}.ofxc", p.scene.view);
         let file = root.join(&name);
-        if let Ok(pixels) = load(&file, w, &self.source) {
+        if let Ok((pixels, metrics)) = load(&file, w, &self.source) {
             // Advect the simulation without raymarching the already stored view.
             gpu.frame_checked(p, i, 0, active)?;
+            metrics.replay();
             self.reused += 1;
             self.owned.push(file);
             return Ok(pixels);
         }
-        let pixels = gpu.frame_checked(p, i, w, active)?;
-        if file.symlink_metadata().is_err() {
-            let image = image::RgbaImage::from_raw(w, w, pixels).ok_or("Invalid GPU output")?;
-            let mut buf = std::io::Cursor::new(Vec::new());
-            image
-                .write_to(&mut buf, image::ImageFormat::Png)
-                .map_err(err)?;
-            let data = buf.into_inner();
+        let (pixels, metrics) = output::audit::checkpoint(|| gpu.frame_checked(p, i, w, active));
+        let pixels = pixels?;
+        // Never reuse a degraded sample after a restart. The next run may
+        // have a different adapter or more memory available for refinement.
+        if let Some(metrics) = metrics
+            && file.symlink_metadata().is_err()
+        {
+            let data = encode(w, &pixels, &metrics)?;
             storage::write_file(&file, |f| {
                 f.write_all(MAGIC).map_err(err)?;
                 f.write_all(&identity(&file, &self.source, &data))
@@ -88,16 +89,28 @@ impl Cache {
             })
             .map_err(|e| format!("Could not checkpoint {name}: {e}"))?;
             self.owned.push(file);
-            return Ok(image.into_raw());
         }
         // A corrupted checkpoint is ignored and never overwritten.
         Ok(pixels)
     }
 }
 
+fn encode(w: u32, pixels: &[u8], metrics: &output::audit::Metrics) -> Res<Vec<u8>> {
+    use image::ImageEncoder;
+    if pixels.len() != (w * w * 4) as usize {
+        return Err("Invalid GPU output".into());
+    }
+    let mut data = serde_json::to_vec(metrics).map_err(err)?;
+    data.push(b'\n');
+    image::codecs::png::PngEncoder::new(&mut data)
+        .write_image(pixels, w, w, image::ExtendedColorType::Rgba8)
+        .map_err(err)?;
+    Ok(data)
+}
+
 fn identity(path: &Path, key: &str, bytes: &[u8]) -> [u8; 32] {
     // The generated name carries frame, view and width. Bind it to the
-    // entire source revision as well as to the compressed RGBA payload.
+    // entire source revision, the audit metrics and compressed RGBA payload.
     let mut hash = Sha256::new();
     hash.update(key.as_bytes());
     hash.update(
@@ -109,19 +122,29 @@ fn identity(path: &Path, key: &str, bytes: &[u8]) -> [u8; 32] {
     hash.update(bytes);
     hash.finalize().into()
 }
-fn load(file: &Path, w: u32, key: &str) -> Res<Vec<u8>> {
+fn load(file: &Path, w: u32, key: &str) -> Res<(Vec<u8>, output::audit::Metrics)> {
     let meta = file.symlink_metadata().map_err(err)?;
     if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
         return Err("Unusable checkpoint".into());
     }
     let bytes = fs::read(file).map_err(err)?;
+    decode(file, w, key, &bytes)
+}
+fn decode(file: &Path, w: u32, key: &str, bytes: &[u8]) -> Res<(Vec<u8>, output::audit::Metrics)> {
     let raw = bytes
         .strip_prefix(MAGIC)
         .ok_or("Not an Oreo FX checkpoint")?;
     if raw.len() < 32 || identity(file, key, &raw[32..])[..] != raw[..32] {
         return Err("Incomplete checkpoint".into());
     }
-    let decoder = png::Decoder::new(std::io::Cursor::new(&raw[32..]));
+    let data = &raw[32..];
+    let end = data
+        .iter()
+        .take(4096)
+        .position(|&b| b == b'\n')
+        .ok_or("Missing audit metrics")?;
+    let metrics = serde_json::from_slice(&data[..end]).map_err(err)?;
+    let decoder = png::Decoder::new(std::io::Cursor::new(&data[end + 1..]));
     let mut source = decoder.read_info().map_err(err)?;
     let info = source.info();
     if info.width != w
@@ -134,7 +157,38 @@ fn load(file: &Path, w: u32, key: &str) -> Res<Vec<u8>> {
     }
     let mut pixels = vec![0; (w * w * 4) as usize];
     source.next_frame(&mut pixels).map_err(err)?;
-    Ok(pixels)
+    Ok((pixels, metrics))
+}
+
+#[test]
+fn checkpoint_carries_verified_frame_statistics_and_rgba() -> Res<()> {
+    use output::audit::{self, Observe};
+    let original = Observe::begin();
+    let ((), stats) = audit::checkpoint(|| {
+        audit::refinement(4, 77, 77);
+        audit::instances(192, 44, 7002, 8941);
+    });
+    let pixels = (0..=255).collect::<Vec<u8>>();
+    let path = Path::new("f00004-d02-8.ofxc");
+    let key = "project";
+    let data = encode(8, &pixels, &stats.unwrap())?;
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend_from_slice(&identity(path, key, &data));
+    bytes.extend_from_slice(&data);
+    let (rgba, loaded) = decode(path, 8, key, &bytes)?;
+    assert_eq!(rgba, pixels);
+    let expected = json!(original.report());
+    let resumed = Observe::begin();
+    loaded.replay();
+    assert_eq!(json!(resumed.report()), expected);
+    assert!(decode(path, 8, "other", &bytes).is_err());
+    assert!(decode(path, 16, key, &bytes).is_err());
+    assert!(decode(Path::new("f00005-d02-8.ofxc"), 8, key, &bytes).is_err());
+    bytes[MAGIC.len() + 34] ^= 1;
+    assert!(decode(path, 8, key, &bytes).is_err());
+    let ((), degraded) = audit::checkpoint(|| audit::refinement(5, 401, 200));
+    assert!(degraded.is_none() && resumed.report().degraded);
+    Ok(())
 }
 
 // The receipt covers each file, its relative name and length, even for a

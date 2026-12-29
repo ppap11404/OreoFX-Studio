@@ -54,7 +54,14 @@ fn standalone_resets_the_entire_scene_but_keeps_output_preferences() {
             }
             assert!(fresh == expected, "preset {i} after {}", item.id);
             let attached = main_preset(&old, i, true);
-            assert!(attached.scene == old.scene && attached.stack == old.stack);
+            let mut retained = old.stack.clone();
+            if old.simulation.is_some() { retained.base.enabled = true; }
+            assert!(attached.scene == old.scene && attached.stack == retained,"attached {i} after {}",item.id);
+            assert_eq!(attached.simulation, old.simulation);
+            assert_eq!(attached.channels, old.channels);
+            assert_eq!(attached.stage, old.stage);
+            assert_eq!(attached.exchange, old.exchange);
+            assert!(attached.valid(), "invalid reuse {i} after {}",item.id);
             assert_eq!(attached.preset, i);
         }
     }

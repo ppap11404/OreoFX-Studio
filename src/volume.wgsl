@@ -7,6 +7,7 @@ struct Settings {
     fuel:vec4f, circulation:vec4f, center:vec4f, breeze:vec4f, axis:vec4f,
     horizontal:vec4f, vertical:vec4f, eye:vec4f, sun:vec4f,
     solver:vec4f, relief:vec4f, reactive:vec4f, sunColor:vec4f, skyColor:vec4f, groundColor:vec4f,
+    adaptive:vec4f, kinetics:vec4f, optical:vec4f,
     jets:array<vec4f,36>, procedural:array<vec4f,PROC_WORDS>
 }
 @group(0) @binding(0) var<uniform> u: Settings;
@@ -42,13 +43,13 @@ override HIGH_ORDER:bool=false;
 // coarse cell so individual vortices can entrain particles outside dense smoke.
 @compute @workgroup_size(4,4,4)
 fn sampleFlow(@builtin(global_invocation_id) id:vec3u) {
-    let center=(vec3f(id)+0.5)/24.;
+    let center=(vec3f(id)+0.5)/f32(FLOW_RES);
     var vel=vec3f(0.);
     for(var i=0u;i<8u;i++){
         let d=vec3f(vec3u(i&1u,(i>>1u)&1u,(i>>2u)&1u))-0.5;
-        vel+=textureSampleLevel(field,filt,center+d/48.,0.).xyz;
+        vel+=textureSampleLevel(field,filt,center+d/(2.*f32(FLOW_RES)),0.).xyz;
     }
-    coarseFlow[id.x+24u*(id.y+24u*id.z)]=vec4f(vel*0.125,textureSampleLevel(ink,filt,center,0.).y);
+    coarseFlow[id.x+u32(FLOW_RES)*(id.y+u32(FLOW_RES)*id.z)]=vec4f(vel*0.125,textureSampleLevel(ink,filt,center,0.).y);
 }
 fn occupied(p:vec3i)->bool{
     let i=u32(idx(p));
@@ -186,7 +187,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         var mid=vec3f(0.);
         var foot=uv;
         if advanced {
-            foot=trajectory(uv,v0,-0.5);
+            foot=adaptiveTrace(uv,v0,-0.5);
             mid=(uv-foot)*2.;
             let parcel=textureSampleLevel(transported,filt,foot,0.);
             vel=parcel.xyz;
@@ -206,6 +207,8 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             var vmin=select(vel,vec3f(10.),advanced);
             var vmax=select(vel,vec3f(-10.),advanced);
             var lowDebt=1.;var highDebt=0.;
+            var refinedConsumption=0.;
+            let fraction=fract(foot*f32(N)-0.5);
             for(var j=0;j<8;j++){
                 let a=lo+vec3i(j&1,(j>>1u)&1,(j>>2u)&1);
                 let val=textureLoad(ink,clamp(a,vec3i(0),vec3i(N-1)),0);
@@ -213,6 +216,11 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
                 let flow=textureLoad(field,clamp(a,vec3i(0),vec3i(N-1)),0);
                 vmin=min(vmin,flow.xyz);vmax=max(vmax,flow.xyz);
                 lowDebt=min(lowDebt,flow.w);highDebt=max(highDebt,flow.w);
+                if advanced && u.adaptive.z>0. {
+                    let bits=vec3f(vec3i(j&1,(j>>1u)&1,(j>>2u)&1));
+                    let w=mix(1.-fraction,fraction,bits);
+                    refinedConsumption+=divergenceField[idx(a)]*w.x*w.y*w.z;
+                }
             }
             if advanced {
                 dye=clamp(dye,mn,mx);
@@ -262,6 +270,14 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             if advanced && u.solver.z>0. {
                 vel+=cascade(uv,domain,outward,small,shear)*curlPower*u.solver.z;
             }
+            if advanced && u.adaptive.w>0.{
+                let braid=roll(domain*(f32(N)/47.)+small*0.14+vort*0.11);
+                // Modulate tangential stretching by the local curl residual.
+                let plane=braid-dot(braid,outward)*outward;
+                let spinRate=length(curl_at(ij));
+                let gain=(0.00066+0.0042*smoothstep(0.0008,0.018,spinRate))*(0.27+shear*0.73);
+                vel+=plane*gain*curlPower*u.adaptive.w;
+            }
             vel+=slip*curlPower*(0.0019+0.0028*entrain);
             let cap=vec3f(outward.x*max(0.,outward.y),-0.31*dot(outward.xz,outward.xz),outward.z*max(0.,outward.y));
             vel+=curlPower*0.0032*cap*mixZone;
@@ -281,7 +297,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
                 air=min(1.8,available*(0.75+0.54*exposed+0.18*entrain)/(1.+0.16*max(0.,dye.x-0.65)));
                 // Integrate a first-order fuel reaction, limiting by local
                 // oxygen mass even for the largest allowed artist gain.
-                let ignition=smoothstep(0.04,0.52,dye.y+reaction*0.22);
+                let ignition=smoothstep(0.04,0.52,(dye.y+reaction*0.22)/u.kinetics.x);
                 if u.reactive.z>0.{
                     // A bounded scalar diffusion step. Oxygen deficiency and hot
                     // fresh fuel cross the interface at different rates.
@@ -292,7 +308,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
                     let k=u.reactive.z*(0.085+0.12*shear);
                     dye+=vec4f(0.18,1.,0.22,0.28)*(sum/6.-dye)*k;
                 }
-                let reactionRate=rate*air*(0.84+0.36*ignition);
+                let reactionRate=rate*air*(0.84+0.36*ignition)*u.kinetics.y;
                 consume=min(available*0.78,dye.z*(1.-exp(-reactionRate)));
                 if u.reactive.y>0. && dye.z>0.002 && available>0.008 {
                     // Predictor/corrector across three reaction substeps. Resolve
@@ -304,37 +320,42 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
                     var fuelLeft=dye.z;
                     let sigma=0.32*(mx.y-mn.y)*front;
                     for(var step=0;step<3;step++){
-                        let left=smoothstep(0.028,0.45,drive-sigma);
-                        let right=smoothstep(0.028,0.45,drive+sigma);
+                        let left=smoothstep(0.028,0.45,(drive-sigma)/u.kinetics.x);
+                        let right=smoothstep(0.028,0.45,(drive+sigma)/u.kinetics.x);
                         let lit=0.5*(left+right);
                         let contact=air*oxygenLeft/max(0.0001,available);
-                        let rate0=u.fuel.z*(0.04+0.125*exposed+0.071*shear+0.085*front);
+                        let rate0=u.fuel.z*(0.04+0.125*exposed+0.071*shear+0.085*front)*u.kinetics.y;
                         let moles=min(oxygenLeft*0.78,fuelLeft*(1.-exp(-rate0*contact*lit/3.)));
                         oxygenLeft-=moles/0.78;
                         fuelLeft-=moles;
-                        drive+=moles*(0.83+0.36*entrain);
+                        drive+=moles*(0.83+0.36*entrain)*u.kinetics.z;
                     }
                     consume=mix(consume,max(0.,dye.z-fuelLeft),saturate(u.reactive.y*0.7));
                 }
+                if u.adaptive.z>0. && refinedConsumption>0. {
+                    let burned=min(available*0.78,dye.z*refinedConsumption);
+                    let blend=saturate(u.adaptive.z*(0.39+0.26*shear+0.11*entrain));
+                    consume=mix(consume,burned,blend);
+                }
                 deficit=saturate(deficit+consume/(0.78*max(0.0001,u.circulation.w)));
-                dye.x+=consume*deficit*(0.13+u.reactive.w*0.26);
+                dye.x+=consume*deficit*(0.13+u.reactive.w*0.26)*u.kinetics.w;
                 if u.reactive.w>0. {
                     let residue=smoothstep(0.09,0.93,deficit)*(1.-smoothstep(0.18,0.96,dye.y));
-                    let charred=min(dye.z,dye.z*residue*0.031*u.reactive.w);
+                    let charred=min(max(0.,dye.z-consume),dye.z*residue*0.031*u.reactive.w*u.kinetics.w);
                     dye.z-=charred;dye.x+=charred*0.62;
                     dye.y*=exp(-residue*u.reactive.w*0.015);
                 }
-                dye.y+=consume*(0.15*ignition+0.24*exposed);
+                dye.y+=consume*(0.15*ignition+0.24*exposed)*u.kinetics.z;
             }
             let plume=min(0.08,0.019*u.circulation.x*consume);
             vel+=outward*plume*(0.38+shear*0.62);
             dye.x+=consume*max(0.,1.-air)*0.19;
             dye.z-=consume;
             reaction=min(1.,reaction+consume*(2.62+0.47*entrain));
-            dye.y+=consume*(0.42+0.87*exposed+0.21*entrain);
+            dye.y+=consume*(0.42+0.87*exposed+0.21*entrain)*select(1.,u.kinetics.z,advanced);
             // Leave a curling trace where the luminous front has cooled.
             let cooling=1.-smoothstep(0.15,0.87,dye.y);
-            dye.x+=consume*0.085+reaction*cooling*(0.052+0.024*shear)*min(1.,dye.x*8.);
+            dye.x+=(consume*0.085+reaction*cooling*(0.052+0.024*shear)*min(1.,dye.x*8.))*select(1.,u.kinetics.w,advanced);
             dye.y*=exp(-0.042*exposed*u.fuel.w);
         }
         vel*=0.95;
@@ -398,6 +419,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
             vel=mix(vel,impulse/amount,min(1.,amount*2.5*fade)*min(fade,1.)*0.9);
         }
     }
+    if u.arcOptions.z>1. {crownSource(p,t,eddy,&vel,&dye,&reaction);}
     if (cells[0]&2u)!=0u && u.accents.w>0.{
         let strength=max(mesh_power(ij),max(max(mesh_power(ij+X),mesh_power(ij-X)),
             max(max(mesh_power(ij+Y),mesh_power(ij-Y)),max(mesh_power(ij+Z),mesh_power(ij-Z)))));
@@ -435,10 +457,12 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
         vel+=atten*(u.breeze.xyz*0.003+rotor*u.circulation.z*0.012+jitter*u.circulation.y*0.012);
     }
     if u.procedural[0].w>0. { procedural(p,t,eddy,&vel,&dye,&reaction); }
+    if inputs[0]>0. { injectChannels(uv,&vel,&dye,&reaction,&deficit); }
     if u.relief.w>0.{dye.w=vaporMass;}
     if wetField[0].x>0. {
         let policy=wetField[0];
-        let pt=clamp(uv*24.-0.5,vec3f(0.),vec3f(22.999));
+        let wetGrid=u32(policy.x);
+        let pt=clamp(uv*policy.x-0.5,vec3f(0.),vec3f(policy.x-1.001));
         let o=vec3u(pt);
         let alpha=fract(pt);
         var packet=vec4f(0.);
@@ -446,7 +470,7 @@ fn advect(@builtin(global_invocation_id) gid:vec3u){
            let bits=vec3u(j&1u,(j>>1u)&1u,(j>>2u)&1u);
            let weight=mix(1.-alpha,alpha,vec3f(bits));
            let k=o+bits;
-           let f=wetField[1u+k.x+24u*(k.y+24u*k.z)];
+           let f=wetField[1u+k.x+wetGrid*(k.y+wetGrid*k.z)];
            packet+=vec4f(f.xyz*f.w,f.w)*(weight.x*weight.y*weight.z);
         }
         if packet.w>0.0005{
@@ -555,14 +579,22 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     let sun=u.sun.xyz;
     let start=(right*(uv.x-u.horizontal.w)-up*(uv.y-u.camera.w))/u.camera.z;
     var bins:array<f32,16>;
-    let record=u.eye.w>0.;
+    let record=(u32(u.eye.w)&1u)!=0u;
     let imported=u.sun.w>0.;
     var alpha=0.;var rgb=vec3f(0);
     let pixel=id.x+id.y*n;
+    // +eye points toward the viewer. Stop marching at the actual surface
+    // depth, leaving the foreground portion of a partially intersected cloud.
+    var sceneZ=-1e8;
+    if u.eye.w>=2. {sceneZ=bitcast<f32>(profileOut[pixel].x);}
     let arcing=u.arcOptions.x>0.;
     let clock=crownClock(t);
     var strand=vec4f(0.);
-    if arcing{strand=strands[pixel];}
+    if arcing{
+        strand=strands[pixel];
+        if strand.y<sceneZ {strand.x=0.;}
+        if strand.w<sceneZ {strand.z=0.;}
+    }
     var transmission=vec2f(1.);
     let stride=select(0.0058,0.0041,n>=512u);
     let stepSize=select(stride,select(0.0068,0.0043,n>=512u),u.arcOptions.z<=0. && u.vapor.x>0.)*min(1.15,210./f32(N));
@@ -616,6 +648,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         lastSample=max(-1.72,max(lo.x,max(lo.y,lo.z)));
         cursor=max(0,i32(floor((firstSample-max(-1.72,enter))/stepSize)));
     }
+    lastSample=max(lastSample,sceneZ);
     loop{
         if lattice {
             dist=firstSample-stepSize*f32(cursor);
@@ -715,6 +748,14 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         if advanced && u.relief.y>0. {
             s=reconstruct(loc,s,footprint);
         }
+        if advanced && u.optical.z>0. && !imported {
+            // Frame-local exposure along advected trajectories. The global
+            // post shutter can still integrate whole layers and transforms.
+            let distance=length(path);
+            let blurAxis=path*min(0.09,0.018/max(0.0001,distance))*u.optical.z;
+            let average=0.5*(sampleInk(loc-blurAxis)+sampleInk(loc+blurAxis));
+            s=mix(s,average,0.39*smoothstep(footprint,footprint*5.,length(blurAxis)));
+        }
         let puffs=dot(vec4f(coarse.w,b.w,c.w,micro.w)-0.495,vec4f(0.31,0.43,0.19,0.07));
         let turbulence=dot(vec4f(fold.x,fine.x,micro.z-0.5,lace.y-0.5),vec4f(0.33,0.28,0.23,0.16));
         let silkUV=g*8.87+(lace.xyz-0.5)*0.22;
@@ -773,8 +814,12 @@ fn render(@builtin(global_invocation_id) id:vec3u){
             let penumbra=exp(-u.ash.w*u.pyro.z*near.x*0.41);
             let direct=cache.x*(0.78+0.22*penumbra);
             // Forward scattering is strongest for a backlit column.
-            let phase=1.+0.24*u.relief.x*max(0.,dot(-eye,sun));
-            lit=vec3f(direct*phase,cache.y,cache.z*u.axis.w);
+            let cosine=clamp(dot(-eye,sun),-1.,1.);
+            let anisotropy=u.optical.y;
+            let hg=(1.-anisotropy*anisotropy)/pow(max(0.001,1.+anisotropy*anisotropy-2.*anisotropy*cosine),1.5);
+            let phase=1.+0.24*u.relief.x*max(0.,cosine);
+            let scatter=phase*mix(1.,clamp(hg,0.14,3.65),0.47*min(1.,u.relief.x));
+            lit=vec3f(direct*scatter,cache.y,cache.z*u.axis.w);
             if arcing {
                 bounceArc=max(0.,textureSampleLevel(indirect,filt,p*0.5+0.5,0.).w);
             }
@@ -810,6 +855,11 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         let mineral=u.ash.xyz*u.ash.xyz*ambient*ambient+lightTint*lightTint*emberGlow;
         let diffuseSteam=vec3f(0.67,0.82,0.89)*(0.24+0.78*ambient)+lightTint*lightTint*emberGlow;
         var soot=mix(mineral,diffuseSteam,moisture);
+        if advanced && u.optical.w>0. {
+            let ashClumps=smoothstep(0.37,0.72,micro.w*0.56+lace.w*0.28+silk.w*0.16);
+            let solids=charred*(1.-moisture)*saturate(s.x*1.6)*u.optical.w;
+            soot*=clamp(1.+(ashClumps-0.57)*solids*0.48,0.47,1.43);
+        }
         if u.groundColor.w>0.{
             let horizon=smoothstep(-0.56,0.43,p.y+relief*0.18);
             let ambientTint=mix(u.groundColor.xyz,u.skyColor.xyz,0.42+0.52*horizon)*u.skyColor.w*2.1;
@@ -872,7 +922,8 @@ fn render(@builtin(global_invocation_id) id:vec3u){
     // the rear arc. Vary the dust front in world space so it follows the camera.
     if !vapor && u.wave.x>0. && u.wave.y>0. && u.wave.z>0. && endFade>0. {
         let dy=select(max(0.045,eye.y),min(-0.045,eye.y),eye.y<0.);
-        let ground=start+eye*((-0.385-start.y)/dy);
+        let groundZ=(-0.385-start.y)/dy;
+        let ground=start+eye*groundZ;
         let disk=ground.xz;
         let plane=vec3f(ground.x,0.,ground.z);
         let dust=grains(plane*0.88+seed);
@@ -881,7 +932,7 @@ fn render(@builtin(global_invocation_id) id:vec3u){
         for(var j=0;j<3*STAGE_WORDS;j+=STAGE_WORDS){
             let evt=u.stages[j];
             let f=evt.x/u.wave.w;
-            if f<=0. || f>=1. || evt.y<=0.{continue;}
+            if groundZ<sceneZ || f<=0. || f>=1. || evt.y<=0.{continue;}
             let radius=u.wave.y*evt.z*(1.-pow(1.-f,2.25));
             let width=(0.015+f*0.039)*u.wave.z*evt.z;
             let d=(r-radius)/max(width,1./(u.time.y*u.camera.z));

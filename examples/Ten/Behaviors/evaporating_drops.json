@@ -1,0 +1,26 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "drop_heat": 0,
+    "drop_mass": 1,
+    "drop_radius": 0
+  },
+  "parameters": {
+    "drop_evap": [0.2,0.012,0.18,0.001]
+  },
+  "modules": {
+    "evaporating_drops": [
+      {"op": "sample","channel": "temperature","target": "drop_heat"},
+      {"op": "call","module": "drop_evaporate"}
+    ],
+    "drop_evaporate": [
+      {"op": "set","target": "drop_radius","value": "max(size,0.00001)","when": "drop_radius <= 0"},
+      {"op": "set","target": "drop_mass","value": "saturate(drop_mass-max(0,system.drop_evap.y+max(0,drop_heat-system.drop_evap.x)*system.drop_evap.z))"},
+      {"op": "set","target": "size","value": "drop_radius*sqrt(drop_mass)"},
+      {"op": "set","target": "color.a","value": "smoothstep(0,0.35,drop_mass)"},
+      {"op": "add","target": "velocity.y","value": "system.drop_evap.w*(1-drop_mass)*saturate(drop_heat)"},
+      {"op": "emit","event": "drop_steam","when": "drop_mass <= 0"},
+      {"op": "kill","when": "drop_mass <= 0"}
+    ]
+  }
+}

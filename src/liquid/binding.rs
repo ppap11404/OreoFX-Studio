@@ -32,9 +32,11 @@ impl Source {
 
 pub(super) struct Binding<'a> {
     meshes: &'a [Collider],
+    obstacles: Option<&'a crate::colliders::Obstacles>,
     link: Option<(&'a coupling::Link, &'a Strip)>,
     dynamic: bool,
     mask: Option<Mask>,
+    mask_frame: Option<usize>,
     emitter: Option<&'a Collider>,
     sampler: SurfaceSampler<'a>,
 }
@@ -42,15 +44,46 @@ impl<'a> Binding<'a> {
     pub fn new(input: &'a Inputs) -> Self {
         Self {
             meshes: &input.meshes,
+            obstacles: input.obstacles.as_ref(),
             link: input
                 .exchange
                 .as_ref()
                 .map(|(link, base)| (link.as_ref(), base)),
-            dynamic: input.meshes.iter().any(Collider::animated),
+            dynamic: input.meshes.iter().any(Collider::animated)
+                || input.obstacles.as_ref().is_some_and(|o| o.animated()),
             mask: None,
+            mask_frame: None,
             emitter: input.emitter.as_ref(),
             sampler: Default::default(),
         }
+    }
+    // Pool entries own a single constant mask across seeks and fractional
+    // forecasts. Animated occupancy always follows the source frame.
+    pub fn resume(&mut self, cached: &mut Option<Mask>) {
+        if !self.dynamic {
+            self.mask = cached.take();
+        }
+    }
+    pub fn save(self, cached: &mut Option<Mask>) {
+        if !self.dynamic {
+            *cached = self.mask;
+        }
+    }
+    // A seek can restore a World without running a step. Recreate moving
+    // occupancy at the requested tick and keep static masks across seeks.
+    pub fn occupancy(&mut self, t: usize, fps: u16) -> Result<Option<&Mask>, String> {
+        if self.meshes.is_empty() && self.obstacles.is_none() {
+            return Ok(None);
+        }
+        if self.mask.is_none() || self.dynamic && self.mask_frame != Some(t) {
+            let mut mask = Mask::scene(self.meshes, super::OCCUPANCY_GRID, t, fps);
+            if let Some(obstacles) = self.obstacles {
+                obstacles.raster(&mut mask, t)?;
+            }
+            self.mask = Some(mask);
+            self.mask_frame = Some(t);
+        }
+        Ok(self.mask.as_ref().filter(|m| m.solid_words().is_some()))
     }
     pub fn advance(
         &mut self,
@@ -62,9 +95,7 @@ impl<'a> Binding<'a> {
     ) -> Result<(), String> {
         let k = world.next;
         let t = s.start + k;
-        if !self.meshes.is_empty() && (self.dynamic || self.mask.is_none()) {
-            self.mask = Some(Mask::scene(self.meshes, 96, t, fps));
-        }
+        self.occupancy(t, fps)?;
         let mask = self
             .mask
             .as_ref()

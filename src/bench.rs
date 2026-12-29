@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Portable stage shared by desktop, batch and MCP. Only source data is serialized.
 //! A parsed document is immutable and shared by undo snapshots and worker clones.
+mod assembly;
 pub mod model;
 pub mod motion;
+mod phase;
 pub mod raster;
+mod scene;
 use crate::project::Project;
+pub use assembly::{ClipDepth, scene_depth, scene_pass, scene_receivers};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use glam::{Mat4, Quat, Vec3};
+pub use scene::{Object, ObjectSource, world_marker, world_markers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -128,7 +133,8 @@ impl Transform {
         }
     }
     pub fn matrix(&self, c: &Camera) -> Mat4 {
-        Mat4::from_translation(c.turn * Vec3::from(self.offset))
+        c.placement
+            * Mat4::from_translation(c.turn * Vec3::from(self.offset))
             * Mat4::from_quat(c.turn * Quat::from_rotation_y(-self.yaw.to_radians()))
             * Mat4::from_scale(Vec3::splat(self.size))
     }
@@ -144,7 +150,15 @@ pub enum Output {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Mount {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub target: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<u32>,
+    pub release: Option<usize>,
+    pub follow_rotation: bool,
+    pub origin: Option<[f32; 3]>,
+    pub depth_bias: f32,
     pub offset: [f32; 3],
     pub pivot: [f32; 2],
     pub size: f32,
@@ -160,7 +174,13 @@ pub struct Mount {
 impl Default for Mount {
     fn default() -> Self {
         Self {
+            name: String::new(),
             target: String::new(),
+            layers: vec![],
+            release: None,
+            follow_rotation: false,
+            origin: None,
+            depth_bias: 0.,
             offset: [0.; 3],
             pivot: [0.5, 0.5],
             size: 0.35,
@@ -181,7 +201,21 @@ impl Mount {
             && self.framing.is_none_or(|[zoom, x, y]| {
                 (0.1..=10.).contains(&zoom) && x.abs() <= 2.5 && y.abs() <= 2.5
             })
-            && self.target.len() <= 128
+            && self.target.len() <= 256
+            && (self.name.is_empty() || scene::valid_name(&self.name))
+            && self.layers.len() <= crate::layers::MAX_LAYERS + 1
+            && self
+                .layers
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == self.layers.len()
+            && self
+                .release
+                .is_none_or(|t| (self.start..=self.end.unwrap_or(20479)).contains(&t))
+            && !(self.follow_yaw && self.follow_rotation)
+            && self.origin.iter().flatten().all(|n| n.abs() <= 16.)
+            && self.depth_bias.abs() <= 4.
             && self.offset.iter().all(|n| n.abs() <= 2.)
             && self.pivot.iter().all(|n| n.abs() <= 2.)
             && (0.01..=4.).contains(&self.size)
@@ -195,6 +229,11 @@ pub struct Stage {
     pub actor: Option<motion::Actor>,
     pub model: Option<model::Model>,
     pub mount: Option<Mount>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<Mount>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub objects: std::collections::BTreeMap<String, Object>,
+    pub holdout: bool,
     pub output: Output,
     pub shadow: bool,
     pub light: Light,
@@ -210,6 +249,8 @@ pub struct Light {
     pub sky: [f32; 3],
     pub bounce: [f32; 3],
     pub spill: f32,
+    /// Contact occlusion in the stage raster, separate from texture AO.
+    pub occlusion: f32,
 }
 impl Default for Light {
     fn default() -> Self {
@@ -222,6 +263,7 @@ impl Default for Light {
             sky: [0.95, 0.99, 1.08],
             bounce: [0.76, 0.70, 0.65],
             spill: 0.68,
+            occlusion: 0.58,
         }
     }
 }
@@ -232,6 +274,7 @@ impl Light {
             && (0.0..=5.).contains(&self.exposure)
             && (0.0..=3.).contains(&self.ambient)
             && (0.0..=4.).contains(&self.spill)
+            && (0.0..=1.).contains(&self.occlusion)
             && self
                 .key
                 .iter()
@@ -252,6 +295,7 @@ impl Light {
 #[derive(Clone, Copy)]
 pub struct Camera {
     pub turn: Quat,
+    placement: Mat4,
     pub screen: Quat,
     pub width: usize,
     pub zoom: f32,
@@ -261,6 +305,7 @@ impl Camera {
     pub fn new(yaw: f32, pitch: f32, width: usize) -> Self {
         Self {
             turn: Quat::from_rotation_y(-yaw.to_radians()),
+            placement: Mat4::IDENTITY,
             screen: Quat::from_rotation_x(pitch.to_radians()),
             width,
             zoom: 1.,
@@ -283,10 +328,7 @@ impl Stage {
                         .as_ref()
                         .is_none_or(|b| self.actor.as_ref().is_some_and(|a| a.has(b)))
             })
-            && self
-                .mount
-                .as_ref()
-                .is_none_or(|m| m.valid() && self.has_target(&m.target))
+            && self.check_scene().is_ok()
     }
     pub fn has_target(&self, name: &str) -> bool {
         if name.is_empty() || name == "center" {
@@ -295,10 +337,12 @@ impl Stage {
         if let Some(k) = name.strip_prefix("bone:") {
             return self.actor.as_ref().is_some_and(|a| a.has(k));
         }
-        self.model.as_ref().is_some_and(|v| v.has(name))
+        self.model.as_ref().is_some_and(|v| v.has(name)) || self.child_target(name)
     }
     pub fn info(&self) -> Value {
-        json!({"actor":self.actor.as_ref().map(|a|a.info()),"model":self.model.as_ref().map(|v|v.info()),"mount":self.mount,"output":self.output,"shadow":self.shadow,"light":self.light})
+        json!({"actor":self.actor.as_ref().map(|a|a.info()),"model":self.model.as_ref().map(|v|v.info()),
+          "mount":self.mount,"mounts":self.mounts,"objects":self.object_info(),"object_ids":self.object_ids(),
+          "output":self.output,"shadow":self.shadow,"holdout":self.holdout,"light":self.light})
     }
     pub fn markers(
         &self,
@@ -306,127 +350,80 @@ impl Stage {
         fps: u16,
         cam: &Camera,
     ) -> Res<std::collections::BTreeMap<String, Mat4>> {
-        let mut m = std::collections::BTreeMap::from([("center".to_string(), Mat4::IDENTITY)]);
-        if let Some(a) = &self.actor {
-            a.markers(frame, fps, cam, &mut m)?
-        }
-        if let Some(v) = &self.model {
-            let parent = v
-                .settings
-                .attach_bone
-                .as_ref()
-                .map(|b| m.get(&format!("bone:{b}")).copied().ok_or("找不到角色挂点"))
-                .transpose()?;
-            v.markers(frame, fps, cam, parent, &mut m)?
-        }
-        Ok(m)
+        Ok(self.posed(frame, fps, cam)?.0)
     }
     pub fn cam(p: &Project, i: usize, w: u32) -> Camera {
         let q = p.evaluated(i);
-        let mut c = Camera::new(q.yaw, q.elevation + q.scene.pitch, w as usize);
+        // scene.pitch tilts the emitter, not the camera. Both models and
+        // particles have to project with exactly the same elevation.
+        let mut c = Camera::new(q.yaw, q.elevation, w as usize);
         c.zoom = q.zoom;
         c.shift = [q.pan * 0.5, q.offset * 0.5];
         c
     }
     pub fn marker_info(&self, p: &Project, i: usize) -> Res<Value> {
         let c = Self::cam(p, i, p.size);
-        let m = self.markers(i, p.fps, &c)?;
+        let m = world_markers(p, i)?;
         let j: serde_json::Map<String, Value> = m
             .into_iter()
-            .map(|(n, a)| {
-                let pt = a.transform_point3(Vec3::ZERO);
+            .map(|(name, a)| {
+                let fx = a.w_axis.truncate();
+                let pt = c.turn * fx * 0.5;
                 let pix = c.project(pt);
                 (
-                    n,
-                    json!({"world":pt.to_array(),"pixel":[pix.x,pix.y],"depth":pix.z}),
+                    name,
+                    json!({"world":pt.to_array(),"pixel":[pix.x,pix.y],"depth":pix.z,
+                "fx":fx.to_array(),"world_matrix":a.to_cols_array(),
+                "direction":a.z_axis.truncate().to_array()}),
                 )
             })
             .collect();
-        Ok(json!({"frame":i,"size":p.size,"markers":j}))
+        Ok(json!({"frame":i,"size":p.size,"markers":j,
+            "attachment_activity":self.all_mounts().map(|m|json!({"name":m.name,"target":m.target,
+                "start":m.start,"active":m.active_at(i),"anchor_frame":m.anchor_time(i),"layers":m.layers})).collect::<Vec<_>>()}))
     }
     pub fn visual(&self) -> bool {
-        self.actor.is_some() || self.model.is_some()
+        self.actor.is_some() || self.model.is_some() || self.objects.values().any(|o| o.visible)
     }
     fn anchor(&self, m: &Mount, frame: usize, fps: u16, cam: &Camera) -> Res<Mat4> {
-        self.markers(if m.follow { frame } else { m.start }, fps, cam)?
-            .get(&m.target)
+        self.markers(m.anchor_time(frame), fps, cam)?
+            .get(if m.target.is_empty() {
+                "center"
+            } else {
+                &m.target
+            })
             .copied()
             .ok_or_else(|| "找不到已绑定的挂点".into())
     }
-    pub(crate) fn local_effect(&self, p: &Project, i: usize, inner: &mut Project) -> Res<()> {
+    #[cfg(test)]
+    fn local_effect(&self, p: &Project, i: usize, inner: &mut Project) -> Res<()> {
         if let Some(m) = &self.mount {
-            if let Some([z, x, y]) = m.framing {
-                inner.zoom = z;
-                inner.pan = x;
-                inner.offset = y
-            }
-            let mut yaw = m.heading;
-            if m.follow_yaw {
-                let cam = Self::cam(p, i, 1);
-                let frame = self.anchor(m, i, p.fps, &cam)?;
-                let forward = cam.turn.conjugate() * frame.transform_vector3(Vec3::Z);
-                if forward.x.hypot(forward.z) > 1e-7 {
-                    yaw -= forward.x.atan2(forward.z).to_degrees()
-                }
-            }
-            if yaw != 0. {
-                inner.yaw = (inner.yaw + yaw).rem_euclid(360.)
-            }
+            let camera = Self::cam(p, i, 1);
+            let matrix = self.anchor(m, i, p.fps, &camera)?;
+            Self::mounted_lens(p, inner, m, i, matrix, &camera);
         }
         Ok(())
     }
     pub fn render(&self, p: &Project, i: usize, w: u32, fx: Vec<u8>) -> Res<Vec<u8>> {
-        let mut cam = Self::cam(p, i, w);
-        let n = w as usize;
-        let mut anchor = None;
+        let cam = Self::cam(p, i, w);
         let mut adjusted = self.mount.clone();
+        let mut anchor = None;
         if let Some(m) = &mut adjusted {
             let matrix = self.anchor(m, i, p.fps, &cam)?;
-            let local = if m.local && matrix.determinant().abs() > 1e-18 {
-                matrix.to_scale_rotation_translation().1.normalize()
-            } else {
-                cam.turn
-            };
-            let pos =
-                cam.project(matrix.transform_point3(Vec3::ZERO) + local * Vec3::from(m.offset));
+            let pos = cam.project(m.pose(&cam, matrix).w_axis.truncate());
             if let Some([base, _, _]) = m.framing {
                 m.size *= cam.zoom / base;
             }
             anchor = Some((pos, &*m));
         }
-        let aa = if n <= 640 && self.model.as_ref().is_none_or(|v| v.settings.smooth) {
-            2
-        } else {
-            1
-        };
-        cam.width = n * aa;
-        let mut light = p
-            .environment
-            .as_ref()
-            .map_or_else(|| self.light.clone(), |q| q.light.clone());
-        if p.environment.is_some() {
-            light.azimuth = p.evaluated(i).shading.sun;
-        }
-        let mut target = raster::Surface::new(cam, light, self.output == Output::Effects);
-        if self.output != Output::Effects {
-            if let Some(v) = &self.model {
-                let parent = if let Some(b) = &v.settings.attach_bone {
-                    let mut marks = Default::default();
-                    self.actor
-                        .as_ref()
-                        .ok_or("未绑定角色")?
-                        .markers(i, p.fps, &cam, &mut marks)?;
-                    Some(*marks.get(&format!("bone:{b}")).ok_or("角色缺少挂点")?)
-                } else {
-                    None
-                };
-                v.draw(i, p.fps, &mut target, self.shadow, parent)?
-            }
-            if let Some(a) = &self.actor {
-                a.draw(i, p.fps, &mut target, self.shadow)?
-            }
-        }
-        Ok(target.finish(n, fx, anchor, self.output))
+        let surface = self.rasterize(
+            p,
+            i,
+            w,
+            self.output == Output::Effects,
+            assembly::Pass::Color,
+        )?;
+        Ok(surface.finish(w as usize, fx, anchor, self.output))
     }
 }
 impl Project {
@@ -452,7 +449,13 @@ impl Project {
 pub(crate) fn glb_role(header: &Value) -> Option<&'static str> {
     let has = |name: &str| header[name].as_array().is_some_and(|rows| !rows.is_empty());
     if has("meshes") {
-        Some(if has("skins") { "actor" } else { "model" })
+        Some(
+            if has("skins") && header["asset"]["extras"]["oreoScene"] != 1 {
+                "actor"
+            } else {
+                "model"
+            },
+        )
     } else {
         has("animations").then_some("motion")
     }

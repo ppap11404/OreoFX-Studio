@@ -140,7 +140,7 @@ impl Texture {
 
     // Generate one shared mip chain on first use. Thin sprite details survive
     // game-scale previews, and undo snapshots keep sharing the same bytes.
-    pub(super) fn view(&self, n: usize, diameter: f32) -> View<'_> {
+    pub(crate) fn view(&self, n: usize, diameter: f32) -> View<'_> {
         let mut w = self.width;
         let mut h = self.height;
         let mut level = 0;
@@ -179,7 +179,7 @@ impl Texture {
     }
 }
 
-pub(super) struct View<'a> {
+pub(crate) struct View<'a> {
     width: u32,
     height: u32,
     frame: &'a [u8],
@@ -187,13 +187,25 @@ pub(super) struct View<'a> {
 impl View<'_> {
     // Coordinates cover pixel centers at (n+0.5)/dimension. Never allow
     // hidden RGB from a transparent texel to bleed into visible neighbors.
-    pub(super) fn sample(&self, u: f32, v: f32) -> Vec4 {
+    pub(crate) fn sample(&self, u: f32, v: f32) -> Vec4 {
+        self.filtered(u, v, false)
+    }
+
+    /// Continuous material UVs wrap at tile edges. A neutral white mask
+    /// must sample white at the seam even for a 1x1 mip level.
+    pub(crate) fn tiled(&self, u: f32, v: f32) -> Vec4 {
+        self.filtered(u, v, true)
+    }
+    fn filtered(&self, u: f32, v: f32, tile: bool) -> Vec4 {
         let frame = self.frame;
         let x = u * self.width as f32 - 0.5;
         let y = v * self.height as f32 - 0.5;
         let left = x.floor() as i32;
         let top = y.floor() as i32;
         let read = |i: i32, j: i32| {
+            let (i, j) = if tile {
+                (i.rem_euclid(self.width as i32), j.rem_euclid(self.height as i32))
+            } else { (i, j) };
             if i < 0 || j < 0 || i >= self.width as i32 || j >= self.height as i32 {
                 return Vec4::ZERO;
             }

@@ -38,7 +38,7 @@ async function animation({client, invoked, root}, name, args, file, frames, widt
 }
 
 async function transactions({call, root}) {
-    const base = await call('project_get');
+    const base = await call('project_get',{compact:true});
     const if_revision = base.revision;
     assert.match(if_revision, /^[0-9a-f]{64}$/);
     const snap = await call('project_snapshot', {label: '回归测试 · 初始', if_revision});
@@ -57,7 +57,7 @@ async function transactions({call, root}) {
     assert(!fs.existsSync(path.join(root, 'blocked.json')));
     const plan = await call('project_patch', {...patch, dry_run: true});
     assert(plan.dry_run && plan.diff.total > 1);
-    assert.deepEqual(await call('project_get'), base);
+    assert.deepEqual(await call('project_get',{compact:true}), base);
     const edit = await call('project_patch', patch);
     assert.deepEqual(edit.diff, plan.diff);
     assert.equal(edit.change_number, base.change_number + 1);
@@ -72,14 +72,14 @@ async function transactions({call, root}) {
     assert.deepEqual(page.changes, edit.diff.changes.slice(1, 2));
     const restore = await call('project_restore', {id: snap.id, group: 'camera', dry_run: true});
     assert.deepEqual(restore.diff.changes.map(c => c.path), ['/zoom']);
-    assert.equal((await call('project_get')).revision, edit.revision);
+    assert.equal((await call('project_get',{compact:true})).revision, edit.revision);
     assert.equal((await call('undo')).revision, if_revision);
     assert.equal((await call('redo')).revision, edit.revision);
     assert.equal((await call('project_restore', {id: snap.id, if_revision: edit.revision})).revision, if_revision);
 }
 
 async function recipes({call}) {
-    const base = await call('project_get');
+    const base = await call('project_get',{compact:true});
     const info = await call('creative_info');
     assert.equal(info.version, 1);
     assert(info.semantic.profiles.he && info.semantic.controls.power);
@@ -106,12 +106,12 @@ async function recipes({call}) {
     assert.deepEqual(await call('procedural_apply', {...args, dry_run: true}), check);
     const applied = await call('procedural_apply', {...args, if_revision: base.revision});
     assert.deepEqual(applied.created, check.created);
-    assert.deepEqual((await call('project_get')).project.curves.smoke.map(k => k.percent), [100, 50, 0]);
+    assert.deepEqual((await call('layer_get',{id:0})).effect.curves.smoke.map(k => k.percent), [100, 50, 0]);
     assert.equal((await call('undo')).revision, base.revision);
 }
 
 async function library({call, root}) {
-    const base = await call('project_get');
+    const base = await call('project_get',{compact:true});
     const found = await call('module_search', {tags: ['wave'], mode: 'append'});
     const wave = found.modules.find(m => m.id === 'vapor7');
     assert(wave.builtin && wave.frames === 7);
@@ -121,7 +121,7 @@ async function library({call, root}) {
     await call('module_insert', {id: wave.id, duration: 0}, true);
     const args = {id: wave.id, start: 2, scale: 0.8, tint: [184, 226, 255], if_revision: base.revision};
     const plan = await call('module_insert', {...args, dry_run: true});
-    assert.deepEqual(await call('project_get'), base);
+    assert.deepEqual(await call('project_get',{compact:true}), base);
     const inserted = await call('module_insert', args);
     assert.deepEqual(inserted.ids, plan.ids);
     assert.equal(inserted.last, 8);
@@ -151,7 +151,7 @@ async function library({call, root}) {
 }
 
 async function checkpoints({call, emit, client}) {
-    const base = await call('project_get');
+    const base = await call('project_get',{compact:true});
     const {config} = await call('cache_status');
     await call('cache_status', {count: 0}, true);
     await call('cache_manage', {action: 'configure', interval: 0}, true);
@@ -181,12 +181,12 @@ async function checkpoints({call, emit, client}) {
     await call('cache_manage', {action: 'unpin', id: pin.id});
     assert.equal((await call('cache_manage', {action: 'clear'})).total, 0);
     await call('cache_manage', {action: 'configure', ...config});
-    assert.deepEqual(await call('project_get'), base);
+    assert.deepEqual(await call('project_get',{compact:true}), base);
 }
 
 async function diagnostics(ctx) {
     const {call, root, emit} = ctx;
-    const before = await call('project_get');
+    const before = await call('project_get',{compact:true});
     const range = {first: 1, last: 7, step: 3, width: 96, fps: 25};
     await call('preview_animation', {...range, count: 3}, true);
     await call('preview_animation', {...range, format: 'apng', background: [0, 0, 0]}, true);
@@ -250,7 +250,7 @@ async function diagnostics(ctx) {
     const readback = await call('reference_profile', {path: scenes.saved});
     assert.deepEqual(readback.size, [384, 160]);
     assert.equal(readback.frame_count, 3);
-    assert.deepEqual(await call('project_get'), before);
+    assert.deepEqual(await call('project_get',{compact:true}), before);
 }
 
 async function candidates(ctx) {
@@ -260,7 +260,7 @@ async function candidates(ctx) {
     await call('simulation_set', {grid: 192});
     await call('timeline_set', {first: 4, last: 12, fps: 25, size: 256});
     await call('parameter_set', {values: {zoom: 0.62}});
-    const base = await call('project_get');
+    const base = await call('project_get',{compact:true});
     const search = {count: 2, rounds: 1, samples: 3, width: 96, seed: 73, draft: true};
     const variation = {path: 'v3-variants'};
     const bounds = {zoom: [0.4, 1.2], 'orb.power': [0.6, 1.8]};
@@ -308,7 +308,7 @@ async function candidates(ctx) {
     const selected = await call('review_get', {...variation, image: false});
     assert.equal(selected.choice, id);
     assert.deepEqual(selected.feedback[0], feedback);
-    assert.deepEqual(await call('project_get'), base);
+    assert.deepEqual(await call('project_get',{compact:true}), base);
 
     await call('parameter_set', {values: {zoom: 1.35}});
     await call('candidate_apply', variation, true);
@@ -319,15 +319,15 @@ async function candidates(ctx) {
     assert.equal(applied.id, id);
     assert.equal(applied.revision, choice.revision);
     assert.equal(applied.diff.from, base.revision);
-    const current = await call('project_get');
+    const current = await call('project_get',{compact:true});
     assert.equal(current.project.seed, base.project.seed);
     const refined = await emit('refine_candidate', {from: variation.path, path: 'v3-refine', ...search, style: 'energy'});
     const fine = await call('review_get', {path: refined.path, image: false});
     assert.equal(fine.brief.origin.id, id);
     assert.deepEqual(fine.brief.origin.tags, vote.tags);
     const initial = fine.items.find(c => !c.parent);
-    assert(readJSON(path.join(root, refined.path, initial.project)).zoom < current.project.zoom);
-    assert.deepEqual(await call('project_get'), current);
+    assert(readJSON(path.join(root, refined.path, initial.project)).zoom < (await call('parameter_list',{names:['zoom']})).zoom.value);
+    assert.deepEqual(await call('project_get',{compact:true}), current);
     assert.equal((await call('undo')).revision, base.revision);
 
     const fit = await emit('optimize_parameters', {...search, path: 'v3-fit', rounds: 2, verify: 1,
@@ -345,7 +345,7 @@ async function candidates(ctx) {
     const errors = full.metrics.target_errors;
     assert(errors.some(t => t.source === 'reference'));
     assert(errors.some(t => t.source === 'target' && t.frame === 8 && t.metric === 'brightness'));
-    assert.equal((await call('project_get')).revision, base.revision);
+    assert.equal((await call('project_get',{compact:true})).revision, base.revision);
 }
 
 export async function runV3({call, emit, root, client, invoked}) {

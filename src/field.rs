@@ -5,7 +5,18 @@ use crate::layers::Strip;
 use glam::{Mat4, Vec3};
 use std::collections::VecDeque;
 
-pub const RES: usize = 24;
+mod channels;
+mod provenance;
+pub(crate) use channels::hash_value;
+pub(crate) use channels::{
+    CHANNEL_BUDGET, Channels, GridChannel, GridKey, INJECTION_BYTES, Injection, gas_signature,
+    sample, signature, valid_name,
+};
+pub(crate) use provenance::{info, source_stamp};
+
+// 40³ stays indexable in an unsigned 16-bit exchange packet. Both gas
+// advection and liquid feedback use this independently of the render grid.
+pub const RES: usize = 40;
 pub const HISTORY: usize = 256;
 pub const VELOCITY_BYTES: u64 = (RES * RES * RES * 16) as u64;
 
@@ -86,6 +97,9 @@ struct Profile {
 
 #[derive(Default)]
 pub struct Field {
+    // Set once per render invocation. Mid-frame flow cache resets must not
+    // discard the projected geometry that also occludes transparent layers.
+    pub(crate) stage_clip: Option<std::sync::Arc<crate::bench::ClipDepth>>,
     profiles: Vec<Profile>,
     flows: Vec<Option<Flow>>,
     order: VecDeque<usize>,
@@ -94,7 +108,7 @@ pub struct Field {
 }
 impl Field {
     pub fn has_profiles(&self) -> bool {
-        !self.profiles.is_empty()
+        self.stage_clip.is_some() || !self.profiles.is_empty()
     }
     pub fn clear(&mut self) {
         self.begin();
@@ -130,6 +144,9 @@ impl Field {
     }
     pub(crate) fn samples(&self, i: usize) -> Option<&[[f32; 4]]> {
         self.flows.get(i)?.as_ref().map(|f| f.data.as_slice())
+    }
+    pub(crate) fn history_frames(&self) -> usize {
+        self.order.len()
     }
     pub fn has(&self, frame: usize) -> bool {
         self.flows.get(frame).is_some_and(Option::is_some)
@@ -234,6 +251,13 @@ impl Field {
         });
     }
     pub fn transmission(&self, x: usize, y: usize, depth: f32) -> f32 {
+        if self
+            .stage_clip
+            .as_ref()
+            .is_some_and(|clip| clip.blocked(x, y, depth))
+        {
+            return 0.;
+        }
         let mut transmission = 1.;
         for profile in &self.profiles {
             if x >= profile.side || y >= profile.side {
@@ -307,7 +331,10 @@ mod tests {
             f[0] = (i % RES) as f32;
         }
         v.record(5, data, Mat4::from_scale(Vec3::splat(2.)));
-        assert_eq!(v.velocity(5, Vec3::ZERO), Vec3::new(23., 0., 0.));
+        assert_eq!(
+            v.velocity(5, Vec3::ZERO),
+            Vec3::new((RES - 1) as f32, 0., 0.)
+        );
         assert_eq!(v.velocity(4, Vec3::ZERO), Vec3::ZERO);
         let mut profile = vec![0; 16];
         profile[8..].fill(255);

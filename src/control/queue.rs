@@ -104,6 +104,7 @@ struct Receipt {
     clipped: bool,
     frames: usize,
     reused_frames: usize,
+    render_audit: Value,
 }
 fn open_plan(h: &Host, a: &Value) -> Res<(PathBuf, Plan)> {
     let dir = storage::directory(h, a["path"].as_str().ok_or("Expected a queue path")?, false)?;
@@ -165,6 +166,7 @@ fn status(h: &Host, a: &Value, root: &Path, plan: &Plan) -> Res<Response> {
     let all = receipts(root)?;
     let verify = a["verify"] == true;
     let mut done = 0;
+    let mut degraded = false;
     let mut items = vec![];
     for (k, file) in plan.projects.iter().enumerate() {
         let mut item = json!({"index":k,"project":file});
@@ -181,6 +183,7 @@ fn status(h: &Host, a: &Value, root: &Path, plan: &Plan) -> Res<Response> {
         };
         if let Some(r) = result {
             done += 1;
+            degraded |= r.render_audit["degraded"] == true;
             item["state"] = json!(if verify { "verified" } else { "recorded" });
             item["result"] = json!(r);
         } else {
@@ -189,7 +192,7 @@ fn status(h: &Host, a: &Value, root: &Path, plan: &Plan) -> Res<Response> {
         items.push(item)
     }
     reply(
-        json!({"plan":plan,"completed":done,"pending":items.len()-done,"items":items,"verified":verify}),
+        json!({"plan":plan,"completed":done,"pending":items.len()-done,"items":items,"verified":verify,"degraded":degraded}),
     )
 }
 
@@ -245,6 +248,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                 Format::Animation
             };
             let mut clipped = false;
+            let mut degraded = false;
             let mut failed = 0;
             let mut skipped = 0;
             for (k, file) in plan.projects.iter().enumerate() {
@@ -265,6 +269,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                     let mut spool = checkpoint::Cache::new(h, &dest, k, &source, plan.checkpoint)?;
                     let mut gpu = h.0.gpu.request()?;
                     let g = graphics::gpu(&h.0.gpu, &mut gpu, &p)?;
+                    let audit = output::audit::Observe::begin();
                     let (path, clip) = crate::batch::render_with(
                         g,
                         &p,
@@ -298,6 +303,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                         clipped: clip,
                         frames: p.scene.faces * (p.last + 1 - p.first),
                         reused_frames: spool.reused(),
+                        render_audit: json!(audit.report()),
                     };
                     storage::new_json(
                         &dest.join(format!("{}.done", storage::fresh_id("item"))),
@@ -309,6 +315,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                 let detail = match result {
                     Ok(r) => {
                         clipped |= r.clipped;
+                        degraded |= r.render_audit["degraded"] == true;
                         json!(r)
                     }
                     Err(e) => {
@@ -319,6 +326,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                 update(h, |j| {
                     j["results"].as_array_mut().unwrap().push(detail);
                     j["skipped"] = json!(skipped);
+                    j["degraded"] = json!(degraded);
                 });
             }
             if failed > 0 {
@@ -326,7 +334,7 @@ pub(super) fn dispatch(h: &Host, n: &str, a: &Value, _: &Project) -> Res<Respons
                     "{failed} item(s) failed. See results, fix inputs and use render_resume."
                 ));
             }
-            Ok(json!({"clipped":clipped,"skipped":skipped}))
+            Ok(json!({"clipped":clipped,"skipped":skipped,"degraded":degraded}))
         },
     )
 }

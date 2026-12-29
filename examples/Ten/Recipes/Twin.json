@@ -1,0 +1,590 @@
+{
+  "attributes": {
+    "heat": 3500.0
+  },
+  "colliders": [
+    {
+      "shape": "plane",
+      "center": [
+        0,
+        -0.38,
+        0
+      ],
+      "material": 1,
+      "bounce": 0.82,
+      "friction": 0.21
+    }
+  ],
+  "emitters": [
+    {
+      "name": "flash_L",
+      "count": 1,
+      "life": 4,
+      "color": [
+        1,
+        0.54,
+        0.16,
+        0.68
+      ],
+      "size": 0.098,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 1,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.12,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 4.6,
+          "fade_out": 1,
+          "material": {
+            "emission": 1.55
+          }
+        }
+      ],
+      "start": 3,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        -0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "fire_L",
+      "count": 50,
+      "life": 8,
+      "color": [
+        1,
+        0.36,
+        0.065,
+        0.84
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 3.7,
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "emission": 0.52,
+            "turbulence": 2.15,
+            "frequency": 2.3,
+            "octaves": 3,
+            "temperature_attr": "heat"
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.45,
+          "fade_out": 0.87,
+          "material": {
+            "emission": 0.08,
+            "glow": 0.18,
+            "blend": "add"
+          }
+        }
+      ],
+      "duration": 3,
+      "radius": 0.012,
+      "life_spread": 0.56,
+      "speed": 0.078,
+      "speed_spread": 0.76,
+      "spread": 15,
+      "drag": 0.159,
+      "turbulence": 0.002,
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.86
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0031
+        }
+      ],
+      "start": 3,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        -0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "sparks_L",
+      "count": 39,
+      "life": 13,
+      "color": [
+        1,
+        0.315,
+        0.043,
+        0.9
+      ],
+      "size": 0.0047,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.58,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.72,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.5,
+          "fade_out": 0.8,
+          "material": {
+            "blend": "add",
+            "emission": 0.48,
+            "glow": 0.41,
+            "softness": 0.83
+          }
+        }
+      ],
+      "trail": 4,
+      "duration": 3,
+      "life_spread": 0.61,
+      "speed": 0.084,
+      "spread": 21,
+      "speed_spread": 0.63,
+      "drag": 0.15,
+      "gravity": [
+        0,
+        -0.0016,
+        0
+      ],
+      "size_spread": 0.69,
+      "start": 3,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        -0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "smoke_L",
+      "count": 26,
+      "life": 28,
+      "color": [
+        0.29,
+        0.27,
+        0.245,
+        0.55
+      ],
+      "size": 0.052,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 9,
+          "density": 2.34,
+          "fade_in": 0.14,
+          "fade_out": 0.82,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 4,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "duration": 6,
+      "life_spread": 0.3,
+      "speed": 0.042,
+      "velocity": [
+        0.001,
+        0.007,
+        0
+      ],
+      "spread": 24,
+      "speed_spread": 0.73,
+      "drag": 0.086,
+      "turbulence": 0.0014,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        -0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "shell_L",
+      "count": 1,
+      "life": 30,
+      "color": [
+        0.94,
+        0.52,
+        0.16,
+        1
+      ],
+      "size": 0.029,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "shell",
+          "fade_out": 0.22,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.72,
+            "roughness": 0.28,
+            "rim": 0.13
+          }
+        }
+      ],
+      "start": 4,
+      "velocity": [
+        -0.024,
+        0.032,
+        0.003
+      ],
+      "spin": [
+        0.23,
+        0.35,
+        0.056
+      ],
+      "gravity": [
+        0,
+        -0.0046,
+        0
+      ],
+      "drag": 0.032,
+      "bounce": 0.52,
+      "friction": 0.42,
+      "collide": true,
+      "position": [
+        -0.07,
+        -0.141,
+        0.04000000000000001
+      ]
+    },
+    {
+      "name": "flash_R",
+      "count": 1,
+      "life": 4,
+      "color": [
+        1,
+        0.54,
+        0.16,
+        0.68
+      ],
+      "size": 0.098,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 1,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.12,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "light",
+          "scale": 4.6,
+          "fade_out": 1,
+          "material": {
+            "emission": 1.55
+          }
+        }
+      ],
+      "start": 7,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "fire_R",
+      "count": 50,
+      "life": 8,
+      "color": [
+        1,
+        0.36,
+        0.065,
+        0.84
+      ],
+      "size": 0.044,
+      "renderers": [
+        {
+          "kind": "volume",
+          "density": 3.7,
+          "steps": 8,
+          "fade_out": 0.83,
+          "material": {
+            "emission": 0.52,
+            "turbulence": 2.15,
+            "frequency": 2.3,
+            "octaves": 3,
+            "temperature_attr": "heat"
+          }
+        },
+        {
+          "kind": "sprite",
+          "scale": 0.45,
+          "fade_out": 0.87,
+          "material": {
+            "emission": 0.08,
+            "glow": 0.18,
+            "blend": "add"
+          }
+        }
+      ],
+      "duration": 3,
+      "radius": 0.012,
+      "life_spread": 0.56,
+      "speed": 0.078,
+      "speed_spread": 0.76,
+      "spread": 15,
+      "drag": 0.159,
+      "turbulence": 0.002,
+      "update": [
+        {
+          "op": "mul",
+          "target": "heat",
+          "value": 0.86
+        },
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0031
+        }
+      ],
+      "start": 7,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "sparks_R",
+      "count": 39,
+      "life": 13,
+      "color": [
+        1,
+        0.315,
+        0.043,
+        0.9
+      ],
+      "size": 0.0047,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.58,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.72,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.5,
+          "fade_out": 0.8,
+          "material": {
+            "blend": "add",
+            "emission": 0.48,
+            "glow": 0.41,
+            "softness": 0.83
+          }
+        }
+      ],
+      "trail": 4,
+      "duration": 3,
+      "life_spread": 0.61,
+      "speed": 0.084,
+      "spread": 21,
+      "speed_spread": 0.63,
+      "drag": 0.15,
+      "gravity": [
+        0,
+        -0.0016,
+        0
+      ],
+      "size_spread": 0.69,
+      "start": 7,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "position": [
+        0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "smoke_R",
+      "count": 26,
+      "life": 28,
+      "color": [
+        0.29,
+        0.27,
+        0.245,
+        0.55
+      ],
+      "size": 0.052,
+      "renderers": [
+        {
+          "kind": "volume",
+          "steps": 9,
+          "density": 2.34,
+          "fade_in": 0.14,
+          "fade_out": 0.82,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.42,
+            "frequency": 2.0,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ]
+          }
+        }
+      ],
+      "start": 8,
+      "direction": [
+        0,
+        0.06,
+        -1
+      ],
+      "shape": "cone",
+      "duration": 6,
+      "life_spread": 0.3,
+      "speed": 0.042,
+      "velocity": [
+        0.001,
+        0.007,
+        0
+      ],
+      "spread": 24,
+      "speed_spread": 0.73,
+      "drag": 0.086,
+      "turbulence": 0.0014,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.0021
+        }
+      ],
+      "position": [
+        0.07,
+        -0.105,
+        -0.15
+      ]
+    },
+    {
+      "name": "shell_R",
+      "count": 1,
+      "life": 30,
+      "color": [
+        0.94,
+        0.52,
+        0.16,
+        1
+      ],
+      "size": 0.029,
+      "renderers": [
+        {
+          "kind": "mesh",
+          "primitive": "shell",
+          "fade_out": 0.22,
+          "material": {
+            "illuminate": 1,
+            "metal": 0.72,
+            "roughness": 0.28,
+            "rim": 0.13
+          }
+        }
+      ],
+      "start": 8,
+      "velocity": [
+        0.024,
+        0.032,
+        0.003
+      ],
+      "spin": [
+        0.23,
+        0.35,
+        0.056
+      ],
+      "gravity": [
+        0,
+        -0.0046,
+        0
+      ],
+      "drag": 0.032,
+      "bounce": 0.52,
+      "friction": 0.42,
+      "collide": true,
+      "position": [
+        0.07,
+        -0.141,
+        0.04000000000000001
+      ]
+    }
+  ]
+}

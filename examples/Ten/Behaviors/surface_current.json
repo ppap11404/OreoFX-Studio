@@ -1,0 +1,38 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "arc_normal": [0,0,0],
+    "arc_distance": 0,
+    "arc_flow": [0,0,0]
+  },
+  "parameters": {
+    "arc_motion": [0.036,0.008,0.72,0.18],
+    "arc_plane": -0.36
+  },
+  "modules": {
+    "surface_current": [
+      {"op": "sample","channel": "normal","target": "arc_normal"},
+      {"op": "sample","channel": "distance","target": "arc_distance"},
+      {"op": "sample","channel": "velocity","target": "arc_flow"},
+      {"op": "call","module": "surface_plane","when": "length(arc_normal) < 0.1"},
+      {"op": "call","module": "surface_slide"}
+    ],
+    "surface_plane": [
+      {"op": "set","target": "arc_normal","value": [0,1,0]},
+      {"op": "set","target": "arc_distance","value": "position.y-system.arc_plane"},
+      {"op": "set","target": "arc_flow","value": 0}
+    ],
+    "surface_slide": [
+      {"op": "set","target": "arc_normal","value": "normalize(arc_normal)"},
+      {"op": "add","target": "position","value": "arc_normal*clamp(system.arc_motion.y-arc_distance,-0.08,0.08)"},
+      {"op": "add","target": "velocity","value": "-arc_flow"},
+      {"op": "add","target": "velocity","value": "-arc_normal*dot(velocity,arc_normal)"},
+      {"op": "set","target": "velocity","value": "cross(arc_normal,if(abs(arc_normal.z)<0.8,vec3(0,0,1),vec3(1,0,0)))","when": "speed < 0.00001"},
+      {"op": "add","target": "velocity","value": "cross(arc_normal,velocity)*system.arc_motion.z*(rand(frame+19)*2-1)"},
+      {"op": "set","target": "velocity","value": "normalize(velocity)*max(0,system.arc_motion.x)+arc_flow"},
+      {"op": "set","target": "color.rgb","value": "vec3(0.12,0.52,1.5)*(1.4+rand(frame+101))"},
+      {"op": "set","target": "color.a","value": "1-smoothstep(0.6,1,t)"},
+      {"op": "emit","event": "arc_branch","when": "age > 0 && t < 0.86 && rand(frame+31) < system.arc_motion.w"}
+    ]
+  }
+}

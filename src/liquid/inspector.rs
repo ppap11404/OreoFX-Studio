@@ -232,7 +232,8 @@ pub fn edit(
         ui.spacing_mut().interact_size.x = 23.;
         ui.spacing_mut().item_spacing.x = 4.;
         ui.checkbox(&mut e.show_surface, "水面");
-        ui.checkbox(&mut e.collision, "网格碰撞");
+        ui.checkbox(&mut e.collision, "刚体碰撞")
+            .on_hover_text("对水滴启用网格障碍及已开启液体碰撞的程序化碰撞体");
         ui.label("水色");
         ui.color_edit_button_srgb(&mut e.color);
         ui.label("白沫");

@@ -1,0 +1,34 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "burn_heat": 1,
+    "burn_fuel": 1,
+    "burn_lit": true
+  },
+  "parameters": {
+    "burn_rates": [0.054,0.082,0.36,0.12]
+  },
+  "modules": {
+    "burning_debris": [
+      {"op": "set","target": "burn_fuel","value": "saturate(burn_fuel-max(0,system.burn_rates.x)*(0.88+0.24*rand(index)))"},
+      {"op": "set","target": "burn_heat","value": "saturate(if(burn_fuel>0,mix(burn_heat,0.61+0.34*burn_fuel+0.05*rand(frame+11),0.37),burn_heat-system.burn_rates.y))"},
+      {"op": "emit","event": "burn_spark","when": "burn_lit && burn_fuel > 0 && rand(frame+23) < system.burn_rates.z*burn_fuel"},
+      {"op": "emit","event": "burn_smoke","when": "burn_lit && burn_heat > system.burn_rates.w && (frame+index)%3 == 0"},
+      {"op": "call","module": "burning_extinguish","when": "burn_lit && burn_heat <= system.burn_rates.w"},
+      {"op": "set","target": "color.rgb","value": "mix(vec3(0.115,0.075,0.048),vec3(4.2,1.18,0.19),burn_heat*burn_heat)"},
+      {"op": "set","target": "color.a","value": "1-smoothstep(0.80,1,t)"}
+    ],
+    "burning_impact": [
+      {"op": "call","module": "burning_extinguish","when": "water && burn_lit"},
+      {"op": "emit","event": "burn_spark","when": "burn_lit && !water && hit_speed > 0.012"},
+      {"op": "mul","target": "burn_fuel","value": 0.7,"when": "!water && hit_speed > 0.012"}
+    ],
+    "burning_extinguish": [
+      {"op": "emit","event": "burn_out","when": "burn_lit"},
+      {"op": "set","target": "burn_lit","value": false},
+      {"op": "set","target": "burn_heat","value": 0},
+      {"op": "set","target": "burn_fuel","value": 0},
+      {"op": "set","target": "color.rgb","value": [0.115,0.075,0.048]}
+    ]
+  }
+}

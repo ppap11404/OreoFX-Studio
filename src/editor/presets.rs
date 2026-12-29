@@ -13,6 +13,7 @@ fn card_frame(index: usize, frames: usize) -> usize {
 
 fn has_scene(p: &Project) -> bool {
     p.stage.is_some()
+        || p.simulation.is_some() || p.channels.is_some() || p.exchange.is_some()
         || !p.scene.empty()
         || p.stack
             != crate::layers::Stack {
@@ -32,8 +33,19 @@ fn main_preset(source: &Project, index: usize, reuse: bool) -> Project {
     if reuse {
         p.scene = source.scene.clone();
         p.stage = source.stage.clone();
+        p.simulation = source.simulation.clone();
+        p.channels = source.channels.clone();
+        p.exchange = source.exchange.clone();
         p.brief = source.brief.clone();
         p.stack = source.stack.clone();
+        // Staged and program-only projects may intentionally hide the base.
+        // Applying a main effect with "keep scene" must make that base visible.
+        if p.simulation.is_some() {
+            p.stack.base.enabled = true;
+            if p.stage.as_ref().is_some_and(|s|s.output==crate::bench::Output::Models) {
+                p.stage_mut().output=crate::bench::Output::Composite;
+            }
+        }
         if source.stage.as_ref().is_some_and(|s| s.visual()) {
             p.environment = source.environment.clone();
             p.shading.sun = source.shading.sun;
@@ -68,25 +80,33 @@ impl Editor {
     pub(super) fn preset_header(&mut self, ui: &mut Ui) {
         ui.add_space(5.);
         ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding = vec2(5., 3.);
+            ui.spacing_mut().button_padding = vec2(4., 3.);
             ui.spacing_mut().item_spacing.x = 4.;
-            for (text, examples, water) in [
-                ("主效果", false, false),
-                ("分层", true, false),
-                ("液体", true, true),
+            for (text, examples, water, systems) in [
+                ("主效果", false, false, false),
+                ("分层", true, false, false),
+                ("液体", true, true, false),
+                ("系统", true, false, true),
             ] {
                 if ui
                     .selectable_label(
-                        self.studio.examples == examples && self.studio.water == water,
+                        self.studio.examples == examples && self.studio.water == water && self.studio.systems == systems,
                         text,
                     )
                     .clicked()
                 {
                     self.studio.examples = examples;
                     self.studio.water = water;
+                    self.studio.systems = systems;
                 }
             }
         });
+        if self.studio.systems && let Some(s) = &self.p.simulation {
+            let active = s.emitters.iter().filter(|e|e.enabled).count();
+            let events = s.emitters.iter().filter(|e|e.enabled && !e.on.is_empty()).count();
+            ui.label(RichText::new(format!("{active} 个发射器   ·   {events} 个事件响应")).size(12.).color(AQUA))
+              .on_hover_text(format!("{} 个碰撞体，{} 个行为模块，{} 条动画曲线。\n在时间轴上悬停可查看发射起点。",s.colliders.len(),s.modules.len(),s.curves.len()));
+        }
         if self.studio.examples || self.p.stack.base.locked {
             return;
         }
@@ -111,7 +131,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
             ui.checkbox(&mut self.studio.reuse_scene, "沿用场景")
-                .on_hover_text("默认独立应用，保留画布、帧率和模拟精度。\n勾选后只替换主效果，保留网格、发射源、图层、节点和后期。\n按住 Shift 单击也可沿用一次。Ctrl + Z 撤销。");
+                .on_hover_text("默认独立应用，保留画布、帧率和模拟精度。\n勾选后只替换主效果，保留网格、发射源、图层、节点、粒子系统和后期。\n按住 Shift 单击也可沿用一次。Ctrl + Z 撤销。");
             if !caption.is_empty() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let color = if self.studio.reuse_scene || emit > 0 { HOT } else { MUTED };
@@ -185,13 +205,18 @@ impl Editor {
     pub(super) fn presets(&mut self, ui: &mut Ui) {
         if self.studio.examples {
             for (index, e) in crate::gallery::ITEMS.iter().enumerate() {
-                if matches!(e.id, "Splash" | "Underwater" | "Stream") != self.studio.water {
+                if e.id.starts_with("Ten") != self.studio.systems ||
+                   matches!(e.id, "Splash" | "Underwater" | "Stream") != self.studio.water {
                     continue;
                 }
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 77.), Sense::click());
                 let pen = ui.painter_at(r);
-                pen.rect_filled(r, 7, if resp.hovered() { CARD } else { BASE });
+                let active=e.id.strip_prefix("Ten").is_some_and(|tag|self.p.brief.strip_prefix("Oreo 10 / ").is_some_and(|b|b.eq_ignore_ascii_case(tag)));
+                pen.rect_filled(r, 7, if active {Color32::from_rgb(40,57,63)}else if resp.hovered() { CARD } else { BASE });
+                if active {
+                    pen.rect_stroke(r,7,Stroke::new(1.,AQUA),StrokeKind::Inside);
+                }
                 if let Some(tex) = &self.cards[PRESETS.len() + index] {
                     pen.image(
                         tex.id(),
@@ -205,7 +230,7 @@ impl Editor {
                     Align2::LEFT_CENTER,
                     e.title,
                     FontId::proportional(14.),
-                    if resp.hovered() { HOT } else { TEXT },
+                    if active { AQUA } else if resp.hovered() { HOT } else { TEXT },
                 );
                 pen.text(
                     r.left_center() + vec2(69., 11.),

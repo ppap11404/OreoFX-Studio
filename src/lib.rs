@@ -13,6 +13,10 @@ mod animation;
 mod batch;
 mod bench;
 mod cues;
+mod colliders;
+mod simulation;
+mod fx_render;
+mod fracture;
 mod editor;
 mod electric;
 mod environment;
@@ -138,7 +142,7 @@ fn run() -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Oreo 素材工作台  ·  6.0.0",
+        concat!("Oreo 素材工作台  ·  ", env!("CARGO_PKG_VERSION")),
         opts,
         Box::new(move |cc| {
             let mut app = editor::Editor::launch(&cc.egui_ctx, shot, explicit);

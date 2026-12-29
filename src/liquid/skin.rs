@@ -30,7 +30,13 @@ fn corner(i: usize) -> Vec3 {
     Vec3::new((i & 1) as f32, ((i >> 1) & 1) as f32, ((i >> 2) & 1) as f32)
 }
 impl Skin {
-    pub(super) fn build(w: &World, n: usize, strength: f32, bubbles: bool) -> Self {
+    pub(super) fn build(
+        w: &World,
+        n: usize,
+        strength: f32,
+        bubbles: bool,
+        barrier: Option<Barrier<'_>>,
+    ) -> Self {
         let mut out = Self {
             pos: vec![],
             normals: vec![],
@@ -40,11 +46,8 @@ impl Skin {
         let mut lo = Vec3::splat(1e5);
         let mut hi = Vec3::splat(-1e5);
         let filter = |d: &&solver::Drop| {
-            if bubbles {
-                d.phase == Phase::Bubble
-            } else {
-                d.phase == Phase::Water
-            }
+            d.phase == if bubbles { Phase::Bubble } else { Phase::Water }
+                && !barrier.is_some_and(|barrier| barrier.blocks(d.p))
         };
         let mut largest = 0.018f32;
         for d in w.drops.iter().filter(filter) {
@@ -91,6 +94,11 @@ impl Skin {
                     for x in a.x..=b.x {
                         let w = ay - (o.x - x as f32).powi(2) * t;
                         if w <= 0. {
+                            continue;
+                        }
+                        if barrier.is_some_and(|barrier| {
+                            barrier.blocks(origin + Vec3::new(x as f32, y as f32, z as f32) * dx)
+                        }) {
                             continue;
                         }
                         let i = base + x as usize;
@@ -208,7 +216,7 @@ impl Skin {
         bin.extend_from_slice(bytemuck::cast_slice(&self.faces));
         let [r, g, b] = e.color.map(|c| (c as f32 / 255.).powf(2.2));
         let mut doc=serde_json::to_vec(&json!({
-        "asset":{"version":"2.0","generator":"Oreo Workbench 6 / surface nets"},"scene":0,
+        "asset":{"version":"2.0","generator":concat!("Oreo Workbench ",env!("CARGO_PKG_VERSION")," / surface nets")},"scene":0,
         "scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Liquid surface"}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0}]}],
         "materials":[{"doubleSided":true,"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[r,g,b,e.opacity.clamp(0.1,1.)],"metallicFactor":0.,"roughnessFactor":0.16}}],
@@ -263,6 +271,15 @@ pub(crate) fn extract(
         binding.advance(&mut next, &e.at(target + 1), s, p.fps, &mut scratch)?;
         w = interpolate(&w, &next, fraction);
     }
-    let skin = Skin::build(&w, n, e.hydro.sheet.max(0.75), bubbles);
+    let barrier = binding
+        .occupancy(
+            s.start + s.source_time(frame, p.layer_source_length(id)),
+            p.fps,
+        )?
+        .map(|mask| Barrier {
+            mask,
+            model: s.pose_at(s.local(frame)).particle_model(),
+        });
+    let skin = Skin::build(&w, n, e.hydro.sheet.max(0.75), bubbles, barrier);
     Ok((skin, e.at(target)))
 }

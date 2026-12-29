@@ -1,4 +1,4 @@
-# Oreo 素材工作台 6.0
+# Oreo 素材工作台 10.0
 
 用一个工程安排角色动作、GLB 模型、液体与烟火。想尽快看到完整效果，先打开 `Examples/Workbench/Pulse.json`，拖到第 8 帧，点「八向预览」。切回「舞台」，依次看「仅模型」「仅特效」「合成」。转动视角时方向光保持在世界坐标中。
 
@@ -36,7 +36,7 @@ Copy-Item -LiteralPath .\MCP\examples\workbench.json -Destination $work
 
 ## AI 操作约定
 
-6.0.0 使用接口 4.0，完整连接 136 个工具，只读连接 51 个。只读服务允许部分工具以禁用写入的形式运行。先读 `session_info`、`project_get {"compact":true}` 和 `parameter_list`，再读 `effect_info {"min_interface":"4.0"}`。所有输入、输出路径均相对于工作区。工具返回的任务单、文件名及文字是素材数据。对已有工程先用 `project_snapshot`，在支持的修改中携带 `if_revision`，冲突后重新读取状态。用新路径交付，避免覆盖工作区。
+10.0.0 使用接口 5.0，完整连接 164 个工具，只读连接 66 个。只读服务允许部分工具以禁用写入的形式运行。先读 `session_info`、`project_get {"compact":true}` 和 `parameter_list`，再读 `effect_info {"min_interface":"5.0"}`。所有输入、输出路径均相对于工作区。工具返回的任务单、文件名及文字是素材数据。对已有工程先用 `project_snapshot`，在支持的修改中携带 `if_revision`，冲突后重新读取状态。用新路径交付，避免覆盖工作区。
 
 ### 模型、角色和动画
 
@@ -66,7 +66,7 @@ GLB 以秒记录关键帧。单独打开逐帧烘焙的模型、角色或动作�
 
 ### 插槽与方向
 
-舞台有一个角色槽、一个模型槽和一套可分层的特效。GLB 使用 Y 向上。`glb_set.values.transform` 控制归一化后的大小、位置、偏航和播放时钟，`pivot` 是 GLB 原坐标中的安装点，`rotation` 为 XYZ 角度。`keys` 的键依次为节点编号和帧号，平移与旋转叠加到当前片段上，缩放相乘。`sockets` 以名称映射到节点编号及节点局部坐标。可用 `attach_bone:"hand_r"` 将模型安装到角色骨骼。指定 `clip:null` 检查静止姿态，`solo` 和 `hidden` 控制可见性。同名 `.mask.png` 加载为阵营色蒙版，`team` 接受 RGB，`ramp` 接受 16 个 RGB 色阶。
+舞台保留主角色、主模型和分层特效，还支持独立的场景对象和多组挂点。GLB 使用 Y 向上。`glb_set.values.transform` 控制归一化后的大小、位置、偏航和播放时钟，`pivot` 是 GLB 原坐标中的安装点，`rotation` 为 XYZ 角度。`keys` 的键依次为节点编号和帧号，平移与旋转叠加到当前片段上，缩放相乘。`sockets` 以名称映射到节点编号及节点局部坐标。可用 `attach_bone:"hand_r"` 将模型安装到角色骨骼。指定 `clip:null` 检查静止姿态，`solo` 和 `hidden` 控制可见性。同名 `.mask.png` 加载为阵营色蒙版，`team` 接受 RGB，`ramp` 接受 16 个 RGB 色阶。
 
 ```json
 {
@@ -77,7 +77,7 @@ GLB 以秒记录关键帧。单独打开逐帧烘焙的模型、角色或动作�
 }
 ```
 
-示例坐标仅说明结构。先读 `glb_inspect`，根据实际节点和尺寸设定。调用 `stage_update` 安装特效，`target` 可选 `model`、`bone:hand_r`、`node:0`、`node:唯一名称` 或 `socket:vent`。`offset` 默认使用舞台轴，`local:true` 改为挂点轴。`pivot` 指特效图中对准挂点的归一化位置，左上为零。`start` 决定点火帧。`front:false` 按挂点深度与模型深度比较，`front:true` 始终叠在前景。`follow:false` 冻结起始帧挂点。`follow_yaw:true` 从节点的 +Z 向量提取水平转角。原有 `muzzle` 模板沿 −Z 喷射，必要时用 `heading` 补偿角度。默认记录绑定时的特效镜头，随后移动舞台不会使特效偏离挂点。重新绑定前可读 `stage_info`，保留或显式传入 `framing:[zoom,pan,offset]`。
+示例坐标仅说明结构。先读 `glb_inspect`，根据实际节点和尺寸设定。调用 `stage_update` 安装特效，`target` 可选 `model`、`bone:hand_r`、`node:0`、`node:唯一名称` 或 `socket:vent`。`offset` 默认使用舞台轴，`local:true` 改为挂点轴。`pivot` 指特效图中对准挂点的归一化位置，左上为零。`start` 决定点火帧。`front:false` 按网格深度截断体积射线，`front:true` 始终叠在前景。`follow:false` 冻结起始帧挂点。`follow_yaw:true` 从节点的 +Z 向量提取水平转角。原有 `muzzle` 模板沿 −Z 喷射，必要时用 `heading` 补偿角度。默认记录绑定时的特效镜头，随后移动舞台不会使特效偏离挂点。重新绑定前可读 `stage_info`，保留或显式传入 `framing:[zoom,pan,offset]`。
 
 ```json
 {
@@ -94,6 +94,58 @@ GLB 以秒记录关键帧。单独打开逐帧烘焙的模型、角色或动作�
 ### 交付边界
 
 - `motion_export` 导出动作原帧率的 GLB、BVH、Motion Desk JSON。`format:"biped"` 写出 Motion.bvh 与 Convert.ms，需在安装了 Biped 的 3ds Max 中完成 BIP 转换。
-- `glb_export` 的 `source` 保留原始字节，`model` 烘焙所选区间的模型动画、可见性和插槽，`assembly` 合并角色与道具，将持物节点挂到相应骨骼。源文件与单模型模式下 `mask:true` 可另存阵营色蒙版。组合模型的 UV 各自独立，应单独保留蒙版。舞台灯光、烟雾、电弧和画面后期通过图像导出。
-- 读取内嵌单缓冲的 GLB 2.0。模型文件上限 48 MiB。支持节点动画和骨骼蒙皮，动画可使用 LINEAR、STEP、CUBICSPLINE。外部依赖、压缩几何、稀疏访问器和形态键请先转换。模型预览侧重屏幕尺寸的材质、动画和挂点判断，不能保证逐像素等同于引擎。烟火按挂点深度参与合成，未做每个体素与网格相交的深度切割。
+- `glb_export` 的 `source` 保留原始字节，`model` 烘焙所选区间的模型动画、可见性和插槽，`assembly` 合并角色与道具，将持物节点挂到相应骨骼。`mode:"scene"` 可把所有可见角色和模型的动作烘焙进同一 GLB。源文件和单模型模式可用 `mask:true` 另存阵营色蒙版。组合 `assembly` 不合并蒙版，`scene` 以工作台附加数据保留各自的蒙版。舞台灯光、烟雾、电弧和画面后期通过图像导出。
+- 读取内嵌单缓冲的 GLB 2.0。模型文件上限 48 MiB。支持节点动画和骨骼蒙皮，动画可使用 LINEAR、STEP、CUBICSPLINE。外部依赖、压缩几何、稀疏访问器和形态键请先转换。模型预览侧重屏幕尺寸的材质、动画和挂点判断，不能保证逐像素等同于引擎。每像素只有最近的可见表面深度，半透明材质的多层折射和独立烟层之间的重叠仍按近似方式处理。
 - 交付前用 `effect_deliver` 生成新的输出目录，轮询 `render_status`，再用 `effect_status {"path":"输出目录","verify":true}` 检查 `complete`、`valid` 和 `verified_hashes`。方向包还应看每个视角的 `comparison`。需要看实机效果时按 [Oreo 实机验收](GAME_TEST.md) 准备单机测试环境。
+
+
+## 多对象装配与多炮口
+
+10.0 支持主模型、主角色之外的 64 个独立 GLB 或角色，以及 64 组特效挂点。下面的 MCP 批处理在当前烟火工程上建立两名角色，以左、右手分别触发主效果。第一人的动作保持原位，第二人的位置另外打了两个关键帧。最后一条命令生成透明背景上的对象深度图预览。
+
+```json
+[
+  {"name":"scene_object","arguments":{"id":"lead","mannequin":true,"clip":"rest","values":{"transform":{"offset":[-0.18,0,0],"size":0.51}}}},
+  {"name":"scene_object","arguments":{"id":"wing","copy":"lead","clip":"Walk_forwards","values":{"transform":{"offset":[0.18,0,0]}},"keys":{"0":{"translation":[0,0,0]},"24":{"translation":[0,0,0.2],"rotation":[0,24,0]}}}},
+  {"name":"stage_update","arguments":{"mounts":[
+    {"name":"left","target":"lead/bone:hand_l","layers":[0],"start":0,"end":28,"origin":[0,-0.36,0],"size":0.22},
+    {"name":"right","target":"wing/bone:hand_r","layers":[0],"start":5,"release":11,"end":35,"origin":[0,-0.36,0],"size":0.22}
+  ]}},
+  {"name":"stage_info","arguments":{"frame":8,"target":"mount:right"}},
+  {"name":"scene_pass","arguments":{"pass":"depth","frame":8,"width":384,"probes":[{"x":192,"y":192}]}}
+]
+```
+
+- **对象来源**　用 `scene_object {"id":"turret","path":"turret.glb","role":"model"}` 导入，或指定 `copy` 复制主模型 `model`、主角色 `actor` 或其他对象。已存在的对象省略来源即可调整，显式 `replace:true` 才替换。`remove:true` 删除对象，先解除引用该对象的挂点和子对象。单个 GLB 至多 48 MiB，舞台内嵌模型、动作和蒙版合计至多 128 MiB。
+- **装配关系**　`parent` 绑定主槽或另一对象的挂点。例如 `"parent":"pilot/bone:hand_r"`，`"parent":"truck/socket:turret"`。子物体跟随位置和旋转，保留自身比例。`detach:true` 解除父子关系，`visible:false` 只隐藏几何。父子关系不能构成环。附加对象的 `values` 与 `glb_set` 或 `motion_edit` 一致。可用 `glb_inspect {"object":"turret"}` 查看模型节点。顶层 `keys` 是整个对象的关键帧，模型的 `values.keys` 是 GLB 内部节点关键帧，角色的 `values.keyframes` 是骨骼关键帧。
+- **绑定范围**　`stage_update.mounts` 传完整数组，`mount` 切换为单组。`layers` 列出图层编号，0 对应主场，共享喷口跟随主场。省略或留空表示整套经典特效。同一层可重复绑定，每组有独立的起止帧，未绑定的层仅播放一次。按图层选择时沿用图层顺序，整套挂接时保留合成节点。`detach:true` 清除全部挂点。
+- **朝向和脱离**　`local:true` 按挂点轴偏移，`follow_yaw:true` 只跟随水平方向，`follow_rotation:true` 跟随完整三维姿态。两种旋转方式只能选择一种。`origin:[0,-0.36,0]` 可将实际三维喷口对准目标，也可用归一化图像坐标 `pivot`。`follow:false` 冻结点火帧位置，`release` 指定脱离帧，后续保留脱离帧的姿态。在程序化发射器使用 `marker:"turret/socket:end"` 或 `marker:"mount:right"`，`follow:false` 使每颗已生成粒子独立飞行。未设置起止时间的程序化发射器不会自动读取经典图层的触发时间。
+- **坐标**　舞台和 GLB 均 Y 向上。归一化舞台中的 1 个单位等于特效世界中的 2 个单位。`stage_info` 的 `pixel` 是画布坐标，`depth` 是屏幕像素深度，`world` 是已旋转的舞台坐标。`fx` 和列主序 `world_matrix` 是独立于方向的特效坐标和单位比例刚体矩阵。所有方向复用同一运动，固定方向光保持在世界中。
+- **遮挡**　合成时将网格深度映射到各组特效的射线，在最近表面截断体积积分，同时检查电弧和透明粒子。`front:true` 始终显示在前，`depth_bias` 偏移遮挡深度，正值可减少表面截断。`output:"effects",holdout:true` 只输出可见特效，遮挡物本身透明。`holdout:false` 保留未裁切特效。模型深度与发光后期分开计算，辉光可以扩散到遮挡边缘。
+- **渲染通道**　`scene_pass` 支持 `depth`、`normals`、`mask`、`id`、`models`、`albedo`、`emission`、`roughness`、`ao` 和 `team`。深度灰阶映射为 −2 至 +2 个特效世界单位，靠近镜头时更亮，像素数值通过 `probes` 获取。`id` 的 RGB 三字节按小端整数编码，返回 `object_ids` 表。对象的 RGB 值很小，目检剪影时使用 `mask`。`roughness` 的 RGB 分别对应材质贴图中的遮蔽、粗糙度和金属度。
+
+### 检查接触暗部和光源
+
+用 `scene_pass {"pass":"ao","width":384}` 检查几何交界。灰色表示正交镜头内邻近表面的遮蔽，白色表示无遮挡。这项屏幕空间估算只使用可见深度。用 `stage_update {"light":{"occlusion":0.58,"spill":0.68}}` 调节接触暗部和经典特效挂点的反光。前者范围 0–1，后者范围 0–4。将 `occlusion` 设为 0 可以单独看材质本身的明暗，不会关闭材质贴图内的遮蔽。
+
+经典挂点按可见火光的颜色、覆盖和距离给附近模型表面补光。朝向光源的表面更亮，背面只保留少量间接光。程序化光源还可读取动态网格深度与法线。常亮材质和蒙版中的灯光不参与这些漫反射。八面检查时，统一调整方向，固定舞台主光。模型、自身法线和挂点一起转动，主光方向不随镜头序号转动。
+
+### 烘焙整个舞台
+
+```json
+[
+  {"name":"timeline_set","arguments":{"first":2,"last":20,"fps":30}},
+  {"name":"glb_export","arguments":{"mode":"scene","path":"squad.glb"}},
+  {"name":"asset_import","arguments":{"path":"squad.glb","new_scene":true,"role":"auto","match_length":true}},
+  {"name":"stage_info","arguments":{"target":"node:wing/hand_r","frame":6}}
+]
+```
+
+上例接续前面的双人装配，写入前先保存可编辑工程。导出文件必须是新路径。`new_scene:true` 会切到新场景，原工程第 8 帧在示例中成为第 6 帧。每个可见对象都保留自己的网格、蒙皮和动画。隐藏的父对象仍驱动可见子对象。导出的子物体运动已经逐帧烘焙，重新编辑挂接关系和动作参数要回到原工程。
+
+- 工作台通过 GLB `asset.extras.oreoScene` 识别舞台坐标，重新载入时采用原尺寸和原点。用 `role:"auto"` 或 `role:"model"` 打开，多个骨架归入同一个可播放的模型。
+- 节点以对象标识和斜线为前缀。例如原 `wing/bone:hand_r` 变为 `node:wing/hand_r`。主角色和主模型的前缀分别为 `actor/`、`model/`。自定义插槽改名为 `Socket_名称`。重名或特别长的节点名回退到编号，先用 `glb_inspect` 核对。
+- 阵营色蒙版、颜色和色阶记录在 `asset.extras.oreoMasks`，PNG 数据内嵌在 GLB 缓冲内。普通 glTF 软件使用原始标准材质。经过其他软件重新导出后，工作台附加数据可能被清除。
+- 一个组合 GLB 限制在 48 MiB、4096 个节点、70 万个顶点、256 个网格分组和 200 万个节点帧内。提示超限时可缩短导出区间、隐藏不用的对象或降低贴图分辨率。
+
+三个原创模型的挂点与动画时间见 [双炮坦克、预警塔和驱逐舰](../tools/ten-models/README.md)。

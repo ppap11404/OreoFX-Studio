@@ -1,0 +1,35 @@
+{
+  "schema": "oreo.behaviors/1",
+  "attributes": {
+    "zone_inside": false,
+    "zone_last": [0,0,0,0],
+    "zone_nearest": [0,0,0]
+  },
+  "parameters": {
+    "zone_sphere": [0,-0.28,0,0.12],
+    "zone_margin": 0.008
+  },
+  "modules": {
+    "region_trigger": [
+      {"op": "call","module": "region_prime","when": "zone_last.w < 0.5"},
+      {"op": "set","target": "zone_nearest","value": "zone_last.xyz+(position-zone_last.xyz)*saturate(dot(system.zone_sphere.xyz-zone_last.xyz,position-zone_last.xyz)/max(0.000001,dot(position-zone_last.xyz,position-zone_last.xyz)))"},
+      {"op": "call","module": "region_entered","when": "!zone_inside && length(zone_nearest-system.zone_sphere.xyz) <= system.zone_sphere.w"},
+      {"op": "call","module": "region_left","when": "zone_inside && length(position-system.zone_sphere.xyz) > system.zone_sphere.w+max(0,system.zone_margin)"},
+      {"op": "set","target": "zone_last.xyz","value": "position"}
+    ],
+    "region_prime": [
+      {"op": "set","target": "zone_inside","value": "length(position-system.zone_sphere.xyz)<=system.zone_sphere.w"},
+      {"op": "set","target": "zone_last.xyz","value": "position"},
+      {"op": "set","target": "zone_last.w","value": 1},
+      {"op": "set","target": "zone_nearest","value": "position"}
+    ],
+    "region_entered": [
+      {"op": "set","target": "zone_inside","value": true},
+      {"op": "emit","event": "zone_enter"}
+    ],
+    "region_left": [
+      {"op": "set","target": "zone_inside","value": false},
+      {"op": "emit","event": "zone_leave"}
+    ]
+  }
+}

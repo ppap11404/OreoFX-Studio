@@ -70,8 +70,29 @@ impl Surface {
             }
         }
     }
-    fn flow(&mut self, e: &Liquid) {
+    fn flow(&mut self, e: &Liquid, barrier: Option<Barrier<'_>>, walls: &mut Vec<bool>) {
         let n = self.n;
+        // The height equation is linearized at the resting interface. A
+        // solid crossing that plane reflects waves with zero normal flux.
+        // A floating plate only clips the part of a crest it actually touches.
+        if let Some(b) = barrier {
+            let step = self.scale().recip();
+            walls.resize(n * n, false);
+            for z in 0..n {
+                for x in 0..n {
+                    let i = z * n + x;
+                    let point = Vec3::new(x as f32 * step - EXTENT, 0., z as f32 * step - EXTENT);
+                    walls[i] = b.blocks(point);
+                    if walls[i] {
+                        self.height[i] = 0.;
+                        self.velocity[i] = 0.;
+                        self.froth[i] = 0.;
+                    }
+                }
+            }
+        } else {
+            walls.clear();
+        }
         // Keep propagation speed in *world* units when quality changes.
         // 2D Courant number stays below 1/sqrt(2) for every allowed grid.
         let speed = self.scale() * 0.0146;
@@ -86,7 +107,15 @@ impl Surface {
                 let edge_z = z.min(n - 1 - z);
                 for x in 1..n - 1 {
                     let i = z * n + x;
-                    let lap = h[i + 1] + h[i - 1] + h[i - n] + h[i + n] - 4. * h[i];
+                    let lap = if walls.is_empty() {
+                        h[i + 1] + h[i - 1] + h[i - n] + h[i + n] - 4. * h[i]
+                    } else {
+                        if walls[i] {
+                            continue;
+                        }
+                        let at = |j: usize| if walls[j] { h[i] } else { h[j] };
+                        at(i + 1) + at(i - 1) + at(i - n) + at(i + n) - 4. * h[i]
+                    };
                     // Absorbing boundary prevents a square reflection.
                     let d = edge_z.min(x).min(n - 1 - x);
                     let sponge = 1. - 0.38 * dt * (1. - d as f32 / 12.).max(0.).powi(2);
@@ -135,6 +164,7 @@ impl Dice {
 // coincident sources. A half stencil visits each unordered pair once.
 #[derive(Default)]
 pub(super) struct Scratch {
+    walls: Vec<bool>,
     heads: Vec<u32>,
     cells: Vec<glam::IVec3>,
     next: Vec<u32>,
@@ -720,7 +750,12 @@ impl World {
         }
         hit.commit(&mut self.first_hit, self.next);
         wall.commit(&mut self.first_solid, self.next);
-        self.surface.flow(e);
+        self.surface.flow(
+            e,
+            mask.filter(|(m, _)| m.solid_words().is_some())
+                .map(|(mask, model)| Barrier { mask, model }),
+            &mut scratch.walls,
+        );
         self.next += 1;
         Ok(())
     }

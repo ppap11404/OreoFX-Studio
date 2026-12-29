@@ -22,7 +22,7 @@
   {
     "name": "effect_info",
     "arguments": {
-      "min_interface": "4.0"
+      "min_interface": "5.0"
     }
   },
   {

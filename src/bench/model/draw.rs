@@ -3,6 +3,7 @@
 //! under the same isometric projection used for motion and FX placement.
 use super::*;
 use crate::bench::motion::io::{Material, SkinMesh};
+use crate::bench::phase::Gate;
 use crate::bench::raster::{Surface, pack, read};
 use glam::{Mat3, Vec2, Vec4};
 #[derive(Clone, Copy)]
@@ -50,7 +51,7 @@ impl Paint<'_> {
         tangent: Vec3,
         handed: f32,
         color: Vec4,
-    ) -> Option<(Vec3, f32)> {
+    ) -> Option<(Vec3, f32, Vec3)> {
         let mat = self.m;
         let base = if let Some(t) = &self.surface.tex {
             color * texel(t, uv)
@@ -150,11 +151,32 @@ impl Paint<'_> {
                 lit + emission.max(Vec3::ZERO).powf(0.5)
             }
         };
-        Some((rgb, alpha))
+        Some((
+            rgb,
+            alpha,
+            if dark || lamp || self.mode != Mode::Lit {
+                Vec3::ZERO
+            } else {
+                n
+            },
+        ))
     }
 }
 
-fn triangle(dst: &mut Surface, s: &Paint<'_>, [a, b, c]: [Point; 3]) {
+#[derive(Clone, Copy)]
+struct PhaseFace<'a> {
+    gate: &'a Gate,
+    points: [Vec3; 3],
+}
+impl PhaseFace<'_> {
+    #[inline]
+    fn sample(&self, u: f32, v: f32, w: f32) -> Option<f32> {
+        let [a, b, c] = self.points;
+        self.gate.at(a * w + b * u + c * v)
+    }
+}
+
+fn triangle(dst: &mut Surface, s: &Paint<'_>, [a, b, c]: [Point; 3], phase: Option<PhaseFace<'_>>) {
     let n = dst.cam.width;
     let low = a.p.min(b.p).min(c.p).floor().max(Vec3::ZERO);
     let high = a.p.max(b.p).max(c.p).ceil().min(Vec3::splat(n as f32));
@@ -193,9 +215,17 @@ fn triangle(dst: &mut Surface, s: &Paint<'_>, [a, b, c]: [Point; 3]) {
             if z <= dst.z[i] {
                 continue;
             }
+            let edge = if let Some(fragment) = phase {
+                let Some(edge) = fragment.sample(u, v, w) else {
+                    continue;
+                };
+                edge
+            } else {
+                0.
+            };
             let normal = (a.n * w + b.n * u + c.n * v).normalize_or_zero();
             let uv = a.uv * w + b.uv * u + c.uv * v;
-            let Some((mut col, alpha)) = s.shade(
+            let Some((mut col, alpha, receiver)) = s.shade(
                 uv,
                 normal,
                 tangent,
@@ -207,6 +237,12 @@ fn triangle(dst: &mut Surface, s: &Paint<'_>, [a, b, c]: [Point; 3]) {
             if s.mode == Mode::Wire && w > width.x && u > width.y && v > width.z {
                 col = Vec3::new(0.068, 0.105, 0.128)
             }
+            if edge > 0.
+                && matches!(s.mode, Mode::Lit | Mode::Emission)
+                && let Some(fragment) = phase
+            {
+                col = fragment.gate.shade(col, edge);
+            }
             if alpha < 1. {
                 let base = read(&dst.rgba[i]);
                 let opacity = alpha + base.w * (1. - alpha);
@@ -215,12 +251,13 @@ fn triangle(dst: &mut Surface, s: &Paint<'_>, [a, b, c]: [Point; 3]) {
             } else {
                 dst.rgba[i] = pack(col, 1.)
             }
-            dst.z[i] = z
+            dst.write_normal(i, receiver);
+            dst.write_depth(i, z)
         }
     }
 }
 
-fn project_shadow(dst: &mut Surface, pts: [Vec3; 3], floor: f32) {
+fn project_shadow(dst: &mut Surface, pts: [Vec3; 3], floor: f32, phase: Option<PhaseFace<'_>>) {
     let light = dst.light.sun();
     if light.y < 0.04 {
         return;
@@ -244,7 +281,12 @@ fn project_shadow(dst: &mut Surface, pts: [Vec3; 3], floor: f32) {
             let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a;
             let u = q.perp_dot(ac) / det;
             let v = ab.perp_dot(q) / det;
-            if u >= 0. && v >= 0. && u + v <= 1. && dst.rgba[y * n + x][3] < 92 {
+            if u >= 0.
+                && v >= 0.
+                && u + v <= 1.
+                && dst.rgba[y * n + x][3] < 92
+                && phase.is_none_or(|fragment| fragment.sample(u, v, 1. - u - v).is_some())
+            {
                 dst.rgba[y * n + x] = [15, 19, 25, 92]
             }
         }
@@ -260,33 +302,85 @@ impl Model {
         parent: Option<Mat4>,
     ) -> Res<()> {
         let f = self.file()?;
-        let s = &self.settings;
         let world = self.matrices(i, fps)?;
         let m = self.matrix(&dst.cam, parent)?;
-        let mask = self.mask.as_ref().map(|q| q.get()).transpose()?;
         let visible = self.visible(&f.rig);
         let floor = if parent.is_some() {
             -0.36
         } else {
             m.transform_point3(self.bounds()?.lo).y
         };
-        let light = dst.light.clone();
-        let tint = s.ramp.map(|v| v.map(byte)).or_else(|| {
-            s.team.map(|team| {
-                std::array::from_fn(|k| {
-                    let t = (15 - k) as f32 / 15.;
-                    byte(team) * (0.12 + 0.96 * t) + Vec3::splat(t.powi(4) * 0.23)
-                })
+        let parts = f.rig.geometry.iter().filter(|q| visible[q.node]);
+        Geometry {
+            bind: &f.rig.bind,
+            model: Some(self),
+            floor: shadow.then_some(floor),
+        }
+        .draw(dst, parts, &world, m)
+    }
+}
+
+fn tint(ramp: Option<[[u8; 3]; 16]>, team: Option<[u8; 3]>) -> Option<[Vec3; 16]> {
+    ramp.map(|v| v.map(byte)).or_else(|| {
+        team.map(|rgb| {
+            std::array::from_fn(|k| {
+                let t = (15 - k) as f32 / 15.;
+                byte(rgb) * (0.12 + 0.96 * t) + Vec3::splat(t.powi(4) * 0.23)
             })
-        });
-        let mut geometry = f
-            .rig
-            .geometry
-            .iter()
-            .filter(|q| visible[q.node])
-            .collect::<Vec<_>>();
+        })
+    })
+}
+
+/// Skinned actors and scene models use exactly the same material evaluation,
+/// normal mapping, alpha tests, lighting and receiver geometry.
+pub(in crate::bench) struct Geometry<'a> {
+    pub bind: &'a [Mat4],
+    pub model: Option<&'a Model>,
+    pub floor: Option<f32>,
+}
+impl Geometry<'_> {
+    pub fn draw<'g>(
+        &self,
+        dst: &mut Surface,
+        parts: impl Iterator<Item = &'g SkinMesh>,
+        world: &[Mat4],
+        m: Mat4,
+    ) -> Res<()> {
+        let light = dst.light.clone();
+        let mode = dst
+            .pass
+            .unwrap_or_else(|| self.model.map_or(Mode::Lit, |m| m.settings.mode));
+        let override_mask = self
+            .model
+            .and_then(|v| v.mask.as_ref())
+            .map(|q| q.get())
+            .transpose()?;
+        let override_tint = self
+            .model
+            .and_then(|v| tint(v.settings.ramp, v.settings.team));
+        let masks = match self.model {
+            Some(v) if override_mask.is_none() => v.masks()?,
+            _ => &[],
+        };
+        let mut geometry = parts.collect::<Vec<_>>();
         geometry.sort_by_key(|q| q.material.alpha == -1.);
+        if geometry.is_empty() {
+            return Ok(());
+        }
+        let phase = dst
+            .phase
+            .map(|sample| Gate::new(sample, &geometry, self.bind))
+            .transpose()?;
         for q in geometry {
+            let local = phase
+                .as_ref()
+                .map(|gate| (gate, gate.coordinates(q, self.bind)));
+            let fragment = |tri: &[usize]| {
+                local.as_ref().map(|(gate, v)| PhaseFace {
+                    gate,
+                    points: [v[tri[0]], v[tri[1]], v[tri[2]]],
+                })
+            };
             let palette = q
                 .joints
                 .iter()
@@ -323,19 +417,27 @@ impl Model {
                     uv: vertex.uv,
                 })
             }
+            let style = masks
+                .iter()
+                .find(|m| m.entry.first <= q.node && q.node < m.entry.first + m.entry.count);
+            let mask = override_mask.or(style.map(|s| s.mask.get()).transpose()?);
+            let tint =
+                override_tint.or_else(|| style.and_then(|s| tint(s.entry.ramp, s.entry.team)));
             let paint = Paint {
                 surface: q,
                 mask,
                 m: &q.material,
-                mode: s.mode,
+                mode,
                 tint,
                 view: dst.cam.screen.conjugate() * Vec3::Z,
                 light: &light,
             };
             let face = |a: &[usize]| [verts[a[0]], verts[a[1]], verts[a[2]]];
-            if shadow && s.mode == Mode::Lit {
+            if mode == Mode::Lit
+                && let Some(floor) = self.floor
+            {
                 for a in q.indices.chunks_exact(3) {
-                    project_shadow(dst, face(a).map(|v| v.world), floor)
+                    project_shadow(dst, face(a).map(|v| v.world), floor, fragment(a))
                 }
             }
             if q.material.alpha == -1. {
@@ -344,11 +446,11 @@ impl Model {
                     (face(q).iter().map(|p| p.p.z).sum::<f32>() * 256.) as i32
                 });
                 for a in faces {
-                    triangle(dst, &paint, face(a))
+                    triangle(dst, &paint, face(a), fragment(a))
                 }
             } else {
                 for a in q.indices.chunks_exact(3) {
-                    triangle(dst, &paint, face(a))
+                    triangle(dst, &paint, face(a), fragment(a))
                 }
             }
         }

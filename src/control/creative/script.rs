@@ -21,6 +21,7 @@ pub(super) struct Program<'a> {
     values: usize,
     keys: usize,
     pub(super) field_keys: usize,
+    pub(super) field_cells: usize,
     pub(super) fields: Vec<Value>,
     pub(super) warnings: Vec<String>,
     created: Vec<u32>,
@@ -180,6 +181,7 @@ pub(super) fn compile(h: &Host, p: &mut Project, raw: &Value, a: &Value) -> Res<
         values: 0,
         keys: 0,
         field_keys: 0,
+        field_cells: 0,
         fields: vec![],
         warnings: vec![],
         created: vec![],
@@ -202,7 +204,10 @@ pub(super) fn compile(h: &Host, p: &mut Project, raw: &Value, a: &Value) -> Res<
         }
         layers.push(json!({"id":id,"name":s.name,"start":s.start,"end":s.last(p.frames),"pose_keys":s.keys.len()}));
     }
-    if p.fluid.jets_only && p.stack.injectors().next().is_none() {
+    if p.fluid.jets_only
+        && p.stack.injectors().next().is_none()
+        && crate::field::gas_signature(p).is_none()
+    {
         plan.warnings
             .push("The main solver has jets_only enabled and no jet layers".into());
     }
@@ -210,7 +215,7 @@ pub(super) fn compile(h: &Host, p: &mut Project, raw: &Value, a: &Value) -> Res<
         "ok":true,"version":1,"seed":seed,"inputs":inputs,"created":plan.created,
         "layers":layers,"fields":plan.fields,"warnings":plan.warnings,
         "stats":{"ops":plan.ops,"edits":plan.edits,"keys":plan.keys,
-           "field_keys":plan.field_keys,"field_cells":plan.field_keys*crate::procedural::CELLS,"expression_steps":plan.engine.used()}
+           "field_keys":plan.field_keys,"field_cells":plan.field_cells,"expression_steps":plan.engine.used()}
     }))
 }
 

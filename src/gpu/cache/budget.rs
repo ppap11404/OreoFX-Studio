@@ -161,6 +161,12 @@ impl Plan {
     }
 }
 impl Plan {
+    pub(crate) fn limit_large_checkpoints(&mut self, grid: u32, root: bool, available: u64) {
+        let playback = playback_mib(grid, root, self.frames);
+        let extra = (available / 2).saturating_sub(playback);
+        self.checkpoints = self.checkpoints.min((extra / state_mib(grid)) as usize);
+        self.peak_mib = playback + self.checkpoints as u64 * state_mib(grid);
+    }
     /// Share discretionary memory proportionally. Keep two playback frames
     /// per concurrent solver even when a single unrestricted ring would fit.
     pub(crate) fn shared(grid: u32, root: bool, cap: u64, pending: usize) -> Result<Self, String> {

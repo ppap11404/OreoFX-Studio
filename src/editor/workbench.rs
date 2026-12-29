@@ -6,7 +6,7 @@ use crate::bench::{
     motion::{Actor, Clip, LIB},
 };
 use std::path::Path;
-const AQUA: Color32 = Color32::from_rgb(91, 215, 198);
+
 const LABELS: [&str; 35] = [
     "舞蹈",
     "互动",
@@ -137,6 +137,7 @@ impl Desk {
                 .is_some_and(|(q, i, k, _)| *k == self.compare && *i == f && q == p)
     }
     pub fn page_for(p: &Project) -> usize {
+        if p.simulation.is_some() { return 0; }
         if let Some(s) = &p.stage {
             if s.model.is_some() {
                 return 2;
@@ -260,7 +261,7 @@ impl Editor {
             if !p.valid() {
                 return Err("新素材与现有挂点不匹配，请先解除绑定".into());
             }
-            Ok(())
+            p.check_bindings()
         });
         if let Err(e) = result {
             self.status = e;
@@ -319,7 +320,7 @@ impl Editor {
         }
         ui.label(RichText::new("OREO").size(21.).strong());
         ui.label(RichText::new("素材工作台").color(AQUA).size(17.).strong());
-        ui.label(RichText::new("6.0").size(12.).monospace().color(MUTED));
+        ui.label(RichText::new("10.0").size(12.).monospace().color(MUTED));
         ui.add_space(if compact { 4. } else { 19. });
         if ui
             .button("打开")
@@ -405,7 +406,7 @@ impl Editor {
                 });
                 ui.separator();
                 ScrollArea::vertical()
-                    .id_salt(("assets", self.desk.page))
+                    .id_salt(("assets", self.desk.page, self.studio.examples, self.studio.water, self.studio.systems))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_max_width(ui.available_width());

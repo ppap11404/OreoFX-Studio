@@ -8,6 +8,16 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    // Builders that isolate compiler child processes can compile the same
+    // generated .rc separately and pass in the versioned .res file.
+    println!("cargo:rerun-if-env-changed=OREOFX_WINDOWS_RESOURCE");
+    if let Some(resource) = std::env::var_os("OREOFX_WINDOWS_RESOURCE") {
+        let path = std::path::PathBuf::from(resource);
+        assert!(path.is_absolute() && path.is_file(), "Expected absolute path to Windows .res");
+        println!("cargo:rerun-if-changed={}",path.display());
+        println!("cargo:rustc-link-arg={}",path.display());
+        return;
+    }
     let dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut ico = vec![0u8, 0, 1, 0, 4, 0];
     let mut bitmaps = Vec::new();

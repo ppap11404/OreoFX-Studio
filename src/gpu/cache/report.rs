@@ -123,8 +123,17 @@ impl Pool {
             let matches = g.cached_frames(p);
             live = json!({
                 "device":g.name,"grid":g.grid,"capacity":g.capture.len(),
+                "advection":g.field.try_borrow().ok().map(|f|json!({
+                    "grid":crate::field::RES,"frames":f.history_frames(),"capacity":crate::field::HISTORY,
+                    "sample_bytes":f.history_frames() as u64 *crate::field::VELOCITY_BYTES
+                })),
                 "refinement":{"bricks":g.active_bricks.get(),"capacity":budget::fine_cap(g.grid),"effective_grid":g.grid*2,
-                "fallback":g.active_bricks.get()>budget::fine_cap(g.grid),"allocated_bytes":budget::fine_bytes(g.grid)},
+                "allocated_bricks":g.selected_bricks.get(),"priority_limited":g.active_bricks.get()>g.selected_bricks.get(),
+                "fallback":g.active_bricks.get()>0&&g.selected_bricks.get()==0,"allocated_bytes":budget::fine_bytes(g.grid)},
+                "combustion_front":g.active_front.get().map(|(frame,n)|json!({
+                    "source_frame":frame,"active_bricks":n,"total_bricks":(g.grid/4).pow(3),
+                    "samples_per_voxel":8,"max_samples":n as u64*512
+                })),
                 "checkpoint_capacity":g.cache.gpu_slots.get(),
                 "resident":(matches>0).then(||[g.cache.floor.get(),matches-1]),
                 "can_continue":matches>0&&g.cache.live.get(),

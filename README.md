@@ -1,11 +1,14 @@
-# Oreo 素材工作台 6.0.0
+# Oreo 素材工作台 10.0.0
 
-这是 Oreo FX Studio 的 6.0 版，将特效、Motion Desk 骨骼动画与 GLB 查看和装配放进一个 Windows x64 工作台。AI 可以在同一个工程里调整素材、看样片、修订和交付。日常界面保留预览、选择动作、模型检查、审阅和右上角的统一导出。需要逐项调参时再打开「精调」。
+Oreo FX Studio 10.0 是一个面向 AI 制作的 Windows x64 工作台，集成可编程粒子、体积烟火、水体、Motion Desk 骨骼动作与 GLB 装配。AI 可以在同一个工程里调整素材、看样片、修订和交付。日常界面保留预览、选择动作、模型检查、审阅和右上角的统一导出。需要逐项调参时再打开「精调」。
 
-**第一次使用**　运行 `Oreo-Workbench.exe`，打开 `Examples/Workbench/Pulse.json`，在第 8 帧点「八向预览」。也可以直接拖入 GLB。带蒙皮的人形可以套用 35 段内置动作。要把模型和现有特效放在一起，按住 Shift 拖入模型。
+**第一次使用**　运行 `Oreo-Workbench.exe`，在「特效 → 系统」选择「双炮交替」。第 3、7 帧先后点火，第 9 帧可切「八向预览」核对挂点。左侧选择「仅特效」可隐藏车体，右上角「导出」统一管理输出。也可以直接拖入 GLB。带蒙皮的人形可以套用 35 段内置动作。要把模型和现有特效放在一起，按住 Shift 拖入模型。
 
-**让 AI 接手**　用「任务单」保存目标，再用「AI 连接」连接当前工程。独立运行可用 `OreoFX-MCP.exe`。应用版本 6.0.0，接口版本 4.0。自带 [完整工作台示例](MCP/examples/workbench.json)，从水花生成 GLB，挂到人物手上并完成动画和模型回读。
+**让 AI 接手**　用「任务单」保存目标，再用「AI 连接」连接当前工程。独立运行可用 `OreoFX-MCP.exe`。应用版本 10.0.0，接口版本 5.0。自带 [完整工作台示例](MCP/examples/workbench.json)，从水花生成 GLB，挂到人物手上并完成动画和模型回读。
 
+- [行为模块](docs/BEHAVIORS.md)、[物体显形](docs/PHASE.md) 和 [游戏像素与色盘](docs/SPRITE.md) 分别提供可复用的模拟、材质与尺寸检查示例。
+- [v10 制作与验收](docs/TEN.md) 收录九个系统示例、AI 调用步骤、渲染通道、拆分导出和限制。可以直接运行 [双炮样例](MCP/examples/ten.json)。
+- [可编程模拟](docs/SIMULATION.md) 介绍发射、更新、碰撞、死亡、事件、表达式和 GPU 路径。[场交换](docs/FIELDS.md) 介绍粒子、烟火、液体共享数据与烘焙。
 - [工作台入门](docs/WORKBENCH.md) 涵盖模型检查、骨骼重定向、关键帧、手持物、跟踪插槽、场景光照和导出。
 - [AI 工作流](docs/AI.md) 包括多阶段测量、地格尺寸与节奏拟合、保留区域、风格和返修。
 - [渲染预算](docs/CACHE.md) 说明如何在不改变帧段和朝向数的前提下分配显存与时间。
@@ -124,7 +127,7 @@ Oreo FX Studio 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-o
 打开顶部「AI 连接」面板可连接当前工程，默认只读。取消只读后，AI 可以修改参数、曲线和网格，编辑器内可撤销。选择独立的工作目录，只向信任的本机客户端提供临时连接地址。面板也能复制供客户端启动独立进程的配置。
 
 - 双击 Oreo-Workbench.exe 打开编辑器。OreoFX-MCP.exe 提供 stdio、Streamable HTTP、命令行和 JSON 批处理。
-- 136 个工具覆盖动作、GLB、特效组合、流体、测量返修、语义调参、脚本、模块、候选搜索、工程事务、图层、网格、诊断、参考匹配、节点、VDB、实景预演与断点续渲。只读模式开放其中 51 个。另存和导出默认保护已有文件。
+- 164 个工具覆盖粒子程序、字段、碰撞、碎裂、分组交付、动作、GLB、特效组合、流体、测量返修、语义调参、脚本、模块、候选搜索、工程事务、图层、网格、诊断、参考匹配、节点、VDB、实景预演与断点续渲。只读模式开放其中 66 个。另存和导出默认保护已有文件。
 - AI 和命令行可以按火、烟、火星和波环分层导出，也能生成经典 SHP 与配套 6 位 PAL。Oreo 默认仍使用 RGBA。
 - 参考 [接入和批处理教程](MCP/README.md)、[随包 AI 技能](Skills/oreofx-studio/SKILL.md) 和 [橙焰示例](MCP/examples/orange.json)。
 
@@ -284,6 +287,9 @@ Windows x64、Rust stable MSVC、Visual Studio C++ Build Tools 及 Windows SDK�
 cargo build --release --locked
 blender --background --factory-startup --python tests/create_motion.py
 cargo test --release --locked -- --include-ignored --test-threads=1
+python tests/ten_behaviors.py --gpu --exe target/release/oreofx-mcp.exe
+python tools/ten-acceptance/gallery.py target/release/oreofx-mcp.exe test-output/TenReview --full --parts --angles 8 16 32
+python -B tools/ten-acceptance/review.py test-output/TenReview
 python tests/check_directions.py
 .\target\release\oreofx-studio.exe --test | Out-String
 python tests/check_export.py
@@ -295,4 +301,4 @@ python tests/check_shp.py
 python tests/check_gallery.py --render .\target\release\oreofx-mcp.exe
 ```
 
-在 EXE 的 --test 后加 --stress 可运行 20480 帧模拟和五档预设触边测试。独立图像检查需要 Python 与 Pillow。测试客户端使用 Node.js 和官方 TypeScript MCP SDK。显卡测试在当前目录的 test-output 下生成测试文件和六组预设和网格示例，重复运行会刷新同名文件。使用专门的测试目录。运行 `./package.ps1` 可从已构建并测试的版本整理便携包。运行 `python tests/check_package.py` 解压并复验成品、示例脚本及 MCP 接口。可选环境变量 `OREOFX_REFERENCE` 指定一份 85 帧、1000×1000 的穹顶 PNG 参考序列用于专项回归。
+重跑样片时给 `gallery.py` 指定新的空白路径，由脚本创建目录。加上 `--test --stress` 启动工作台主程序可运行 20480 帧模拟和六档精度的触边测试。独立图像检查需要 Python 与 Pillow。测试客户端使用 Node.js 和官方 TypeScript MCP SDK。显卡测试在当前目录的 test-output 下生成测试文件和六组预设和网格示例，重复运行会刷新同名文件。使用专门的测试目录。运行 `./package.ps1` 可从已构建并测试的版本整理便携包。运行 `python tests/check_package.py` 解压并复验成品、示例脚本及 MCP 接口。可选环境变量 `OREOFX_REFERENCE` 指定一份 85 帧、1000×1000 的穹顶 PNG 参考序列用于专项回归。

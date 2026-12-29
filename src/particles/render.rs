@@ -2,7 +2,7 @@
 
 use super::{
     Emitter, Playback, Texture,
-    automation::{Settings, Timeline},
+    automation::Timeline,
     motion,
 };
 use crate::{field::Field, project::Project};
@@ -43,6 +43,7 @@ impl Canvas<'_> {
         if src.w <= 0.00004 {
             return;
         }
+        if self.occlusion <= 0. && self.field.stage_clip.as_ref().is_some_and(|clip| clip.blocked(x as usize, y as usize, z)) { return; }
         if self.occlusion > 0. {
             let t = self.field.transmission(x as usize, y as usize, z);
             src *= if self.occlusion == 1. {
@@ -163,31 +164,6 @@ impl Canvas<'_> {
     }
 }
 
-// Extreme combinations of 60,000 wide, glowing sprites and 32-frame
-// ribbons cannot be allowed to block interactive editing. Use a stable,
-// resolution-independent prefix of births in such cases.
-fn draw_count(emitter: &Emitter, e: &Settings, count: u32, frames: usize, scale: f32) -> u32 {
-    let max = emitter.keys.iter().fold(0_f32, |r, k| r.max(k.size));
-    let radius = e.size * scale * max;
-    let glow = if e.glow > 0. { 2. } else { 1. };
-    let head = (2. + 2. * radius * glow).powi(2);
-    let movement = 256. * scale * (e.speed.abs() + e.lift.abs() + e.vortex.abs() * e.range * 0.5);
-    let tail = if e.width > 0. {
-        let d = 1. + 2. * e.width * radius * glow;
-        e.trail.ceil() * d * (d + movement)
-    } else {
-        0.
-    };
-    let live = (28_000_000. / (head + tail)).clamp(1., 240_000. / (1. + e.trail.ceil()));
-    let window = if emitter.periodic || emitter.duration == 0 {
-        frames as f32
-    } else {
-        emitter.duration.min(frames as u32) as f32
-    };
-    let cap = live * (window / e.life.max(1.)).max(1.);
-    count.min(cap.ceil() as u32)
-}
-
 fn texture_frame(e: &Emitter, age: f32, life: f32, n: usize) -> usize {
     match e.playback {
         Playback::Life => ((n as f32 * age / life) as usize).min(n - 1),
@@ -206,13 +182,13 @@ pub fn draw(
     model: Mat4,
     field: &Field,
     dst: &mut [u8],
-) {
+) -> Result<(),String> {
     if side == 0 || e.count == 0 || e.size <= 0. || frame >= camera.frames || !model.is_finite() {
-        return;
+        return Ok(());
     }
     let scale = model.determinant().abs().cbrt() * camera.zoom;
     if !scale.is_finite() || scale < 1.0e-6 || e.keys.len() < 2 {
-        return;
+        return Ok(());
     }
     let fade = if e.periodic || e.fade == 0 || camera.frames == 1 {
         1.
@@ -220,12 +196,12 @@ pub fn draw(
         smooth((camera.frames - 1 - frame) as f32 / e.fade.min((camera.frames / 2) as u32) as f32)
     };
     if fade == 0. {
-        return;
+        return Ok(());
     }
     let timeline = Timeline::new(e, frame, camera.frames);
     let active = timeline.at(frame);
     if active.opacity <= 0. || active.size <= 0. || timeline.births() == 0 {
-        return;
+        return Ok(());
     }
     let (right, up, eye) = camera.basis();
     let down = -up;
@@ -236,11 +212,14 @@ pub fn draw(
     };
     let size = active.size * scale * side as f32 / 512.;
     let mut bins: [Vec<Mark>; 192] = std::array::from_fn(|_| Vec::new());
+    let mut work = 0.0f64;
     let mut push = |m: Mark| {
         if m.opacity < 0.0001 || m.radius < 0.005 {
             return;
         }
         let index = (96. + (m.a.z + m.b.z) * 36.).clamp(0., 191.) as usize;
+        let bounds=(m.a.truncate()-m.b.truncate()).abs()+glam::Vec2::splat(2.+m.radius*4.);
+        work+=bounds.x.min(side as f32) as f64*bounds.y.min(side as f32) as f64;
         bins[index].push(m);
     };
     motion::visit(
@@ -251,7 +230,7 @@ pub fn draw(
         model,
         field,
         &timeline,
-        draw_count(e, active, timeline.births(), camera.frames, scale),
+        timeline.births(),
         |p| {
             let life = e.sample(p.age / p.life);
             let radius = life.size * size * p.scale;
@@ -296,8 +275,12 @@ pub fn draw(
             });
         },
     );
+    // Never thin a render based on the camera. Explicitly reject pathological overdraw.
+    if work>1_200_000_000. {
+        return Err(format!("Particle overdraw at frame {frame} exceeds 1.2G samples. Reduce radius, duration or trail length. No particles were discarded."));
+    }
     if bins.iter().all(Vec::is_empty) {
-        return;
+        return Ok(());
     }
     let mut canvas = Canvas {
         pixels: vec![Vec4::ZERO; (side as usize).pow(2)],
@@ -315,4 +298,5 @@ pub fn draw(
         }
     }
     canvas.finish(dst);
+    Ok(())
 }

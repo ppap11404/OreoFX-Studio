@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "oreofx-studio"
-version = "6.0.0"
+version = "10.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",

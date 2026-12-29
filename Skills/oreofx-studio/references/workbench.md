@@ -1,6 +1,6 @@
-# 工作台 6.0 的制作流程
+# 工作台 10.0 的制作流程
 
-接口 4.0 的完整服务有 136 个工具，只读服务 51 个。先查 `session_info`、`project_get {"compact":true}`、`parameter_list`、`effect_info {"min_interface":"4.0"}`。再按目标使用 `stage_info` 或 `liquid_info`。区分实时会话和独立工作区。任务单仅补充当前用户授权的素材要求。切换前用 `project_snapshot`，操作时带 `if_revision`。已有工程只做所需修改。`effect_create` 和 `new_scene:true` 会重建当前工程。
+接口 5.0 的完整服务有 164 个工具，只读服务 66 个。先查 `session_info`、`project_get {"compact":true}`、`parameter_list`、`effect_info {"min_interface":"5.0"}`。再按目标使用 `stage_info` 或 `liquid_info`。区分实时会话和独立工作区。任务单仅补充当前用户授权的素材要求。切换前用 `project_snapshot`，操作时带 `if_revision`。已有工程只做所需修改。`effect_create` 和 `new_scene:true` 会重建当前工程。
 
 ## GLB 查看与动作
 

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>OREO · 特效审片</title>
+<style>
+*{box-sizing:border-box}
+:root{--line:#303638;--light:#eef3f1;--soft:#abb6bb;--a:#86e5c3;--b:#ffbc78;--bg:#101415;--panel:#161b1d;--code:Consolas,monospace}
+body{margin:0;background:var(--bg);color:var(--light);font:14px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+button,select,input{font:inherit;color:inherit;accent-color:var(--a)}
+button,select,a{border:1px solid transparent;border-radius:6px;background:transparent;padding:6px 10px;cursor:pointer;text-decoration:none;text-align:center;color:var(--soft);white-space:nowrap}
+button:hover,select:hover,a:hover{color:white;background:#252c2f;border-color:#465155}
+button.active{color:var(--a);background:#1b352e;border-color:#326151}
+button:disabled{opacity:.42;cursor:default}
+a{text-align:left;color:#bde6db;padding:6px 1px}a:hover{border-color:transparent;background:none;text-decoration:underline}
+:focus-visible{outline:2px solid var(--a);outline-offset:1px}
+header,.h,.bar{display:flex;align-items:center;gap:9px}header{height:66px;padding:0 26px;gap:18px;border-bottom:1px solid var(--line)}
+header strong{font:800 22px/1 "Segoe UI";letter-spacing:2px}header strong span{color:var(--a)}header b{font-weight:500;font-size:16px;border-left:1px solid var(--line);padding-left:17px}
+header small{margin-left:auto;font:13px var(--code);letter-spacing:1px;color:var(--soft)}
+main{display:grid;grid-template-columns:235px minmax(380px,1fr) 263px;max-width:1840px;margin:auto;padding:22px 24px;gap:22px}
+nav,.panel{align-self:start}nav{display:grid;gap:5px}.card{display:grid;grid-template-columns:72px auto;gap:11px;text-align:left;padding:3px 8px 3px 3px;align-items:center;position:relative;white-space:normal}
+.card img{height:66px;width:72px;object-fit:cover;background:#22282a;border-radius:4px}
+.card b{font-size:15px;font-weight:500;color:#e8eeee;display:block}.card small{font:12px var(--code);color:#95a1aa}.card.active b,.card.active small{color:var(--a)}
+.mini{font-size:12px;color:var(--soft);letter-spacing:1px;margin:0 0 10px 3px;font-weight:500}.bar{gap:4px;flex-wrap:wrap;background:var(--panel);padding:9px 11px;border:1px solid var(--line);border-radius:9px 9px 0 0}
+#tabs,#modes,.wrap{display:flex;gap:4px;align-items:center;flex-wrap:wrap}#modes{margin-left:auto}
+#stage{--paper:#20262c;position:relative;min-height:395px;height:clamp(440px,61vh,770px);display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--paper);border:solid var(--line);border-width:0 1px}
+#stage[data-bg="night"]{--paper:#090c0e}#stage[data-bg="grey"]{--paper:#9ea5a1}
+#stage[data-bg="clear"]{background:repeating-conic-gradient(#676e70 0 25%,#878b8d 25% 50%) 50%/22px 22px}
+#stage[data-bg="grid"]{background-color:#1a2424;background-image:linear-gradient(26.565deg, transparent 48%,#2e3d3f 49%,#2e3d3f 51%,transparent 52%),linear-gradient(-26.565deg, transparent 48%,#2e3d3f 49%,#2e3d3f 51%,transparent 52%);background-size:60px 30px;background-position:center}
+#stage[data-view="game"]{background:#07090a;cursor:zoom-in}
+#canvas{width:min(512px,94%);height:auto;max-height:97%;object-fit:contain}
+#stage[data-view="game"] canvas,#stage[data-view="clip"] #shot{display:none}
+#shot{width:100%;height:100%;object-fit:contain}
+#loading{position:absolute;left:0;right:0;bottom:9px;text-align:center;color:white;text-shadow:0 1px 2px #000;pointer-events:none}
+#stamp{font:12px var(--code);letter-spacing:1px;color:#ddebe6;position:absolute;top:15px;left:15px;padding:4px 8px;border-radius:4px;background:#13191ad9;pointer-events:none}
+#deck{border-radius:0 0 9px 9px;border:1px solid var(--line);padding:11px 13px;background:var(--panel)}
+#scrub{margin:0;width:100%;cursor:pointer}#track{display:flex;justify-content:space-between;gap:2px;margin:3px 0 11px;flex-wrap:wrap}
+#track button{font:12px var(--code);padding:4px 6px}#track .hit{color:var(--b);background:#3c3026}
+#play{background:var(--a);color:#0c251c;width:70px;font-weight:600}#time{color:#f5c58a;font:14px var(--code);margin-left:auto}
+select{background:#23292c}select option{background:#161c20;color:#ddd}
+h1{font-size:24px;font-weight:600;margin:4px 0 12px;letter-spacing:1px}.panel p{margin:0 0 20px;color:#c7cfd2;line-height:1.85}
+#seq{color:var(--a);font:13px var(--code);letter-spacing:2px}hr{height:1px;border:0;background:var(--line);margin:17px 0}
+#stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px;margin:8px 0 18px}
+#stats span{color:var(--soft);font-size:12px}#stats b{font:18px var(--code);display:block;color:#e1eae6}
+#options{padding-bottom:4px}#options button{font-size:13px;padding:5px 7px}
+#info{color:#b6c3c4;font-size:13px;line-height:1.75;margin-top:9px}
+#files{display:grid;grid-template-columns:1fr 1fr;font-size:13px}#hint{font-size:12px;color:#929c9f;margin:14px 0 0;line-height:1.8}
+footer{max-width:1840px;margin:auto;display:flex;flex-wrap:wrap;gap:18px;padding:13px 24px 22px;border-top:1px solid var(--line);color:#929c9f;font-size:12px}footer span:last-child{margin-left:auto}
+@media(max-width:1180px){main{grid-template-columns:196px 1fr;gap:16px;padding:16px}.panel{grid-column:2;display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel hr{display:none}nav{grid-row:span 2}.card{grid-template-columns:59px auto}.card img{width:59px;height:60px}.panel p{margin-bottom:0}}
+@media(max-width:770px){main{display:flex;flex-direction:column;padding:10px}nav{width:100%;display:flex;overflow:auto}.card{flex-shrink:0}.mini{display:none}header{height:53px;padding:0 12px}header small{font-size:11px;letter-spacing:0}header b{display:none}#stage{min-height:240px;height:75vw;max-height:495px}.bar{padding:6px}#modes{margin-left:0}#deck{padding:8px}.h{gap:4px;flex-wrap:wrap}#time{font-size:12px}.panel{display:block}.panel hr{display:block}.panel p{margin:0 0 12px}footer span:last-child{margin:0}button,select{padding:5px 8px}}
+</style>
+<header><strong>OREO<span> / FX</span></strong><b>特效审片</b><small id="overview"></small></header>
+<main>
+<nav id="catalog" aria-label="镜头列表"><div class="mini">镜头库</div></nav>
+<section aria-label="放映">
+<div class="bar"><div id="tabs"></div><div id="modes">
+<select id="paper" aria-label="背景"><option value="dark">石墨</option><option value="night">夜色</option><option value="grey">浅灰</option><option value="clear">透明格</option><option value="grid">地格</option></select>
+<select id="scale" aria-label="显示宽度"><option value="512">512 px</option><option value="256">256 px</option><option value="128">128 px</option><option value="80">80 px</option></select>
+</div></div>
+<div id="stage" data-view="clip"><canvas id="canvas" width="512" height="512"></canvas><img id="shot" alt="Oreo 游戏原始画面"><span id="stamp"></span><div id="loading" role="status"></div></div>
+<div id="deck">
+<input id="scrub" type="range" min="0" max="1" value="0" aria-label="当前帧">
+<div id="track"></div>
+<div class="h"><button id="back" title="上一帧 (←)">上一帧</button><button id="play" title="播放或暂停 (空格)">播放</button><button id="next" title="下一帧 (→)">下一帧</button>
+<select id="speed" aria-label="播放速度"><option value="0.25">¼ ×</option><option value="0.5">½ ×</option><option value="1" selected>1 ×</option><option value="2">2 ×</option></select>
+<output id="time"></output></div>
+</div></section>
+<aside class="panel">
+<div><div id="seq"></div><h1 id="name"></h1><p id="detail"></p><div id="stats"></div></div>
+<div><hr><div class="mini" id="subtitle"></div><div id="options" class="wrap"></div><div id="info"></div></div>
+<div><hr><div class="mini">工程与证据</div><div id="files"></div>
+<div id="hint">拖入工作台打开工程。空格播放，方向键逐帧，数字 1–9 切换镜头。</div></div>
+</aside>
+</main>
+<footer><span id="summary"></span><span id="notice">游戏实景只在本机验收目录提供</span></footer>
+<script>
+"use strict";
+const data=/*OREO_DATA*/null;
+const $=id=>document.getElementById(id);
+const side=data.side||512,gamePixels=data.game_pixels;
+$("canvas").width=$("canvas").height=side;
+const context=$("canvas").getContext("2d");
+const faceSets=()=>[...new Set(item.clips.filter(c=>c.kind==="angle").map(c=>c.size))];
+const hasFX=n=>item.clips.some(c=>c.kind==="isolate"&&c.size===n);
+const pad=n=>String(n).padStart(2,"0");
+const list=data.entries,stats=data.stats;
+let item,part,view,frame=0,speed=1,playing=false,token=0,images=[],batch=null,total=1,rate=30;
+let raf=0, facing=0,setSize=8,fx=false,active=0,kind="clip",start=0,epoch=0;
+function button(text,parent,fn,sel=false){
+ const b=document.createElement("button");b.type="button";b.textContent=text;b.onclick=fn;
+ b.classList.toggle("active",sel);parent.append(b);return b;
+}
+function link(label,path,save=false){
+ const a=document.createElement("a");a.textContent=label+" ↗";a.href=path;a.target="_blank";a.rel="noopener";if(save)a.download="";$("files").append(a);return a;
+}
+function change(n){
+ pause();frame=(n%total+total)%total;draw();
+}
+function tick(t){
+ if(!playing)return;
+ const d=Math.floor((t-epoch)*speed*rate/1000);
+ const now=(start+Math.max(0,d))%total;
+ if(now!==frame){frame=now;draw()}raf=requestAnimationFrame(tick);
+}
+function pause(){cancelAnimationFrame(raf);playing=false;$("play").textContent="播放"}
+function toggle(){
+ if(playing)return pause();
+ if($("play").disabled)return;
+ start=frame;epoch=performance.now();playing=true;$("play").textContent="暂停";raf=requestAnimationFrame(tick);
+}
+function draw(){
+ const game=kind==="game";
+ const number=game?view.captures[frame].frame:frame;
+ if(game){
+  $("shot").src=view.captures[frame].path;
+  if($("capture"))$("capture").href=view.captures[frame].path;
+  $("stamp").textContent="OREO  /  "+view.size+" PX  ·  F"+pad(number);
+ }else if(images[frame]){
+  context.clearRect(0,0,side,side);context.drawImage(images[frame],0,0);
+  $("stamp").textContent=part.label+"  /  F"+pad(number);
+ }
+ $("time").textContent=game?pad(frame+1)+" / "+pad(total)+" 实景":"F"+pad(number)+" / "+pad(total-1)+"  ·  "+(number/rate).toFixed(2)+" s";
+ $("scrub").value=frame;
+ for(const b of $("track").children)b.classList.toggle("hit",+b.value===number);
+}
+function transport(keys){
+ $("track").replaceChildren();$("scrub").max=total-1;
+ keys.forEach((n,k)=>{const b=button("F"+pad(n),$("track"),()=>change(kind==="game"?k:n));b.value=n});
+}
+function ready(){
+ $("loading").textContent="";
+ for(const id of ["play","next","back","scrub"])$(id).disabled=false;
+ draw();
+}
+function fail(){
+ $("loading").textContent="载入失败。请完整解压目录，再打开 index.html";
+}
+window.oreoClip=async(id,frames)=>{
+ if(kind==="game"||!part||part.file!==id)return;
+ const version=token;
+ try{
+  const decoded=frames.map(f=>{const img=new Image();img.src="data:image/png;base64,"+f;return img});
+  await Promise.all(decoded.map(i=>i.decode()));
+  if(token!==version)return;
+  images=decoded;batch=id;ready();
+ }catch(e){if(token===version)fail()}
+};
+function syncFiles(){
+ $("files").replaceChildren();
+ const game=kind==="game", fxLayer=["fx","isolate"].includes(part.kind);
+ const project=fxLayer?item.clips.find(c=>c.kind==="fx").project:item.project;
+ link("工程 JSON",project,true);
+ link("透明 APNG",part.path,true);
+ link(gamePixels?"尺寸对照":"关键帧拼图",item.proof);
+ link("模拟报告","Reports/"+item.id+(gamePixels?".simulation.json":".json"));
+ if(gamePixels){
+  link("调优记录","Reports/"+item.id+".scale.json");
+  link("成片清单","clips.json");
+ }else if(item.id==="Twin")link("八向对照","Proof/Twin-angles.png");
+ if(item.clips.some(c=>c.kind==="part"))link("分件清单","WeaponParts/manifest.json");
+ if(item.game.length)link("实机报告","InGame/"+item.id+"/report.json");
+ if(game)link("原始截图",view.path).id="capture";
+}
+function options(){
+ $("tabs").replaceChildren();
+ const modes=[["clip","镜头"]];
+ if(faceSets().length)modes.push(["faces","多方向"]);
+ if(item.clips.some(c=>c.kind==="part"))modes.push(["parts","分件"]);
+ if(item.game.length)modes.push(["game","实机"]);
+ for(const [key,text] of modes)button(text,$("tabs"),()=>mode(key),key===kind);
+ $("modes").style.display=kind==="game"?"none":"flex";
+ const options=$("options");
+ options.replaceChildren();
+ const choices=()=>item.clips.filter(c=>c.kind==="base"||c.kind==="fx");
+ if(kind==="clip"){
+  $("subtitle").textContent="显示图层";
+  for(const c of choices())button(c.label,options,()=>show(c,frame),c===part);
+  $("info").textContent=part.kind==="fx"?"保留模型遮挡，隐藏模型本身。":gamePixels?
+   "按 "+gamePixels+" px 游戏宽度调优，源图 "+side+" px。打开尺寸对照可查看调优前后。":"透明原片。选择 128 px 查看游戏尺寸，选择地格对照 60 × 30。";
+ }else if(kind==="parts"){
+  $("subtitle").textContent="独立武器分件";
+  for(const c of item.clips.filter(i=>i.kind==="part"))button(c.label,options,()=>show(c,c.frame),c===part);
+  $("info").textContent=part.label+"的可见区间为 F"+pad(part.first)+"–"+pad(part.last)+"。分件保留了前后的空帧，可直接对齐。";
+ }else if(kind==="faces"){
+  $("subtitle").textContent="方向与光照";
+  for(const n of faceSets()){
+   button(n+" 面",options,()=>{
+    facing=Math.round(facing*n/setSize)%n;setSize=n;if(!hasFX(n))fx=false;face();
+   },n===setSize);
+  }
+  const toggle=button("纯特效",options,()=>{fx=!fx;face()},fx);toggle.disabled=!hasFX(setSize);
+  const ring=document.createElement("select");ring.setAttribute("aria-label","角度");options.append(ring);
+  const clips=item.clips.filter(c=>c.kind===(fx?"isolate":"angle")&&c.size===setSize);
+  for(const c of clips)ring.add(new Option("D"+pad(c.index)+"  ·  "+c.label,c.index,false,c.index===facing));
+  ring.onchange=()=>{facing=Number(ring.value);face()};
+  button("上个",options,()=>{facing=(facing+setSize-1)%setSize;face()});
+  button("下个",options,()=>{facing=(facing+1)%setSize;face()});
+  $("info").textContent="世界光固定在 "+item.sun+"°。"+(gamePixels?
+   "带车体和纯特效的 "+setSize+" 个朝向一一对应。":"同角度的 8、16、32 面原片已逐字节核对。另有 8 面纯特效层。");
+ }else{
+  $("subtitle").textContent="游戏实景";
+  for(const [i,g] of item.game.entries())button(item.game.length===1?"Oreo":g.label,options,()=>game(i),g===view);
+  $("info").textContent="静音离线素材实测，显示宽度 "+view.size+" px。播放会按采样点逐张展示，点画面打开原始截图。";
+ }
+ syncFiles();
+}
+function show(c,n){
+ pause();token++;part=c;frame=n;rate=item.fps;total=item.frames;
+ $("stage").dataset.view="clip";
+ transport(item.keys);options();
+ if(batch===c.file&&images.length){ready();return}
+ batch=null;images=[];context.clearRect(0,0,side,side);
+ $("loading").textContent="正在载入原片…";$("stamp").textContent=item.name;
+ for(const id of ["play","next","back","scrub"])$(id).disabled=true;
+ const s=document.createElement("script");s.src="Player/"+c.file+".js";s.onerror=fail;s.onload=()=>s.remove();document.head.append(s);
+}
+function face(){
+ const c=item.clips.find(c=>c.kind===(fx?"isolate":"angle")&&c.size===setSize&&c.index===facing);
+ show(c,Math.min(frame,item.frames-1));
+}
+function game(n){
+ pause();token++;view=item.game[n];
+ part=item.clips.find(c=>c.path===view.input);
+ if(part.kind==="angle"){setSize=part.size;facing=part.index;fx=false}
+ $("stage").dataset.view="game";rate=3;total=view.captures.length;
+ frame=view.captures.reduce((best,c,i)=>Math.abs(c.frame-item.hero)<Math.abs(view.captures[best].frame-item.hero)?i:best,0);
+ transport(view.captures.map(c=>c.frame));options();ready();
+}
+function mode(next){
+ const n=kind==="game"?view.captures[frame].frame:frame;kind=next;
+ if(kind==="game")game(0);
+ else if(kind==="parts"){const c=item.clips.find(c=>c.kind==="part");show(c,c.frame)}
+ else if(kind==="faces"){frame=n;face()}
+ else show(item.clips[0],n);
+}
+function pick(n){
+ active=n;item=list[n];kind="clip";facing=0;setSize=faceSets()[0]||8;fx=false;
+ $("seq").textContent="SHOT "+pad(n+1)+" / "+pad(list.length);
+ $("name").textContent=item.name;$("detail").textContent=item.detail;
+ $("stats").replaceChildren();
+ for(const [label,value] of [["时长",(item.frames/item.fps).toFixed(2)+" s"],["帧数",item.frames],["帧率",item.fps+" fps"],["粒子峰值",item.peak.toLocaleString("en-US")]]){
+  const a=document.createElement("span"),b=document.createElement("b");
+  a.textContent=label;b.textContent=value;a.append(b);$("stats").append(a);
+ }
+ document.querySelectorAll(".card").forEach((el,k)=>el.classList.toggle("active",n===k));
+ show(item.clips[0],item.hero);
+}
+list.forEach((v,n)=>{
+ const b=button("",$("catalog"),()=>pick(n));b.className="card";
+ const pic=new Image();pic.src="Player/"+v.id+".png";pic.alt="";
+ const span=document.createElement("span"),title=document.createElement("b"),sub=document.createElement("small");
+ title.textContent=v.name;sub.textContent=pad(n+1)+" / "+v.frames+" F";span.append(title,sub);b.append(pic,span);
+});
+$("paper").onchange=()=>{$("stage").dataset.bg=$("paper").value};
+$("scale").onchange=()=>{$("canvas").style.width="min("+Number($("scale").value)+"px,95%)"};
+if(gamePixels){
+ const menu=$("scale");menu.replaceChildren();
+ const scales=[...new Set([512,side,256,gamePixels,128,80])].sort((a,b)=>b-a);
+ for(const n of scales)menu.add(new Option(n+" px"+(n===gamePixels?" · 游戏":n===side?" · 原图":""),n));
+ menu.value=String(side);menu.onchange();
+ $("hint").textContent="工程可拖入工作台。空格播放，方向键逐帧，数字键切换镜头。";
+}
+$("play").onclick=toggle;$("next").onclick=()=>change(frame+1);$("back").onclick=()=>change(frame-1);
+$("scrub").oninput=()=>change(+$("scrub").value);
+$("speed").onchange=()=>{speed=Number($("speed").value);start=frame;epoch=performance.now()};
+$("stage").onclick=()=>{if(kind==="game")window.open(view.captures[frame].path,"_blank","noopener");else toggle()};
+window.addEventListener("keydown",e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==="SELECT")return;
+ if(/^[1-9]$/.test(e.key)&&+e.key<=list.length){pick(+e.key-1);return}
+ if(e.code==="Space"){e.preventDefault();toggle()}
+ if(!$("scrub").disabled&&["ArrowRight","ArrowLeft"].includes(e.key)){e.preventDefault();change(frame+(e.key==="ArrowRight"?1:-1))}
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
+$("overview").textContent="WORKBENCH  "+data.server.version+"   /   "+pad(list.length)+" SHOTS";
+$("summary").textContent="透明原片 "+stats.clips+" 段 · "+stats.frames.toLocaleString("en-US")+" 帧  /  "+(gamePixels?"游戏显示 "+gamePixels+" × "+gamePixels+" px":"含多方向与分件");
+if(stats.views)$("notice").textContent="Oreo 离线实测 · "+stats.views+" 个视角 · "+stats.captures+" 张采样画面";
+pick(0);
+</script>
+</html>

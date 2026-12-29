@@ -39,6 +39,7 @@ pub(super) struct Tools {
     pub(super) post: bool,
     pub(super) examples: bool,
     pub(super) water: bool,
+    pub(super) systems: bool,
     // Opt-in lives only in this editor and is never restored with a project.
     pub(super) reuse_scene: bool,
     follow_list: Option<(u32, usize, usize)>,
@@ -70,10 +71,12 @@ impl Tools {
     }
     pub(super) fn for_project(p: &Project) -> Self {
         let show = !p.stack.layers.is_empty() || std::env::args().any(|v| v == "--layers");
-        let water = Self::has_water(p);
+        let systems = p.simulation.is_some();
+        let water = !systems && Self::has_water(p);
         Self {
             water,
-            examples: water,
+            systems,
+            examples: water || systems,
             layers: show,
             active: if p.stack.base.enabled {
                 0
@@ -245,7 +248,7 @@ impl Editor {
             self.studio.follow_list = None;
             self.preset_header(ui);
             ScrollArea::vertical()
-                .id_salt(("presets-scroll", self.studio.examples, self.studio.water))
+                .id_salt(("presets-scroll", self.studio.examples, self.studio.water, self.studio.systems))
                 .show(ui, |ui| self.presets(ui));
             return;
         }

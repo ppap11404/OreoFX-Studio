@@ -7,6 +7,7 @@ use motion::io::{File, Pose, Rig};
 use std::collections::{BTreeMap, BTreeSet};
 mod draw;
 mod export;
+pub(super) use draw::Geometry;
 
 #[derive(Debug, Copy, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -44,7 +45,7 @@ impl Key {
             && self.rotation.iter().all(|n| n.abs() <= 36000.)
             && self.scale.iter().all(|n| n.abs() <= 100.)
     }
-    fn pose(&self) -> Pose {
+    pub(super) fn pose(&self) -> Pose {
         let [x, y, z] = self.rotation.map(f32::to_radians);
         Pose {
             p: self.translation.into(),
@@ -133,6 +134,21 @@ struct Bounds {
     size: f32,
     center: Vec3,
 }
+/// Workbench-specific metadata supplements the normal GLB materials.
+/// Each range addresses source mesh nodes and one raw PNG buffer view.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct MaskRange {
+    first: usize,
+    count: usize,
+    view: usize,
+    team: Option<[u8; 3]>,
+    ramp: Option<[[u8; 3]; 16]>,
+}
+#[derive(Clone, Debug)]
+struct EmbeddedMask {
+    entry: MaskRange,
+    mask: Mask,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
@@ -141,6 +157,8 @@ pub struct Model {
     pub settings: Settings,
     #[serde(skip)]
     bounds: Parsed<Bounds>,
+    #[serde(skip)]
+    embedded: Parsed<Vec<EmbeddedMask>>,
 }
 pub(super) fn point(v: &motion::io::SkinVertex, palette: &[Mat4]) -> Vec3 {
     let mut x = Vec3::ZERO;
@@ -154,7 +172,16 @@ pub(super) fn point(v: &motion::io::SkinVertex, palette: &[Mat4]) -> Vec3 {
 impl Model {
     pub fn new(source: motion::Source, mask: Option<Mask>) -> Res<Self> {
         let mut settings = Settings::default();
-        if !source.get(true)?.clips.is_empty() {
+        let file = source.get(true)?;
+        if file.stage_units {
+            // Do not implicitly center or fit an exported multi-object
+            // stage a second time on import. Preserve world-space sockets.
+            settings.transform.size = 1.;
+            settings.transform.repeat = false;
+            settings.pivot = Some([0.; 3]);
+            settings.team = None;
+        }
+        if !file.clips.is_empty() {
             settings.clip = Some(0)
         }
         let model = Self {
@@ -162,12 +189,83 @@ impl Model {
             mask: mask.map(Arc::new),
             settings,
             bounds: Default::default(),
+            embedded: Default::default(),
         };
         model.bounds()?;
+        model.masks()?;
         Ok(model)
     }
     fn file(&self) -> Res<&File> {
         self.source.get(true)
+    }
+    fn masks(&self) -> Res<&[EmbeddedMask]> {
+        if !self.file()?.stage_units {
+            return Ok(&[]);
+        }
+        let masks = self.embedded.get(|| {
+            let (mut doc, bin) = motion::io::split(&self.source.data.0)?;
+            let list = doc["asset"]["extras"]["oreoMasks"].take();
+            if list.is_null() {
+                return Ok(vec![]);
+            }
+            if list.as_array().is_none_or(|v| v.len() > 256) {
+                return Err("场景内嵌蒙版范围过多或无效".into());
+            }
+            let mut loaded = Vec::new();
+            let mut end = 0;
+            let mut pixels = 0;
+            let mut bytes = 0;
+            let mut views = BTreeMap::<usize, Mask>::new();
+            for entry in
+                serde_json::from_value::<Vec<MaskRange>>(list).map_err(|e| e.to_string())?
+            {
+                let limit = entry
+                    .first
+                    .checked_add(entry.count)
+                    .ok_or("场景蒙版节点区间越界")?;
+                if entry.first < end || entry.count == 0 || limit > self.file()?.rig.names.len() {
+                    return Err("场景蒙版节点区间重叠或越界".into());
+                }
+                end = limit;
+                if let Some(mask) = views.get(&entry.view) {
+                    loaded.push(EmbeddedMask {
+                        entry,
+                        mask: mask.clone(),
+                    });
+                    continue;
+                }
+                let v = &doc["bufferViews"][entry.view];
+                if v["buffer"] != 0 {
+                    return Err("场景蒙版必须使用内嵌缓冲".into());
+                }
+                let offset = v["byteOffset"].as_u64().unwrap_or(0) as usize;
+                let len = v["byteLength"]
+                    .as_u64()
+                    .filter(|n| *n <= 16 << 20)
+                    .ok_or("场景蒙版文件过大")? as usize;
+                let raw = bin
+                    .get(offset..offset.saturating_add(len))
+                    .ok_or("场景蒙版数据越界")?;
+                bytes += len;
+                if bytes > MAX_FILE as usize {
+                    return Err("场景内嵌蒙版合计超过 48 MiB".into());
+                }
+                let mask = Mask {
+                    name: format!("scene_{}.mask.png", entry.first),
+                    data: Blob(raw.into()),
+                    image: Default::default(),
+                };
+                let img = mask.get()?;
+                pixels += img.width() as u64 * img.height() as u64;
+                if pixels > 48_000_000 {
+                    return Err("场景内嵌蒙版总像素超过 4800 万".into());
+                }
+                views.insert(entry.view, mask.clone());
+                loaded.push(EmbeddedMask { entry, mask });
+            }
+            Ok(loaded)
+        })?;
+        Ok(masks)
     }
     fn bounds(&self) -> Res<&Bounds> {
         self.bounds.get(|| {
@@ -206,6 +304,7 @@ impl Model {
         let Ok(f) = self.file() else { return false };
         let n = f.rig.names.len();
         self.bounds().is_ok()
+            && self.masks().is_ok()
             && self.mask.as_ref().is_none_or(|m| m.get().is_ok())
             && s.transform.valid()
             && s.clip.is_none_or(|k| k < f.clips.len())
@@ -260,7 +359,7 @@ impl Model {
         let clips=f.clips.iter().enumerate().map(|(i,c)|json!({"index":i,"name":c.name,"seconds":c.duration,"frames":c.frames(),"fps":c.fps(),"sample_rate":c.sample_rate,"tracks":c.channels.len()})).collect::<Vec<_>>();
         let mut view = self.settings.clone();
         view.keys.clear();
-        json!({"name":self.source.name,"nodes":f.rig.names.len(),"meshes":f.rig.geometry.len(),"skinned":f.rig.skinned,
+        json!({"name":self.source.name,"stage_units":f.stage_units,"embedded_masks":self.masks().map_or(0,|v|v.len()),"nodes":f.rig.names.len(),"meshes":f.rig.geometry.len(),"skinned":f.rig.skinned,
        "triangles":f.rig.geometry.iter().map(|q|q.indices.len()/3).sum::<usize>(),
        "vertices":f.rig.geometry.iter().map(|q|q.vertices.len()).sum::<usize>(),
        "bounds":[b.lo.to_array(),b.hi.to_array()],"center":b.center.to_array(),"extent":b.size,
@@ -371,7 +470,11 @@ impl Model {
         let b = self.bounds()?;
         let m = pose
             * Mat4::from_quat(Quat::from_euler(glam::EulerRot::XYZ, x, y, z))
-            * Mat4::from_scale(Vec3::splat(1. / b.size))
+            * Mat4::from_scale(Vec3::splat(if self.file()?.stage_units {
+                1.
+            } else {
+                1. / b.size
+            }))
             * Mat4::from_translation(-s.pivot.map(Vec3::from).unwrap_or(b.center));
         if !m.is_finite() {
             return Err("GLB 挂点变换无效".into());

@@ -160,13 +160,25 @@ impl Program<'_> {
             return Err("Use step to limit each field to 64 keys".into());
         }
         self.field_keys += frames.len();
-        if self.field_keys > FIELD_LIMIT * crate::procedural::MAX_SOURCES {
+        if self.field_keys > 128 {
             return Err("Recipe exceeds 128 field keys".into());
+        }
+        let grid = field(
+            &self.extract(v, &["grid"], scope)?,
+            "grid",
+            crate::procedural::SIDE,
+        )?;
+        if !(crate::procedural::SIDE..=crate::procedural::MAX_SIDE).contains(&grid) {
+            return Err("Field grid must be in 7..33".into());
+        }
+        self.field_cells += frames.len() * grid.pow(3);
+        if self.field_cells > 2 * crate::procedural::MAX_CELLS {
+            return Err("Recipe exceeds 1048576 lattice cells".into());
         }
         let (first, last) = (frames[0], *frames.last().unwrap());
         let mut local = scope.clone();
         let mut current = None;
-        let data = Field::bake(&frames, |frame, [x, y, z]| {
+        let data = Field::bake_grid(&frames, grid, |frame, [x, y, z]| {
             self.active()?;
             if Some(frame) != current {
                 timing(p, &mut local, frame, first, last);

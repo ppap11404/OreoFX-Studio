@@ -1,0 +1,392 @@
+{
+  "emitters": [
+    {
+      "name": "core_grit",
+      "count": 290,
+      "life": 19,
+      "color": [
+        1,
+        0.38,
+        0.066,
+        1
+      ],
+      "size": 0.0043,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_out": 0.67,
+          "material": {
+            "blend": "add",
+            "emission": 1.6,
+            "glow": 1.22,
+            "softness": 0.83
+          }
+        },
+        {
+          "kind": "ribbon",
+          "scale": 0.62,
+          "fade_out": 0.65,
+          "material": {
+            "blend": "add",
+            "emission": 0.82,
+            "glow": 0.53
+          }
+        }
+      ],
+      "start": 2,
+      "duration": 3,
+      "trail": 4,
+      "life_spread": 0.67,
+      "gravity": [
+        0,
+        -0.0029,
+        0
+      ],
+      "speed": 0.03984,
+      "speed_spread": 0.81,
+      "size_spread": 0.67,
+      "drag": 0.047,
+      "shape": "hemisphere",
+      "radius": 0.029,
+      "position": [
+        0,
+        -0.28,
+        0
+      ]
+    },
+    {
+      "name": "shock_vapor",
+      "count": 126,
+      "life": 13,
+      "color": [
+        0.96,
+        0.86,
+        0.72,
+        0.56
+      ],
+      "size": 0.037,
+      "renderers": [
+        {
+          "kind": "volume",
+          "aspect": [
+            1.28,
+            0.84
+          ],
+          "steps": 6,
+          "density": 1.46,
+          "fade_out": 0.95,
+          "material": {
+            "illuminate": 1,
+            "turbulence": 1.86,
+            "frequency": 1.4,
+            "flow": [
+              0.004,
+              -0.024,
+              0.014
+            ],
+            "octaves": 2
+          }
+        }
+      ],
+      "start": 3,
+      "shape": "ring",
+      "radius": 0.05,
+      "spread": 1.5,
+      "speed": 0.075,
+      "speed_spread": 0.035,
+      "velocity": [
+        0,
+        0.0032,
+        0
+      ],
+      "drag": 0.057,
+      "turbulence": 0.0008,
+      "life_spread": 0.12,
+      "update": [
+        {
+          "op": "add",
+          "target": "size",
+          "value": 0.006166666666666667
+        }
+      ],
+      "position": [
+        0,
+        -0.347,
+        0
+      ]
+    },
+    {
+      "name": "storm_bolt0",
+      "count": 1,
+      "life": 4,
+      "color": [
+        0.26,
+        0.52,
+        1,
+        0.84
+      ],
+      "size": 0.0067,
+      "renderers": [
+        {
+          "kind": "beam",
+          "target": [
+            0.43449572732355085,
+            -0.354,
+            0.32495193154591995
+          ],
+          "jitter": 0.16,
+          "segments": 58,
+          "branches": 8,
+          "negative": true,
+          "pulse": 2,
+          "fade_out": 0.49,
+          "material": {
+            "emission": 1.67,
+            "glow": 1.33,
+            "blend": "add",
+            "occlusion": 0.45
+          }
+        }
+      ],
+      "start": 10,
+      "position": [
+        0.17,
+        0.196,
+        0.0
+      ]
+    },
+    {
+      "name": "storm_bolt1",
+      "count": 1,
+      "life": 4,
+      "color": [
+        0.26,
+        0.52,
+        1,
+        0.84
+      ],
+      "size": 0.0067,
+      "renderers": [
+        {
+          "kind": "beam",
+          "target": [
+            -0.5481702411438256,
+            -0.354,
+            0.043196140432942634
+          ],
+          "jitter": 0.16,
+          "segments": 58,
+          "branches": 8,
+          "negative": true,
+          "pulse": 2,
+          "fade_out": 0.49,
+          "material": {
+            "emission": 1.67,
+            "glow": 1.33,
+            "blend": "add",
+            "occlusion": 0.45
+          }
+        }
+      ],
+      "start": 21,
+      "position": [
+        -0.12535693164201173,
+        0.196,
+        0.12833800430471867
+      ]
+    },
+    {
+      "name": "storm_bolt2",
+      "count": 1,
+      "life": 4,
+      "color": [
+        0.26,
+        0.52,
+        1,
+        0.84
+      ],
+      "size": 0.0067,
+      "renderers": [
+        {
+          "kind": "beam",
+          "target": [
+            0.3739388544088214,
+            -0.354,
+            -0.38865705652769794
+          ],
+          "jitter": 0.16,
+          "segments": 58,
+          "branches": 8,
+          "negative": true,
+          "pulse": 2,
+          "fade_out": 0.49,
+          "material": {
+            "emission": 1.67,
+            "glow": 1.33,
+            "blend": "add",
+            "occlusion": 0.45
+          }
+        }
+      ],
+      "start": 26,
+      "position": [
+        0.014874827184705888,
+        0.196,
+        -0.18927127567880972
+      ]
+    },
+    {
+      "name": "storm_bolt3",
+      "count": 1,
+      "life": 4,
+      "color": [
+        0.26,
+        0.52,
+        1,
+        0.84
+      ],
+      "size": 0.0067,
+      "renderers": [
+        {
+          "kind": "beam",
+          "target": [
+            -0.0033100813316893902,
+            -0.354,
+            0.5299904015356235
+          ],
+          "jitter": 0.16,
+          "segments": 58,
+          "branches": 8,
+          "negative": true,
+          "pulse": 2,
+          "fade_out": 0.49,
+          "material": {
+            "emission": 1.67,
+            "glow": 1.33,
+            "blend": "add",
+            "occlusion": 0.45
+          }
+        }
+      ],
+      "start": 29,
+      "position": [
+        0.1034197234704834,
+        0.196,
+        0.150796894131339
+      ]
+    },
+    {
+      "name": "storm_bolt4",
+      "count": 1,
+      "life": 4,
+      "color": [
+        0.26,
+        0.52,
+        1,
+        0.84
+      ],
+      "size": 0.0067,
+      "renderers": [
+        {
+          "kind": "beam",
+          "target": [
+            -0.3690571880649847,
+            -0.354,
+            -0.39296612625140204
+          ],
+          "jitter": 0.16,
+          "segments": 58,
+          "branches": 8,
+          "negative": true,
+          "pulse": 2,
+          "fade_out": 0.49,
+          "material": {
+            "emission": 1.67,
+            "glow": 1.33,
+            "blend": "add",
+            "occlusion": 0.45
+          }
+        }
+      ],
+      "start": 39,
+      "position": [
+        -0.1673969354850016,
+        0.196,
+        -0.03312208843236614
+      ]
+    },
+    {
+      "name": "ash_rain",
+      "count": 440,
+      "life": 51,
+      "color": [
+        0.13,
+        0.105,
+        0.086,
+        0.48
+      ],
+      "size": 0.0056,
+      "renderers": [
+        {
+          "kind": "sprite",
+          "fade_in": 0.08,
+          "fade_out": 0.68,
+          "stretch": 0.31,
+          "align": true,
+          "material": {
+            "illuminate": 1
+          }
+        }
+      ],
+      "start": 17,
+      "duration": 20,
+      "life_spread": 0.51,
+      "shape": "sphere",
+      "radius": 0.24,
+      "speed": 0.012,
+      "speed_spread": 0.8,
+      "drag": 0.052,
+      "gravity": [
+        0.00029,
+        -0.00073,
+        0.00013
+      ],
+      "size_spread": 0.7,
+      "turbulence": 0.0011,
+      "position": [
+        0,
+        0.147,
+        0
+      ],
+      "update": [
+        {
+          "op": "set",
+          "target": "color.a",
+          "value": "curve.fall*(1-smoothstep(0.68,0.96,length(position)))"
+        }
+      ]
+    }
+  ],
+  "curves": {
+    "fall": {
+      "clock": "life",
+      "keys": [
+        {
+          "frame": 0,
+          "percent": 62,
+          "ease": "Smooth"
+        },
+        {
+          "frame": 55,
+          "percent": 48,
+          "ease": "Smooth"
+        },
+        {
+          "frame": 93,
+          "percent": 0,
+          "ease": "Linear"
+        }
+      ]
+    }
+  }
+}

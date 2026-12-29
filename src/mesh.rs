@@ -431,7 +431,19 @@ impl Mask {
     // Keep the compact one-object fast path. Multiple meshes share a solid
     // bitset and a separate packed emission field with independent powers.
     pub fn scene(objects: &[Collider], n: usize, t: usize, fps: u16) -> Self {
-        if objects.len() <= 1 {
+        Self::composite(objects, n, t, fps, false)
+    }
+    /// When the same occupancy bits also hold procedural barriers, an
+    /// emitting mesh needs a separate strength plane even if it is alone.
+    pub(crate) fn composite(
+        objects: &[Collider],
+        n: usize,
+        t: usize,
+        fps: u16,
+        extra: bool,
+    ) -> Self {
+        if objects.len() <= 1 && !(extra && objects.first().is_some_and(|c| c.role != Role::Solid))
+        {
             return Self::bake(objects.first(), n, t, fps);
         }
         let mut merged = Self::bake(None, n, t, fps);
@@ -498,6 +510,77 @@ impl Mask {
             Role::Both => 3,
         };
         mask
+    }
+    pub(crate) fn grid(&self) -> usize {
+        self.n
+    }
+    /// Occupancy without an emission plane, shared with frozen liquid probes.
+    pub(crate) fn solid_words(&self) -> Option<&[u32]> {
+        (self.words[0] & 1 != 0).then(|| &self.words[1..1 + self.n.pow(3).div_ceil(32)])
+    }
+    #[inline]
+    pub(crate) fn occupied_at(&self, pos: Vec3) -> bool {
+        self.solid_words()
+            .is_some_and(|bits| Self::occupied_bits(bits, self.n, pos))
+    }
+    #[inline]
+    pub(crate) fn occupied_bits(bits: &[u32], n: usize, pos: Vec3) -> bool {
+        let q = (pos + 1.) * (n as f32 * 0.5);
+        if !q.is_finite() || q.min_element() < 0. || q.max_element() >= n as f32 {
+            return false;
+        }
+        let i = q.x as usize + n * (q.y as usize + n * q.z as usize);
+        bits[i / 32] & (1 << (i % 32)) != 0
+    }
+    // Inclusive X run in a single row. Keep the emission plane untouched.
+    pub(crate) fn solid_run(&mut self, y: usize, z: usize, lo: usize, hi: usize) {
+        debug_assert!(lo <= hi && hi < self.n && y < self.n && z < self.n);
+        self.words[0] |= 1;
+        let row = (z * self.n + y) * self.n;
+        let a = row + lo;
+        let b = row + hi;
+        let start = 1 + a / 32;
+        let end = 1 + b / 32;
+        let first = u32::MAX << (a % 32);
+        let last = u32::MAX >> (31 - b % 32);
+        if start == end {
+            self.words[start] |= first & last;
+        } else {
+            self.words[start] |= first;
+            self.words[start + 1..end].fill(u32::MAX);
+            self.words[end] |= last;
+        }
+    }
+    pub(crate) fn solid_geometry(
+        &mut self,
+        geom: &Geometry,
+        transform: impl Fn(Point) -> Vec3,
+        fill: bool,
+    ) {
+        let n = self.n;
+        let mut part = Self::bake(None, n, 0, 30);
+        let pts: Vec<_> = geom
+            .vertices
+            .iter()
+            .map(|p| (transform(*p) + 1.) * (n as f32 * 0.5) - 0.5)
+            .collect();
+        for face in &geom.faces {
+            part.triangle(face.map(|i| pts[i as usize]))
+        }
+        if fill && !pts.is_empty() {
+            part.fill(
+                pts.iter()
+                    .copied()
+                    .fold(Vec3::splat(f32::INFINITY), Vec3::min),
+                pts.iter()
+                    .copied()
+                    .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max),
+            );
+        }
+        self.words[0] |= 1;
+        for (dst, src) in self.words[1..].iter_mut().zip(&part.words[1..]) {
+            *dst |= *src
+        }
     }
     fn set(&mut self, i: usize) {
         self.words[1 + i / 32] |= 1 << (i % 32);
