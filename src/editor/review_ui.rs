@@ -208,6 +208,12 @@ impl Page {
 }
 
 impl Editor {
+    pub(crate) fn open_launch_review(&mut self, path: &Path) -> Result<(), String> {
+        if !self.open_review(path) && self.shot.is_some() {
+            return Err(format!("{}  {}", self.status, path.display()));
+        }
+        Ok(())
+    }
     pub(crate) fn open_review(&mut self, path: &Path) -> bool {
         match Page::load(path) {
             Ok(page) => {

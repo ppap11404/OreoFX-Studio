@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "10.0.0"
+$version = "10.0.1"
 $name = "Oreo-Workbench-v$version-win64"
 $dir = New-Item -ItemType Directory -Path $OutDir -Force
 $root = Join-Path $dir.FullName $name

@@ -36,13 +36,13 @@ const request=async (params, timeout=120_000)=>{
 };
 const api={callTool:request,listTools:()=>client.listTools(undefined,{timeout:15_000})};
 async function connect(transport,readOnly=false){
-  client=new Client({name:'OreoFXTests',version:'10.0.0'});
+  client=new Client({name:'OreoFXTests',version:'10.0.1'});
   await client.connect(transport,{timeout:25_000});
   const list=await client.listTools(undefined,{timeout:15_000});
   assert.equal(list.nextCursor,undefined);
   const server=client.getServerVersion();
   assert.equal(server.name,'oreofx-studio');
-  assert.equal(server.version,'10.0.0');
+  assert.equal(server.version,'10.0.1');
   assert(client.getServerCapabilities().tools);
   const tools=list.tools;
   const names=tools.map(t=>t.name);

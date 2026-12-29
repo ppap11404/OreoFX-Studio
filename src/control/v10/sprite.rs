@@ -748,8 +748,11 @@ fn audit(h: &Host, p: &Project, q: &Project, a: &Value, o: &Options) -> Res<Resp
     };
     let mut warnings = vec![];
     if !native {
-        warnings
-            .push("Resampled preview. Use project width or half width for a native SHP comparison.")
+        warnings.push(if o.indexed {
+            "Resampled preview. Use project width or half width for a native SHP comparison."
+        } else {
+            "Resampled RGBA preview. Verify the final animation at its in-game display size."
+        });
     }
     if scope == "sampled_frames_only" {
         warnings

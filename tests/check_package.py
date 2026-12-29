@@ -17,7 +17,7 @@ parser.add_argument("--archives", type=Path, default=Path("dist"))
 parser.add_argument("--stage", type=Path, default=Path("test-output"))
 args = parser.parse_args()
 args.stage.mkdir(exist_ok=True, parents=True)
-name = "Oreo-Workbench-v10.0.0-win64"
+name = "Oreo-Workbench-v10.0.1-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir=args.stage)).resolve()
 with zipfile.ZipFile(args.archives / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -117,7 +117,7 @@ finally:
     manifest.write_bytes(original)
 print("Game-scale project, local player, capture plan and stale file detection PASS", flush=True)
 ten = cli("--batch", "MCP/examples/ten.json")
-assert ten[3]["ai_interface"] == "5.0" and ten[3]["version"] == "10.0.0"
+assert ten[3]["ai_interface"] == "5.0" and ten[3]["version"] == "10.0.1"
 assert len(ten[3]["weapon_families"]) == len(ten[3]["system_examples"]) == 9
 for entry in ten[3]["system_examples"]:
     scene = root / "Examples/Ten/Scenes" / (entry["example"] + ".json")

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod batch;
+mod capture;
+pub(crate) use capture::Capture;
 mod curves;
 mod exports;
 mod graph_ui;
@@ -307,7 +309,7 @@ pub struct Editor {
     config: String,
     dead: bool,
     format: usize,
-    shot: Option<PathBuf>,
+    shot: Option<Capture>,
     requested: bool,
     changed: Instant,
 }
@@ -326,7 +328,7 @@ impl Editor {
 
     fn new(
         ctx: &Context,
-        shot: Option<PathBuf>,
+        shot: Option<Capture>,
         p: Project,
         session: Option<session::Session>,
     ) -> Self {
@@ -439,17 +441,12 @@ impl Editor {
             // session restore, no project writes, no interaction required.
             let args = std::env::args().collect::<Vec<_>>();
             let has = |key: &str| args.iter().any(|v| v == key);
-            let value = |key: &str| {
-                args.windows(2)
-                    .find(|s| s[0] == key)
-                    .and_then(|s| s[1].parse::<usize>().ok())
-            };
-            if let Some(frame) = value("--frame") {
+            if let Some(frame) = me.shot.as_ref().and_then(|s| s.frame) {
                 me.seek(frame);
             }
-            if let Some(id) = value("--layer") {
+            if let Some(id) = me.shot.as_ref().and_then(|s| s.layer) {
                 me.studio.layers = true;
-                me.focus_layer(id as u32);
+                me.focus_layer(id);
             }
             if has("--systems") || has("--examples") || has("--water") {
                 me.studio.systems = has("--systems");
@@ -1710,9 +1707,11 @@ impl Editor {
                 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
                 let answer = MessageDialog::new()
                     .set_title("Oreo 素材工作台")
-                    .set_description(
-                        "退出前保存工程文件吗？\n选择“否”仅保留本机草稿，下次启动可继续编辑。",
-                    )
+                    .set_description(if self.session_path.is_some() {
+                        "退出前保存工程文件吗？\n选择“否”仅保留本机草稿，下次启动可继续编辑。"
+                    } else {
+                        "退出前保存工程文件吗？\n本次草稿保存已暂停。选择“否”会丢弃本次未保存的修改，保留原草稿。"
+                    })
                     .set_buttons(MessageButtons::YesNoCancel)
                     .show();
                 if answer == MessageDialogResult::Yes {
@@ -2145,7 +2144,12 @@ impl Editor {
                 HOT,
             );
         }
-        if self.shot.is_some() {
+        if let Some(shot) = &self.shot {
+            let view = (!self.review.open).then_some((self.playhead, self.studio.active));
+            if shot.timed_out() || !shot.check_view(view) {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                return;
+            }
             if !self.requested
                 && self.frames.get(self.playhead).is_some_and(Option::is_some)
                 && (self.frames.iter().all(Option::is_some)
@@ -2173,17 +2177,7 @@ impl Editor {
                 })
             }) {
                 // Retain screenshot mode until the close event on the next UI tick.
-                let path = self.shot.as_ref().unwrap();
-                output::still(
-                    path,
-                    img.width() as u32,
-                    img.height() as u32,
-                    bytemuck::cast_slice(&img.pixels),
-                )
-                .unwrap();
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-            if self.changed.elapsed().as_secs() > 60 {
+                shot.save(&img, view);
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             ctx.request_repaint_after(Duration::from_millis(80));
@@ -2192,6 +2186,16 @@ impl Editor {
 }
 
 impl eframe::App for Editor {
+    fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+        if self.shot.is_some() {
+            // A user's keystrokes or drag over the background window must not
+            // seek, rotate, open dialogs, or replace the project being captured.
+            input.events.retain(|e| matches!(e, Event::Screenshot { .. }));
+            input.hovered_files.clear();
+            input.dropped_files.clear();
+        }
+    }
+
     fn on_exit(&mut self) {
         if let Some(path) = &self.session_path
             && let Err(error) = session::Session::capture(self).write(path)
@@ -2642,7 +2646,12 @@ mod tests {
         std::fs::write(&file, serde_json::to_vec(&other).unwrap()).unwrap();
         assert_eq!(open(None).p, other);
         std::fs::write(&path, b"corrupt").unwrap();
-        assert_eq!(open(None).p, Project::default());
+        let mut fallback = open(None);
+        assert_eq!(fallback.p, Project::default());
+        assert!(fallback.session_path.is_none());
+        assert!(fallback.status.contains("Ctrl + S"));
+        eframe::App::on_exit(&mut fallback);
+        assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
     }
 }
 #[cfg(test)]
@@ -2678,8 +2687,13 @@ mod gallery_test {
         let root = PathBuf::from("test-output");
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join(format!("offscreen-{}.png", std::process::id()));
-        let mut editor = Editor::launch(&ctx, Some(path.clone()), None);
+        let mut request = Capture::new(path.clone()).unwrap();
+        request.frame = Some(40);
+        let mut editor = Editor::launch(&ctx, Some(request.clone()), None);
+        assert_eq!(editor.playhead, 40);
         assert!(editor.session_path.is_none());
+        assert!(editor.open_launch_review(&root.join("missing-gallery-for-shot")).is_err());
+        assert!(!path.exists());
         editor.p.seed = editor.p.seed.wrapping_add(1);
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 600.))),
@@ -2690,7 +2704,16 @@ mod gallery_test {
             user_data: Default::default(),
             image: std::sync::Arc::new(ColorImage::filled([4, 4], HOT)),
         });
+        input.events.push(Event::PointerMoved(Pos2::new(123., 456.)));
+        input.events.push(Event::Text("unrelated".into()));
+        input.events.push(Event::ModifiersChanged(Modifiers::CTRL));
+        input.hovered_files.push(HoveredFile::default());
+        eframe::App::raw_input_hook(&mut editor, &ctx, &mut input);
+        assert!(matches!(input.events.as_slice(), [Event::Screenshot { .. }]));
+        assert!(input.dropped_files.is_empty() && input.hovered_files.is_empty());
         let _ = ctx.run_ui(input, |ui| editor.layout(ui));
+        assert_eq!(editor.playhead, 40);
+        request.result().unwrap();
         assert_eq!(::image::image_dimensions(&path).unwrap(), (4, 4));
         assert!(!editor.interactive_close(true));
         assert!(editor.session_path.is_none());

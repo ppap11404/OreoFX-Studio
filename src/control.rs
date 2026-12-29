@@ -590,7 +590,8 @@ impl Host {
             }
             "project_save" => {
                 let dest = self.path(a, true, &["json"])?;
-                let bytes = storage::new_json(&dest, p)?;
+                let bytes = storage::new_json(&dest, p)
+                    .map_err(|e| format!("无法保存工程 {}  {e}", a["path"]))?;
                 return reply(
                     json!({"saved":a["path"],"bytes":bytes,"revision":storage::fingerprint(p)?}),
                 );

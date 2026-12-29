@@ -35,7 +35,7 @@ Copy-Item .\MCP\examples\ai.json $work
 
 该示例保存工程基线、搜索参数、复核两个候选，再输出透明脉冲动画、双地形预演和逐帧验收报告。再试请使用新目录。详见 [AI 工作流](../docs/AI.md)、[程序化脚本](../docs/CREATIVE.md)、[缓存与估算](../docs/CACHE.md) 和 [视觉验收](../docs/VISION.md)。
 
-`session_info` 的工具界面版本为 `ai_interface:"5.0"`，应用版本为 10.0.0。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
+`session_info` 的工具界面版本为 `ai_interface:"5.0"`，应用版本为 10.0.1。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
 
 ## 分层工程
 

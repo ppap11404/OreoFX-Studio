@@ -5,7 +5,7 @@ Oreo 素材工作台 10.0 的 MCP 提供 164 个工具。制作 v10 系统建议
 ## 第一次运行
 
 1. 要直接改打开的工程，选顶部「AI 连接」，选工作目录、关闭只读、开启本机 MCP，把本次连接地址交给可信的客户端。此时 `session_info.live` 为 true。要让 AI 独立后台制作，用便携包 `OreoFX-MCP.exe --config` 生成 stdio 配置。两种接入的工程各自独立。详见[接入说明](../MCP/README.md)。
-2. 打开 AI 客户端支持的技能目录，把随包的 `Skills/oreofx-studio` 整个目录复制进去。启用新工具后重连。`session_info.version` 应为 10.0.0，`ai_interface` 为 5.0。`--tools` 可导出当前模式的 JSON 接口，便携包的 `MCP/tools.json` 是可写目录。
+2. 打开 AI 客户端支持的技能目录，把随包的 `Skills/oreofx-studio` 整个目录复制进去。启用新工具后重连。`session_info.version` 应为 10.0.1，`ai_interface` 为 5.0。`--tools` 可导出当前模式的 JSON 接口，便携包的 `MCP/tools.json` 是可写目录。
 3. 在便携包根目录打开 PowerShell，下面的例子会做出一组 24 帧离子脉冲，输出写入全新的 Ion 目录。重复试验时请换目录。
 
 ```powershell

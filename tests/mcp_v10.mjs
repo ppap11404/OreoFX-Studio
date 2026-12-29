@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Workbench 10.0.0, public AI interface 5.0. Uses the official SDK client
+// Workbench 10.0.1, public AI interface 5.0. Uses the official SDK client
 // opened by mcp.mjs and an isolated workspace. Never launches a game.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -38,6 +38,20 @@ pub(super) fn location() -> PathBuf {
 }
 
 pub(crate) fn write_json(path: &Path, data: &impl Serialize, pretty: bool) -> io::Result<()> {
+    write_atomic(path, |out| {
+        if pretty {
+            serde_json::to_writer_pretty(out, data)?;
+        } else {
+            serde_json::to_writer(out, data)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn write_atomic(
+    path: &Path,
+    write: impl FnOnce(&mut io::BufWriter<fs::File>) -> io::Result<()>,
+) -> io::Result<()> {
     use std::io::Write;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -47,11 +61,7 @@ pub(crate) fn write_json(path: &Path, data: &impl Serialize, pretty: bool) -> io
     let file = fs::File::create_new(&tmp)?;
     let result = (|| {
         let mut out = io::BufWriter::with_capacity(256 * 1024, file);
-        if pretty {
-            serde_json::to_writer_pretty(&mut out, data)?;
-        } else {
-            serde_json::to_writer(&mut out, data)?;
-        }
+        write(&mut out)?;
         out.flush()?;
         out.get_ref().sync_all()?;
         drop(out);
@@ -164,7 +174,7 @@ impl Session {
 impl Editor {
     pub fn launch(
         ctx: &Context,
-        shot: Option<PathBuf>,
+        shot: Option<Capture>,
         explicit: Option<(PathBuf, Project)>,
     ) -> Self {
         let location = shot.is_none().then(location);
@@ -173,7 +183,7 @@ impl Editor {
 
     pub(super) fn start(
         ctx: &Context,
-        shot: Option<PathBuf>,
+        shot: Option<Capture>,
         explicit: Option<(PathBuf, Project)>,
         location: Option<PathBuf>,
     ) -> Self {
@@ -205,7 +215,10 @@ impl Editor {
                 Ok(state) => Some(state),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => {
-                    message = Some(format!("未能恢复上次工作，已打开默认预设  {e}"));
+                    // A lock or an invalid document must never turn an automatic
+                    // fallback into permission to replace the only draft on exit.
+                    location = None;
+                    message = Some(format!("无法读取原草稿，已暂停本次草稿保存，请用 Ctrl + S 另存工程  {e}"));
                     None
                 }
             }

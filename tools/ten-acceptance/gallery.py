@@ -85,7 +85,7 @@ class Client:
     def initialize(self):
         info = self.request("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "workbench-gallery", "version": "10.0.0"}})
+            "clientInfo": {"name": "workbench-gallery", "version": "10.0.1"}})
         self.request("notifications/initialized", notify=True)
         catalog = self.request("tools/list", {})
         names = [t["name"] for t in catalog["tools"]]

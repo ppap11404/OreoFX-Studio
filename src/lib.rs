@@ -89,31 +89,36 @@ fn run() -> Result<(), String> {
         return render_test::run();
     }
     let shot = if args.get(1).map(String::as_str) == Some("--screenshot") {
-        args.get(2).map(PathBuf::from)
+        Some(editor::Capture::parse(&args[2..])?)
     } else {
         None
     };
-    let review = if let Some(pos) = args.iter().position(|s| s == "--review") {
+    let input = if let Some(request) = &shot {
+        request.input.clone()
+    } else {
+        args.get(1).map(PathBuf::from)
+    };
+    let review = if let Some(path) = shot.as_ref().and_then(|s| s.review.clone()) {
+        Some(path)
+    } else if let Some(pos) = args.iter().position(|s| s == "--review") {
         Some(PathBuf::from(
             args.get(pos + 1)
                 .ok_or("Specify a review folder or gallery.json")?,
         ))
     } else {
-        args.get(if shot.is_some() { 3 } else { 1 })
-            .map(PathBuf::from)
-            .filter(|p| {
-                p.file_name()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(review::FILE))
-                    && p.parent()
-                        .and_then(|d| d.canonicalize().ok())
-                        .is_some_and(|d| review::Gallery::load(&d).is_ok())
-            })
+        input.clone().filter(|p| {
+            p.file_name()
+                .is_some_and(|s| s.eq_ignore_ascii_case(review::FILE))
+                && p.parent()
+                    .and_then(|d| d.canonicalize().ok())
+                    .is_some_and(|d| review::Gallery::load(&d).is_ok())
+        })
     };
     let explicit = if review.is_none()
-        && let Some(file) = args.get(if shot.is_some() { 3 } else { 1 }).filter(|s| {
-            [".json", ".glb"]
-                .iter()
-                .any(|ext| s.to_lowercase().ends_with(ext))
+        && let Some(file) = input.filter(|p| {
+            p.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("glb")
+            })
         }) {
         let file = std::path::absolute(file).map_err(|e| e.to_string())?;
         let p = if editor::workbench::drag_kind(&file).is_some() {
@@ -125,6 +130,15 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
+    if let Some(request) = &shot {
+        if review.is_some() {
+            request.validate_review()?;
+        } else if let Some((_, project)) = &explicit {
+            request.validate_project(project)?;
+        } else {
+            request.validate_project(&project::Project::default())?;
+        }
+    }
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size(if args.iter().any(|s| s == "--compact") {
             [980., 600.]
@@ -137,20 +151,29 @@ fn run() -> Result<(), String> {
             width: 64,
             height: 64,
         });
+    let viewport = if shot.is_some() {
+        viewport
+            .with_active(false)
+            .with_window_level(eframe::egui::WindowLevel::AlwaysOnBottom)
+    } else {
+        viewport
+    };
     let opts = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
+    let receipt = shot.clone();
     eframe::run_native(
         concat!("Oreo 素材工作台  ·  ", env!("CARGO_PKG_VERSION")),
         opts,
         Box::new(move |cc| {
             let mut app = editor::Editor::launch(&cc.egui_ctx, shot, explicit);
             if let Some(path) = review {
-                app.open_review(&path);
+                app.open_launch_review(&path)?;
             }
             Ok(Box::new(app))
         }),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    receipt.as_ref().map_or(Ok(()), editor::Capture::result)
 }
