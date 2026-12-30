@@ -85,11 +85,11 @@ class Client:
     def initialize(self):
         info = self.request("initialize", {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "workbench-gallery", "version": "10.0.1"}})
+            "clientInfo": {"name": "workbench-gallery", "version": "10.1.0"}})
         self.request("notifications/initialized", notify=True)
         catalog = self.request("tools/list", {})
         names = [t["name"] for t in catalog["tools"]]
-        check(len(names) == len(set(names)) and len(names) >= 164, "Need Workbench 10")
+        check(len(names) == len(set(names)) and len(names) >= 168, "Need Workbench 10")
         check("weapon_export" in names and "field_bake" in names, "Need writable server")
         write(self.root / "server.json", dict(server=info["serverInfo"], tools=names))
         self.call("session_info")

@@ -1,6 +1,6 @@
 # 从挂点到游戏素材
 
-Oreo 素材工作台 10.0.1 采用 AI 接口 5.0。独立服务有 164 个工具，只读连接开放 66 个。使用右上角「导出」或 Ctrl+E 统一管理输出。工作台「特效 → 系统」可直接选片。精调里的 C 打开曲线，T 切换轨道。常用操作仍可离线完成。
+Oreo 素材工作台 10.1.0 采用 AI 接口 5.1。独立服务有 168 个工具，只读连接开放 69 个。使用右上角「导出」或 Ctrl+E 统一管理输出。工作台「特效 → 系统」可直接选片。精调里的 C 打开曲线，T 切换轨道。常用操作仍可离线完成。
 
 ## 先挑一个接近的镜头
 
@@ -35,7 +35,7 @@ Copy-Item -LiteralPath .\MCP\examples\ten.json -Destination $work
 
 ## 让 AI 修改行为
 
-1. 用 `session_info`、`project_get {"compact":true}`、`effect_info {"min_interface":"5.0"}` 定位当前工程。`simulation_graph_get {"compact":true,"vocabulary":true}` 提供操作、类型、默认值、上限、材质和行为清单。后期图像节点归 `graph_set` 管。
+1. 用 `session_info`、`project_get {"compact":true}`、`effect_info {"min_interface":"5.1"}` 定位当前工程。`simulation_graph_get {"compact":true,"vocabulary":true}` 提供操作、类型、默认值、上限、材质和行为清单。后期图像节点归 `graph_set` 管。
 2. 用 `module_compile` 检查拟议的 `system` 或要补充的 `modules`。可加 `sample` 在指定帧执行一次。为新系统调用 `simulation_graph_set`，已有系统优先用 `simulation_patch`。对象按字段合并，数组整段替换，`null` 删除可选项。默认读取会省略嵌入贴图和碎片几何，留意 `omitted_assets`。只有获取了完整 `assets:true` 且确认没有按发射器过滤，才适合把结果当作整个系统回写。
 3. 在 `project_patch.operations` 同时提交关联修改，先试 `dry_run:true`，查看差异再正式提交。`layer_add` 的 `as` 可用在后面的 `id`、`layer`。建立新工程后旧工程的别名会失效。历史恢复可选 `group:"simulation"` 或 `group:"channels"`。
 4. `module_load` 可从文件或预设导入，`behavior_save` 保存所选模块、调用依赖及参数和属性声明。内置 `spin`、`cooling`、`embers` 以及[十组行为](BEHAVIORS.md)。载入后还要在对应的生命周期中 `call`。例如 `{"op":"call","module":"burning_debris"}`。系统使用受限的数值和向量指令，带类型、递归和计算预算检查。操作顺序见[可编程模拟](SIMULATION.md)。

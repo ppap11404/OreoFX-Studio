@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub(crate) mod battlefx;
 mod cache_api;
 mod candidates;
 mod commands;
@@ -346,13 +347,14 @@ impl Host {
                 let ro = self.0.ro;
                 let job = self.0.job.lock().unwrap();
                 return reply(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.0","read_only":ro,
+                    json!({"version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.1","read_only":ro,
                     "live":matches!(self.0.source,Source::Editor(..)),"recent":*self.0.log.lock().unwrap(),
                     "tools":spec::tool_count(ro),"job":{"job":job["job"],"state":job["state"],"task":job["task"],"progress":job["progress"]},
                     "workspace":"relative paths, zero-based inclusive frame intervals, new output names",
                     "workflows":if ro{json!(["project_get","parameter_list","module_search","preview_animation","reference_profile","analyze_quality","scene_preview","review_get","export_validate"])}
                     else{json!(["simulation_graph_get → module_compile → simulation_graph_set → particle_trace → simulation_validate → render_passes",
                         "weapon_create → weapon_inspect → weapon_export",
+                        "battlefx_plan → battlefx_bake → render_status → battlefx_check → battlefx_frame",
                         "effect_create → event_apply → effect_improve → effect_review → effect_decide → effect_revision",
                         "reference_decompose → effect_match → effect_combine → effect_revision",
                         "effect_deliver → render_status → effect_status → effect_game_test",
@@ -426,6 +428,9 @@ impl Host {
     // Apply to a private view. A transaction can execute many allowed edits
     // without exposing intermediate states to the live editor or undo stack.
     fn execute(&self, n: &str, a: &Value, v: &mut View) -> Res<Response> {
+        if battlefx::TOOLS.iter().any(|t| t.0 == n) {
+            return battlefx::dispatch(self, n, a, &v.p);
+        }
         if production::TOOLS.iter().any(|t| t.0 == n) {
             return production::dispatch(self, n, a, v);
         }

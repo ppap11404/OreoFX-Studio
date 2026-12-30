@@ -7,14 +7,14 @@ import path from 'node:path';
 
 export async function runV4({call,emit,client,invoked,root}) {
     const session=await call('session_info');
-    assert.equal(session.version,'10.0.1');
-    assert.equal(session.ai_interface,'5.0');
+    assert.equal(session.version,'10.1.0');
+    assert.equal(session.ai_interface,'5.1');
     await call('project_get',{compact:true});
     const schema=await call('parameter_list',{names:['seed','shading.sun','fluid.transport']});
     assert(JSON.stringify(schema).includes('fluid.transport'));
-    const info=await call('effect_info',{min_interface:'5.0'});
+    const info=await call('effect_info',{min_interface:'5.1'});
     assert(info.limits.grids.includes(512));
-    await call('effect_info',{min_interface:'5.1'},true);
+    await call('effect_info',{min_interface:'5.2'},true);
     for (const mesh of ['wall.obj','travel.glb','deform.abc']) {
         await call('effect_create',{family:'jet',size:256,seed:2025});
         await call('mesh_import',{path:mesh,role:'Emit'});

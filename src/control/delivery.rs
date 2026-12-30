@@ -246,7 +246,7 @@ pub(super) fn status(h: &Host, a: &Value) -> Res<Response> {
     reply(out)
 }
 fn info(a: &Value) -> Res<Response> {
-    let current = (5u32, 0u32);
+    let current = (5u32, 1u32);
     if let Some(s) = a["min_interface"].as_str() {
         let (x, y) = s.split_once('.').unwrap_or((s, "0"));
         if (
@@ -260,8 +260,9 @@ fn info(a: &Value) -> Res<Response> {
         }
     }
     reply(
-        json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.0",
-        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts","programmable_simulation","particle_events","gpu_particles","field_channels","materials","fracture","scene_objects","weapon_pipeline"],
+        json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.1",
+        "battlefx":{"schema":"oreo.fx/1","workflow":["battlefx_plan","battlefx_bake","render_status","battlefx_check","battlefx_frame"],"input":["project","numbered_rgba_png"],"tiers":["high","medium","low"]},
+        "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts","programmable_simulation","particle_events","gpu_particles","field_channels","materials","fracture","scene_objects","weapon_pipeline","battlefx_bake"],
         "families":["splash","underwater","jet","explosion","smoke","vapor","muzzle","electric","chrono"],
         "weapon_families":super::v10::TEMPLATES,
         "system_examples":crate::gallery::ITEMS.iter().filter(|e|e.id.starts_with("Ten")).map(|e|json!({"example":e.id,"title":e.title,"frame":e.focus})).collect::<Vec<_>>(),

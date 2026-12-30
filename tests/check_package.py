@@ -17,7 +17,7 @@ parser.add_argument("--archives", type=Path, default=Path("dist"))
 parser.add_argument("--stage", type=Path, default=Path("test-output"))
 args = parser.parse_args()
 args.stage.mkdir(exist_ok=True, parents=True)
-name = "Oreo-Workbench-v10.0.1-win64"
+name = "Oreo-Workbench-v10.1.0-win64"
 stage = Path(tempfile.mkdtemp(prefix="portable-", dir=args.stage)).resolve()
 with zipfile.ZipFile(args.archives / (name + ".zip")) as bundle:
     assert bundle.testzip() is None
@@ -56,6 +56,8 @@ for stem, frames, added in (("EmberDrift", 76, 6), ("CrownStorm", 91, 4), ("Chro
     assert (root / "Examples" / (stem + ".json")).read_bytes() == (Path("examples") / (stem + ".json")).read_bytes()
 assert not (root / "OreoFX-Game.local.json").exists()
 for script in ("tools/ten-acceptance/gallery.py", "tools/ten-acceptance/game_size.py",
+               "tools/battlefx/verify_forge.py", "MCP/examples/battlefx.json",
+               "docs/BATTLEFX.md", "Skills/oreofx-studio/references/battlefx.md",
                "tools/ten-acceptance/review.py",
                "tools/ten-acceptance/review.html", "tools/ten-acceptance/playtest.json", "tests/ten_behaviors.py"):
     assert (root / script).read_bytes() == Path(script).read_bytes()
@@ -82,8 +84,8 @@ def cli(*args):
 config = cli("--config")["mcpServers"]["oreofx"]
 assert Path(config["command"]).samefile(exe)
 assert cli("--tools") == json.loads((root / "MCP/tools.json").read_text("utf-8"))
-assert len(cli("--tools")) == 164
-assert len(cli("--tools", "--read-only")) == 66
+assert len(cli("--tools")) == 168
+assert len(cli("--tools", "--read-only")) == 69
 for relative in ["Skills/oreofx-studio", "examples/Ten", "examples/scripts", "examples/Studio3", "examples/Workbench", "MCP/examples"]:
     for item in Path(relative).rglob("*"):
         if item.is_file():
@@ -117,7 +119,7 @@ finally:
     manifest.write_bytes(original)
 print("Game-scale project, local player, capture plan and stale file detection PASS", flush=True)
 ten = cli("--batch", "MCP/examples/ten.json")
-assert ten[3]["ai_interface"] == "5.0" and ten[3]["version"] == "10.0.1"
+assert ten[3]["ai_interface"] == "5.1" and ten[3]["version"] == "10.1.0"
 assert len(ten[3]["weapon_families"]) == len(ten[3]["system_examples"]) == 9
 for entry in ten[3]["system_examples"]:
     scene = root / "Examples/Ten/Scenes" / (entry["example"] + ".json")
@@ -126,6 +128,25 @@ for entry in ten[3]["system_examples"]:
 assert ten[-4]["valid"] and ten[-1]["valid"]
 assert ten[-2]["state"] == "completed" and not ten[-2]["result"]["empty_components"]
 shots = root / "MCP/examples"
+forge = cli("--batch", "MCP/examples/battlefx.json")
+assert forge[3]["ai_interface"] == "5.1" and "battlefx_bake" in forge[3]["features"]
+assert forge[5]["source"] == "project"
+assert forge[6]["state"] == "completed" and forge[6]["verified"]
+assert forge[7]["verified"] and forge[7]["sources_checked"] == 96
+assert not forge[7]["render_audit"]["degraded"]
+assert forge[8]["visible"] and Image.open(shots / "Battlefield.png").getbbox()
+home = shots / "Battlefield"
+for level in ["low", "medium", "high"]:
+    index = home / level / "BattleFX.json"
+    spec = json.loads(index.read_bytes())
+    assert spec["bindings"] == [{"event": "start", "effect": "Volcanic", "cell": [48,48], "delay": 12}]
+    assert all("detail" not in m for m in spec["materials"].values())
+    assert (index.parent / "Plugins/BakedFX/game.json").is_file()
+home.rename(shots / "Moved")
+check = cli("--root", str(shots), "--call", "battlefx_check",
+            '{"path":"Moved","verify_sources":true}', "--read-only")
+assert check["verified"] and check["sources_checked"] == 96
+print("Offline BattleFX bake, three standalone mods, decoded preview and portable sources PASS", flush=True)
 assert Image.open(shots / "TwinArdent.png").n_frames == 42
 assert Image.open(shots / "TwinEight.png").size == (768, 384)
 parts = json.loads((shots / "TwinParts/manifest.json").read_bytes())["components"]

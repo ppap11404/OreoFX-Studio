@@ -19,6 +19,7 @@ const STOPPING: u64 = u64::MAX - 1;
 pub enum Render {
     Image(Format),
     Sprite(crate::control::shp::Settings),
+    BattleFx,
 }
 pub enum Job {
     Stop,
@@ -336,7 +337,9 @@ impl Worker {
                             };
                             let observation=output::audit::Observe::begin();
                             let result = guarded(|| match render {
-                                Render::Image(fmt) => output::render(gpu, &p, &path, fmt, tick),
+                                Render::BattleFx => crate::control::battlefx::editor_bake(gpu,&p,&path,&tick),
+                                Render::Image(fmt) => output::render(gpu, &p, &path, fmt, tick)
+                                    .map(|clip|(clip,observation.report().message())),
                                 Render::Sprite(settings) => crate::control::shp::render(
                                     gpu,
                                     &p,
@@ -345,12 +348,12 @@ impl Worker {
                                     settings.half,
                                     settings.diffusion as f32,
                                     tick,
-                                ),
+                                ).map(|clip|(clip,observation.report().message())),
                             });
                             if result.is_err() && !cancel.load(Relaxed) {
                                 drop(engine.take());
                             }
-                            send(Reply::Done(result.map(|clip|(clip,observation.report().message()))));
+                            send(Reply::Done(result));
                         }
                     }
                 }
