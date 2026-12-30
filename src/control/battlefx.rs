@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 mod atlas;
 mod bundle;
+mod detail;
 mod pixels;
 mod preview;
 mod source;
@@ -24,13 +25,13 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
         "battlefx_plan",
         true,
         "Preflight the current project, another workspace project, or up to eight synchronized directories of numbered transparent PNGs. No render, shader execution or write. Report input frame ranges, anchors, trigger, ticks and output caps before battlefx_bake.",
-        "project:s layers:objects motion:s effect:s binding:obj first:i last:i fps:n impact:i ticks_per_second:n radius:n anchor:numbers scale:n tiers:strings budgets:obj keep:indices",
+        "project:s layers:objects motion:s effect:s binding:obj first:i last:i fps:n impact:i ticks_per_second:n radius:n anchor:numbers scale:n tiers:strings budgets:obj keep:indices detail:obj",
     ),
     (
         "battlefx_bake",
         false,
         "Bake new Forge BattleFX projects. Render the active view at project quality, load project JSON, or use layers of RGBA PNGs. Motion adaptive, impact protected, cropped without moving anchors. Independent high, medium and low projects. Poll render_status, then battlefx_check and battlefx_frame. No game launch or override of existing files.",
-        "path:s! project:s layers:objects motion:s effect:s binding:obj first:i last:i fps:n impact:i ticks_per_second:n radius:n anchor:numbers scale:n tiers:strings budgets:obj keep:indices",
+        "path:s! project:s layers:objects motion:s effect:s binding:obj first:i last:i fps:n impact:i ticks_per_second:n radius:n anchor:numbers scale:n tiers:strings budgets:obj keep:indices detail:obj",
     ),
     (
         "battlefx_check",
@@ -41,8 +42,8 @@ pub(super) const TOOLS: &[(&str, bool, &str, &str)] = &[
     (
         "battlefx_frame",
         true,
-        "Inspect an assembled transparent frame from a baked tier using the source frame number (fractional allowed), timing curve and anchor. This is an atlas preview, not a game capture. width 64..1024 limits the longer edge.",
-        "path:s! tier:s frame:n! width:i",
+        "Inspect an assembled transparent frame from a baked tier using the source frame number (fractional allowed), timing curve and anchor. Uses detail if present. Pass detail=false for a base fallback comparison. This is an atlas preview, not a game capture. width 64..1024 limits the longer edge.",
+        "path:s! tier:s frame:n! width:i detail:b",
     ),
 ];
 
@@ -94,6 +95,17 @@ pub(super) fn describe(input: &mut Value) {
     }});
     p["budgets"] = json!({"type":"object","additionalProperties":false,"required":[],
         "properties":{"high":limits,"medium":limits,"low":limits}});
+    p["detail"] = json!({"type":"object","additionalProperties":false,"required":[],
+    "description":"Opt in to optional streamed detail pages for high only. Requires a Forge with material.detail support. Default omitted for older targets.",
+    "properties":{
+        "layers":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8,
+            "description":"Explicit main layer IDs. One or two recommended. May be omitted with a single input."},
+            "mode":{"type":"string","enum":["adaptive","all_frames"],
+                "description":"adaptive leaves the base unchanged. all_frames uses base stride rate from first visible through one trailing blank, preserving every offline frame in detail."},
+        "rate":{"type":"integer","minimum":1,"maximum":4,"description":"HD intervals per base interval. 2 by default."},
+        "edge":{"type":"integer","minimum":8,"maximum":2048,"description":"Maximum HD tile edge, 1024 by default. No upscaling."},
+        "pixels":{"type":"integer","minimum":4096,"maximum":detail::MAX_PIXELS,"description":"Total additional page canvases. Default 96 Mi pixels."}
+    }});
 }
 const EVENTS: [&str; 16] = [
     "start",
@@ -190,6 +202,7 @@ struct Request {
     tiers: Option<Vec<String>>,
     budgets: BTreeMap<String, BudgetInput>,
     keep: Vec<u32>,
+    detail: Option<detail::Options>,
 }
 fn identifier(s: &str) -> bool {
     (1..=64).contains(&s.len())
@@ -245,6 +258,7 @@ struct Plan {
     binding: Value,
     warnings: Vec<String>,
     motion: Value,
+    detail: Option<detail::Spec>,
 }
 impl Plan {
     fn summary(&self) -> Value {
@@ -260,7 +274,7 @@ impl Plan {
             .collect();
         json!({"schema":SCHEMA,"format":"oreo.fx/1","source":if self.project.is_some(){"project"}else{"png"},
             "layers":layers,"clock":self.clock,"radius":self.radius,"effect":self.effect,"binding":self.binding,
-            "tiers":self.tiers.iter().cloned().collect::<BTreeMap<_,_>>(),"warnings":self.warnings,
+            "tiers":self.tiers.iter().cloned().collect::<BTreeMap<_,_>>(),"warnings":self.warnings,"detail":self.detail,
             "decoded_input_pixels":self.layers.iter().map(|l|l.len as u64*l.size[0] as u64*l.size[1] as u64).sum::<u64>(),
             "impact_tick":self.clock.impact.filter(|i| (self.clock.first..=self.clock.last).contains(i)).map(|i| self.clock.position(i)*self.clock.duration as f64),
             "limits":{"pages":MAX_PAGES,"track_keys":32,"texture_bytes":MAX_PAGE_BYTES,"texture_edge":4096,"total_pixels":MAX_PIXELS},

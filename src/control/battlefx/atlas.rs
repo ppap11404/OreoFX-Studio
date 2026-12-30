@@ -174,6 +174,8 @@ pub(super) struct Page {
     pub texture: String,
     pub material: String,
     pub end: u32, // exclusive, or the shared boundary sample of the next page
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<detail::Atlas>,
 }
 impl Page {
     pub fn dimensions(&self, tile: [u32; 2]) -> [u32; 2] {
@@ -224,7 +226,7 @@ impl Layout {
     }
 }
 
-fn tile_for(area: [u32; 2], edge: u32) -> [u32; 2] {
+pub(super) fn tile_for(area: [u32; 2], edge: u32) -> [u32; 2] {
     let m = area[0].max(area[1]);
     area.map(|x| ((x * edge + m / 2) / m).max(1))
 }
@@ -298,6 +300,7 @@ fn layout(
                 grid: grid((1 + r - l) as u32, tile).unwrap(),
                 texture: format!("{material}.png"),
                 material,
+                detail: None,
                 end: if r + 1 == n { ids[r] + 1 } else { ids[r] },
             }
         })
@@ -361,15 +364,28 @@ fn quotas(plan: &Plan, stats: &[Analysis], counts: &[usize], budget: Budget) -> 
     Ok(out)
 }
 
-pub(super) fn arrange(plan: &Plan, stats: &[Analysis], b: Budget) -> Res<Vec<Layout>> {
+pub(super) fn arrange(
+    plan: &Plan,
+    stats: &[Analysis],
+    b: Budget,
+    detail: Option<&detail::Spec>,
+) -> Res<Vec<Layout>> {
     let mut required = Vec::new();
     let mut targets = Vec::new();
     for (layer, s) in plan.layers.iter().zip(stats) {
-        let set = mandatory(layer, s, &plan.clock, b);
+        let uniform = detail.filter(|d| d.all_frames(&layer.name));
+        let set = match uniform {
+            Some(d) => d.fixed_samples(layer, s, &plan.clock),
+            None => mandatory(layer, s, &plan.clock, b),
+        };
         if set.len() > 512 {
             return Err("At most 512 distinct required frames per layer".into());
         }
-        targets.push(b.frames.min(layer.len).max(set.len()));
+        targets.push(if uniform.is_some() {
+            set.len()
+        } else {
+            b.frames.min(layer.len).max(set.len())
+        });
         required.push(set);
     }
     let mut pages: Vec<_> = required.iter().map(|s| min_pages(s.len())).collect();

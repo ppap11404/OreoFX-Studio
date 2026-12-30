@@ -21,6 +21,8 @@ pub(super) struct FileInfo {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(super) struct Tier {
     pub budget: Budget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<detail::Spec>,
     pub pixels: u32,
     pub layers: Vec<Layout>,
     pub files: BTreeMap<String, FileInfo>,
@@ -49,10 +51,38 @@ impl Tier {
             "pages":l.pages.len(),"pixels":l.pixels(),"offset":l.offset()})
             })
             .collect();
-        json!({"layers":clips,"pixels":self.pixels,"rgba_bytes":self.pixels*4,
+        let mut result = json!({"layers":clips,"pixels":self.pixels,"rgba_bytes":self.pixels*4,
             "encoded_bytes":self.files.values().map(|f|f.bytes).sum::<u64>(),
             "pages":self.layers.iter().map(|l|l.pages.len()).sum::<usize>(),
-            "spare_pixels":self.budget.pixels-self.pixels})
+            "spare_pixels":self.budget.pixels-self.pixels});
+        if let Some(spec) = &self.detail {
+            let (pages, pixels) = detail::totals(self);
+            let tiles = self
+                .layers
+                .iter()
+                .filter_map(|l| {
+                    let d = l.pages[0].detail.as_ref()?;
+                    let unique = l
+                        .pages
+                        .iter()
+                        .filter_map(|p| p.detail.as_ref())
+                        .flat_map(|a| a.ids.iter().copied())
+                        .collect::<BTreeSet<_>>();
+                    Some(json!({"layer":l.name,"tile":d.tile,
+                        "source_frames":unique.len(),"source_range":[unique.first(),unique.last()],
+                "samples":1+(l.selected.len()-1)*d.rate as usize}))
+                })
+                .collect::<Vec<_>>();
+            let png_bytes = self
+                .files
+                .iter()
+                .filter(|(k, _)| k.ends_with(".png"))
+                .map(|(_, f)| f.bytes)
+                .sum::<u64>();
+            result["detail"] = json!({"budget":spec,"pages":pages,"pixels":pixels,"tiles":tiles,
+                "all_png_bytes":png_bytes,"spare_png_bytes":(120u64<<20)-png_bytes});
+        }
+        result
     }
 }
 
@@ -63,6 +93,9 @@ pub(super) fn spec(report: &Report, tier: &Tier) -> Value {
     for (order, l) in tier.layers.iter().enumerate() {
         for p in &l.pages {
             materials[&p.material] = json!({"shader":SHADER,"stage":l.stage,"pass":l.pass,"texture":p.texture,"frames":p.ids.len(),"atlas":p.grid});
+            if let Some(d) = &p.detail {
+                materials[&p.material]["detail"] = d.material();
+            }
             let start = clock.position(p.ids[0]);
             // The runtime tests (tick-start)/span < 1 in f32. Derive the
             // duration from those exact f32 endpoints, so the shared frame
@@ -90,6 +123,9 @@ pub(super) fn texts(report: &Report, tier: &Tier) -> Res<BTreeMap<String, Vec<u8
     for l in &tier.layers {
         for p in &l.pages {
             list.push(&p.texture);
+            if let Some(d) = &p.detail {
+                list.extend(d.textures.iter().map(String::as_str));
+            }
         }
     }
     out.insert(
@@ -105,7 +141,12 @@ pub(super) fn texts(report: &Report, tier: &Tier) -> Res<BTreeMap<String, Vec<u8
     Ok(out)
 }
 
-fn write(dir: &Path, name: &str, bytes: &[u8], files: &mut BTreeMap<String, FileInfo>) -> Res<()> {
+pub(super) fn write(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    files: &mut BTreeMap<String, FileInfo>,
+) -> Res<()> {
     let n = storage::write_file(&dir.join(name), |f| f.write_all(bytes).map_err(err))?;
     files.insert(
         name.into(),
@@ -333,15 +374,17 @@ pub(super) fn generate(run: &Run<'_>, dir: PathBuf, mut plan: Plan, recipe: Valu
         fs::create_dir(&root).map_err(err)?;
         fs::create_dir(root.join("Plugins")).map_err(err)?;
         fs::create_dir(root.join(PLUGIN)).map_err(err)?;
-        let layers = atlas::arrange(&plan, &scans, *b)?;
+        let detail = plan.detail.as_ref().filter(|_| name == "high");
+        let layers = atlas::arrange(&plan, &scans, *b, detail)?;
         for (l, input) in layers.iter().zip(&plan.layers) {
-            if l.selected.len() > b.frames {
+            let fixed = detail.is_some_and(|d| d.all_frames(&l.name));
+            if !fixed && l.selected.len() > b.frames {
                 report.warnings.push(format!(
                     "{name}/{}: required samples exceed frame target.",
                     l.name
                 ));
             }
-            if l.selected.len() < b.frames.min(input.len) {
+            if !fixed && l.selected.len() < b.frames.min(input.len) {
                 report.warnings.push(format!(
                     "{name}/{}: page limit reduced sample count.",
                     l.name
@@ -357,6 +400,11 @@ pub(super) fn generate(run: &Run<'_>, dir: PathBuf, mut plan: Plan, recipe: Valu
         let pixels = layers.iter().map(Layout::pixels).sum();
         let mut tier = Tier {
             budget: *b,
+            detail: if name == "high" {
+                plan.detail.clone()
+            } else {
+                None
+            },
             layers,
             pixels,
             files: BTreeMap::new(),
@@ -368,12 +416,34 @@ pub(super) fn generate(run: &Run<'_>, dir: PathBuf, mut plan: Plan, recipe: Valu
             .map(|p| p.ids.len())
             .sum();
         let mut frame = 0;
+        let base = if tier.detail.is_some() { 0.35 } else { 1.0 };
+        let fraction = |v: f64| middle + (0.96 - middle) * (i as f64 + v) / plan.tiers.len() as f64;
         save_pages(h, &root, &plan, &scans, &mut tier, || {
-            let x = (i as f64 + frame as f64 / total as f64) / plan.tiers.len() as f64;
-            run.progress(name, frame, total, middle + (0.96 - middle) * x)?;
+            run.progress(
+                name,
+                frame,
+                total,
+                fraction(base * frame as f64 / total as f64),
+            )?;
             frame += 1;
             Ok(())
         })?;
+        detail::append(
+            run,
+            &plan,
+            &scans,
+            &mut tier,
+            &root,
+            &mut report.warnings,
+            |v| {
+                run.progress(
+                    "detail",
+                    (v * 1000.) as usize,
+                    1000,
+                    fraction(base + (1. - base) * v),
+                )
+            },
+        )?;
         for (file, data) in texts(&report, &tier)? {
             write(&root, &file, &data, &mut tier.files)?;
         }

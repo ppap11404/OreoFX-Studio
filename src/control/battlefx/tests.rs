@@ -258,7 +258,7 @@ fn sampled_motion_keeps_busy_interval_and_budget() {
         edge: 512,
         impact_frames: 0,
     };
-    let quads = atlas::arrange(&p, &[s], budget).unwrap();
+    let quads = atlas::arrange(&p, &[s], budget, None).unwrap();
     let ids = &quads[0].selected;
     assert_eq!(ids.len(), 24);
     assert!(ids.iter().filter(|i| (60..100).contains(*i)).count() > 9);
@@ -311,4 +311,194 @@ fn adjacent_pages_have_one_active_layer_per_normalized_f32_boundary() {
             .count();
         assert_eq!(visible, 1, "At normalized time {tick}");
     }
+}
+
+#[test]
+fn detail_uses_real_extra_samples_without_changing_base_or_moving_anchor() {
+    let tmp = Temp::new();
+    let dir = tmp.dir.join("Cloud");
+    fs::create_dir(&dir).unwrap();
+    for id in 0..72 {
+        let img = RgbaImage::from_fn(512, 512, |x, y| {
+            if (2..510).contains(&x) && (2..510).contains(&y) {
+                Rgba([id as u8, 254, 24, 141])
+            } else {
+                Rgba([0; 4])
+            }
+        });
+        img.save(dir.join(format!("C_{id:04}.png"))).unwrap();
+    }
+    let mut options = json!({"layers":[{"directory":"Cloud","name":"Cloud","anchor":[238.5,440.25]}],
+        "tiers":["high","low"],"budgets":{"high":{"frames":44,"edge":128}}});
+    let plain = source::plan(&tmp.h, read(&options).unwrap(), &Project::default()).unwrap();
+    bundle::bake(&tmp.h, tmp.h.0.root.join("Plain"), plain, options.clone()).unwrap();
+    options["detail"] = json!({"layers":["Cloud"],"rate":3,"edge":512});
+    tmp.run(options).unwrap();
+    let root = tmp.dir.join("Output");
+    let mut r: bundle::Report = storage::load(&root.join("Bake.json"), 8 << 20).unwrap();
+    let base: bundle::Report = storage::load(&tmp.dir.join("Plain/Bake.json"), 8 << 20).unwrap();
+    for key in ["low", "high"] {
+        let l = &r.tiers[key].layers[0];
+        assert_eq!(l.selected, base.tiers[key].layers[0].selected);
+        for p in &l.pages {
+            assert_eq!(
+                r.tiers[key].files[&p.texture].sha256,
+                base.tiers[key].files[&p.texture].sha256
+            );
+            if key == "low" {
+                assert!(p.detail.is_none());
+                continue;
+            }
+            let a = p.detail.as_ref().unwrap();
+            assert_eq!(a.tile, [512; 2]);
+            assert_eq!(a.ids.len(), (p.ids.len() - 1) * 3 + 1);
+            assert_eq!(a.ids.iter().step_by(3).copied().collect::<Vec<_>>(), p.ids);
+            assert!(a.textures.len() >= 2);
+            assert_eq!(a.textures.len(), (a.ids.len() - 1).div_ceil(a.slots() - 1));
+            assert_eq!(
+                a.id(a.textures.len() - 1, a.slots() - 1),
+                *p.ids.last().unwrap()
+            );
+            for i in 1..a.textures.len() {
+                assert_eq!(a.id(i - 1, a.slots() - 1), a.id(i, 0))
+            }
+            let last = a.locate((p.ids.len() - 1) as f64);
+            assert_eq!(last.1, last.2);
+            assert!(last.1 < a.slots());
+        }
+    }
+    let high = &r.tiers["high"];
+    let sequence = &high.layers[0].selected;
+    let pair = sequence.windows(2).find(|w| w[1] > w[0] + 1).unwrap();
+    let f = pair[0] as f64 + (pair[1] - pair[0]) as f64 / 2.;
+    let preview = |detail: bool| {
+        tmp.h
+            .call(
+                "battlefx_frame",
+                &json!({"path":"Output","frame":f,"detail":detail}),
+            )
+            .unwrap()
+            .0
+    };
+    let (a, b) = (preview(true), preview(false));
+    assert_eq!(a["anchor"], b["anchor"]);
+    assert_eq!(a["samples"][0]["detail"], true);
+    assert_ne!(a["samples"][0]["source"], b["samples"][0]["source"]);
+    assert_eq!(b["samples"][0]["source"], json!(pair));
+    assert_eq!(
+        tmp.h
+            .call(
+                "battlefx_check",
+                &json!({"path":"Output","verify_sources":true})
+            )
+            .unwrap()
+            .0["sources_checked"],
+        72
+    );
+    // Recompute the hash, so validation must detect a broken seam in the
+    // actual decoded pixels rather than a changed receipt.
+    let path = high.layers[0].pages[0].detail.as_ref().unwrap().textures[1].clone();
+    let file = root.join("high").join(&path);
+    let mut img = image::open(&file).unwrap().into_rgba8();
+    img.put_pixel(0, 0, Rgba([100; 4]));
+    let bytes = pixels::encode(&img).unwrap();
+    fs::write(file, &bytes).unwrap();
+    let info = r
+        .tiers
+        .get_mut("high")
+        .unwrap()
+        .files
+        .get_mut(&path)
+        .unwrap();
+    info.sha256 = source::hash_bytes(&bytes);
+    info.bytes = bytes.len() as u64;
+    let mismatch = preview::verify(&root.canonicalize().unwrap(), &r, None, || true).unwrap_err();
+    assert!(mismatch.contains("seam"), "{mismatch}");
+}
+
+#[test]
+fn full_sample_stream_trims_outer_darkness_but_keeps_fade_frame_and_all_source_ids() {
+    let tmp = Temp::new();
+    tmp.sequence("Pillar", 37, 323, [32, 24]);
+    let blank = RgbaImage::new(32, 24);
+    for id in (37..42).chain(340..360) {
+        blank
+            .save(tmp.dir.join(format!("Pillar/Map_{id:04}.png")))
+            .unwrap();
+    }
+    tmp.run(json!({"layers":[{"directory":"Pillar","name":"Column"}],
+        "first":0,"last":359,"impact":42,
+        "detail":{"mode":"all_frames","layers":["Column"],"rate":3}}))
+        .unwrap();
+    let root = tmp.dir.join("Output");
+    let r: bundle::Report = storage::load(&root.join("Bake.json"), 8 << 20).unwrap();
+    let high = &r.tiers["high"];
+    let l = &high.layers[0];
+    assert_eq!(r.clock.first, 0);
+    assert_eq!(r.clock.last, 359);
+    assert_eq!(
+        l.selected,
+        (42..=339).step_by(3).chain([340]).collect::<Vec<_>>()
+    );
+    let ids = l
+        .pages
+        .iter()
+        .flat_map(|p| p.detail.as_ref().unwrap().ids.iter().copied())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(ids, (42..=340).collect());
+    assert_eq!(high.summary()["detail"]["tiles"][0]["source_frames"], 299);
+    assert!(r.tiers["medium"].detail.is_none());
+    for (frame, visible) in [
+        (41, false),
+        (42, true),
+        (339, true),
+        (340, false),
+        (354, false),
+    ] {
+        let result = tmp
+            .h
+            .call(
+                "battlefx_frame",
+                &json!({"path":"Output","frame":frame,"width":64}),
+            )
+            .unwrap()
+            .0;
+        assert_eq!(result["visible"], visible);
+    }
+}
+
+#[test]
+fn invalid_detail_fails_at_plan_or_before_writing_marker() {
+    let tmp = Temp::new();
+    tmp.sequence("A", 0, 9, [24, 22]);
+    tmp.sequence("B", 0, 2, [24, 22]);
+    let one = json!({"layers":[{"directory":"A","name":"A"}]});
+    for detail in [
+        json!({"layers":["A","A"]}),
+        json!({"layers":["B"]}),
+        json!({"rate":5}),
+        json!({"edge":4096}),
+        json!({"rate":0}),
+        json!({"pixels":100663297}),
+        json!({"unsupported":true}),
+    ] {
+        let mut req = one.clone();
+        req["detail"] = detail;
+        assert!(tmp.h.call("battlefx_plan", &req).is_err());
+    }
+    let mut two = one.clone();
+    two["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"directory":"B","name":"B"}));
+    two["detail"] = json!({});
+    assert!(tmp.h.call("battlefx_plan", &two).is_err());
+    two["detail"]["layers"] = json!(["A", "B"]);
+    assert!(tmp.h.call("battlefx_plan", &two).is_ok());
+    two["tiers"] = json!(["low"]);
+    assert!(tmp.h.call("battlefx_plan", &two).is_err());
+    let mut req = one;
+    req["detail"] = json!({"edge":8});
+    assert!(tmp.run(req).is_err());
+    assert!(!tmp.dir.join("Output/Bake.json").exists());
 }

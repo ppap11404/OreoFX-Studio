@@ -261,7 +261,8 @@ fn info(a: &Value) -> Res<Response> {
     }
     reply(
         json!({"product":"Oreo Workbench","version":env!("CARGO_PKG_VERSION"),"ai_interface":"5.1",
-        "battlefx":{"schema":"oreo.fx/1","workflow":["battlefx_plan","battlefx_bake","render_status","battlefx_check","battlefx_frame"],"input":["project","numbered_rgba_png"],"tiers":["high","medium","low"]},
+        "battlefx":{"schema":"oreo.fx/1","workflow":["battlefx_plan","battlefx_bake","render_status","battlefx_check","battlefx_frame"],"input":["project","numbered_rgba_png"],"tiers":["high","medium","low"],
+            "detail":{"optional":true,"tier":"high","modes":["adaptive","all_frames"],"max_rate":4,"requires":"Forge material.detail"}},
         "features":["editable_reference_fit","continuous_search","client_visual_review","local_revision","gas_512","liquid","events","game_bridge","checkpoint_delivery","motion_desk","glb_viewer","oreo_mask","model_sockets","game_motion","production_fit","light_probes","flip_apic","stage_mounts","programmable_simulation","particle_events","gpu_particles","field_channels","materials","fracture","scene_objects","weapon_pipeline","battlefx_bake"],
         "families":["splash","underwater","jet","explosion","smoke","vapor","muzzle","electric","chrono"],
         "weapon_families":super::v10::TEMPLATES,

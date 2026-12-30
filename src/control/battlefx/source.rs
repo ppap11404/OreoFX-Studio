@@ -405,6 +405,10 @@ pub(super) fn plan(h: &Host, mut req: Request, active: &Project) -> Res<Plan> {
     if !req.budgets.is_empty() {
         return Err("Unused budget. Include its tier in tiers.".into());
     }
+    let detail = req
+        .detail
+        .map(|o| o.resolve(&layers, &tiers, &mut warnings))
+        .transpose()?;
     let effect = req.effect.unwrap_or_else(|| "BakedFX".into());
     let binding = binding_for(
         &effect,
@@ -421,5 +425,6 @@ pub(super) fn plan(h: &Host, mut req: Request, active: &Project) -> Res<Plan> {
         binding,
         warnings,
         motion: extra,
+        detail,
     })
 }

@@ -348,7 +348,37 @@ async function battleFXTests({call,emit,root}){
   assert.deepEqual(preview.samples[0].source,[3,4]);
   await rejected(call,'battlefx_bake',{...options,path:pathName},/exists/i);
   await rejected(call,'battlefx_frame',{path:pathName,frame:10});
+  await rejected(call,'battlefx_plan',{...options,detail:{rate:5}});
+  await rejected(call,'battlefx_plan',{...options,detail:{layers:['Unknown']}});
+  const detailPlan={
+    layers:[{directory:pathName+'/Frames',name:'Impact',prefix:'FX_'}],
+    effect:'Detail', tiers:['high','medium'],detail:{layers:['Impact'],rate:2,mode:'all_frames'},
+    budgets:{high:{edge:48,frames:5,impact_frames:1}},impact:2
+  };
+  assert.deepEqual((await call('battlefx_plan',detailPlan)).detail.layers,['Impact']);
+  const hd=await emit('battlefx_bake',{...detailPlan,path:'forge-detail'});
+  assert.equal(hd.verified,true);
+  assert(hd.tiers.high.detail.pages>=1 && hd.tiers.high.detail.pixels<=96*1024*1024);
+  assert.equal(hd.tiers.high.detail.budget.mode,'all_frames');
+  assert(hd.tiers.high.detail.tiles[0].source_frames>=hd.sources[0].visible_frames);
+  assert(!hd.tiers.medium.detail);
+  for(const tier of ['high','medium']){
+    const book=readJSON(root,'forge-detail/'+tier+'/BattleFX.json');
+    const first=Object.values(book.materials)[0];
+    if(tier==='high'){
+      assert.equal(first.detail.rate,2);
+      assert(first.detail.pages.length>0);
+    }else assert(!first.detail);
+  }
+  const args={path:'forge-detail',tier:'high',frame:3.5,width:160};
+  const enhanced=await call('battlefx_frame',args,false,'forge-detail');
+  const base=await call('battlefx_frame',{...args,detail:false},false,'forge-fallback');
+  assert.equal(enhanced.samples[0].detail,true);
+  assert(!base.samples[0].detail);
+  assert.deepEqual(enhanced.anchor,base.anchor);
+  assert.equal((await call('battlefx_check',{path:'forge-detail',verify_sources:true})).sources_checked,8);
   assert.deepEqual(await inspect(call),before);
+  console.log('BattleFX native bake, RGBA reimport, detail pages and fallback PASS');
 }
 
 async function materialTests({call,root}){

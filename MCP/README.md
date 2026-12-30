@@ -1,5 +1,7 @@
 # Oreo 素材工作台 10.1 · AI 接入
 
+[全帧高清示例](examples/battlefx-hd.json) 为支持材质 `detail` 的工坊生成可流式读取的增强页，并回读同一帧的高清和基础两种画质。确认目标支持后再启用该选项。
+
 **输出到游戏工坊**　[BattleFX 样例](examples/battlefx.json) 从内置体积工程完成三档烘焙、文件校验和第 24 帧回读。在空工作区运行 `OreoFX-MCP.exe --root . --batch <脚本路径>`。外部 RGBA 序列、同轴分层和触发绑定见[工作流](../docs/BATTLEFX.md)。
 
 **直接创作武器特效**　见 [ten.json](examples/ten.json) 和 [v10 操作说明](../docs/TEN.md)。批处理从内置双炮 GLB 开始，试算一次修改，检查发射点、粒子状态和光照，生成分组动画，回读合成成片。粒子逻辑用 `simulation_graph_set`，图像后期用 `graph_set`。已有系统优先用 `simulation_patch` 和 `material_set`，保持贴图和碎片数据。

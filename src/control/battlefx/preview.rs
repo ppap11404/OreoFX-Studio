@@ -94,7 +94,7 @@ fn valid_layout(c: &Clock, radius: f64, l: &Layout) -> Res<u32> {
     }
     Ok(px)
 }
-fn validate_tier(r: &Report, tier: &Tier) -> Res<()> {
+fn validate_tier(r: &Report, name: &str, tier: &Tier) -> Res<()> {
     tier.budget.validate()?;
     if tier.layers.is_empty()
         || tier.layers.len() > 8
@@ -114,7 +114,7 @@ fn validate_tier(r: &Report, tier: &Tier) -> Res<()> {
     if pixels != u64::from(tier.pixels) || tier.pixels > tier.budget.pixels {
         return Err("Atlas pixel budget mismatch".into());
     }
-    Ok(())
+    detail::validate(name == "high", tier, r)
 }
 fn checked(dir: &Path, name: &str, f: &FileInfo, limit: u64) -> Res<Vec<u8>> {
     let file = storage::child(dir, name)?;
@@ -128,10 +128,13 @@ fn checked(dir: &Path, name: &str, f: &FileInfo, limit: u64) -> Res<Vec<u8>> {
     Ok(data)
 }
 fn atlas(dir: &Path, t: &Tier, l: &Layout, p: &Page) -> Res<RgbaImage> {
-    let entry = t.files.get(&p.texture).ok_or("Missing atlas file")?;
+    load_sheet(dir, t, &p.texture, p.dimensions(l.tile))
+}
+fn load_sheet(dir: &Path, t: &Tier, texture: &str, dimensions: [u32; 2]) -> Res<RgbaImage> {
+    let entry = t.files.get(texture).ok_or("Missing atlas file")?;
     source::decode(
-        &checked(dir, &p.texture, entry, MAX_PAGE_BYTES as u64)?,
-        p.dimensions(l.tile),
+        &checked(dir, texture, entry, MAX_PAGE_BYTES as u64)?,
+        dimensions,
     )
 }
 fn project_dir(dir: &Path, key: &str) -> Res<PathBuf> {
@@ -236,9 +239,13 @@ pub(super) fn verify(
             continue;
         }
         let subdir = project_dir(dir, name)?;
-        validate_tier(r, t)?;
+        validate_tier(r, name, t)?;
         let expected = bundle::texts(r, t)?;
-        if t.files.len() != t.layers.iter().map(|l| l.pages.len()).sum::<usize>() + expected.len() {
+        if t.files.len()
+            != t.layers.iter().map(|l| l.pages.len()).sum::<usize>()
+                + expected.len()
+                + detail::totals(t).0
+        {
             return Err("Unexpected number of files".into());
         }
         for (file, bytes) in expected {
@@ -259,6 +266,7 @@ pub(super) fn verify(
         }
         for l in &t.layers {
             let mut prev: Option<RgbaImage> = None;
+            let mut last_hd: Option<(u32, RgbaImage)> = None;
             let mut visible = false;
             for p in &l.pages {
                 if !active() {
@@ -272,6 +280,27 @@ pub(super) fn verify(
                     return Err(format!("Seam between {} atlas pages", l.name));
                 }
                 prev = Some(tile(&sheet, p, l, p.ids.len() - 1));
+                if let Some(d) = &p.detail {
+                    for (i, texture) in d.textures.iter().enumerate() {
+                        if !active() {
+                            return Err("Cancelled".into());
+                        }
+                        let hd = load_sheet(&subdir, t, texture, d.dimensions())?;
+                        for slot in 0..d.slots() {
+                            let id = d.id(i, slot);
+                            let pixels = cell(&hd, d.grid, d.tile, slot);
+                            if let Some((old_id, old)) = last_hd.as_ref() {
+                                if (slot == 0 && *old_id != id) || (*old_id == id && *old != pixels)
+                                {
+                                    return Err(format!(
+                                        "Broken detail seam or repeated source at {texture}:{slot}"
+                                    ));
+                                }
+                            }
+                            last_hd = Some((id, pixels));
+                        }
+                    }
+                }
             }
             if !visible {
                 return Err("Invisible output layer".into());
@@ -281,11 +310,13 @@ pub(super) fn verify(
     Ok(())
 }
 fn tile(img: &RgbaImage, p: &Page, l: &Layout, idx: usize) -> RgbaImage {
-    let [w, h] = l.tile;
+    cell(img, p.grid, l.tile, idx)
+}
+fn cell(img: &RgbaImage, grid: [u32; 2], [w, h]: [u32; 2], idx: usize) -> RgbaImage {
     image::imageops::crop_imm(
         img,
-        idx as u32 % p.grid[0] * w,
-        idx as u32 / p.grid[0] * h,
+        idx as u32 % grid[0] * w,
+        idx as u32 / grid[0] * h,
         w,
         h,
     )
@@ -308,7 +339,7 @@ fn sample(img: &RgbaImage, u: f64, v: f64) -> [f64; 4] {
     }
     out
 }
-fn sprite(h: &Host, root: &Path, t: &Tier, frame: f64, edge: u32) -> Res<Response> {
+fn sprite(h: &Host, root: &Path, t: &Tier, frame: f64, edge: u32, detail: bool) -> Res<Response> {
     let mut lo = [0f64; 2];
     let mut hi = [0f64; 2];
     for l in &t.layers {
@@ -345,7 +376,6 @@ fn sprite(h: &Host, root: &Path, t: &Tier, frame: f64, edge: u32) -> Res<Respons
         else {
             continue;
         };
-        let sheet = atlas(root, t, l, page)?;
         let i = page.ids.partition_point(|&id| id as f64 <= frame) - 1;
         let j = (i + 1).min(page.ids.len() - 1);
         let f = if i == j {
@@ -353,9 +383,21 @@ fn sprite(h: &Host, root: &Path, t: &Tier, frame: f64, edge: u32) -> Res<Respons
         } else {
             (frame - page.ids[i] as f64) / (page.ids[j] - page.ids[i]) as f64
         };
-        let a = tile(&sheet, page, l, i);
-        let b = tile(&sheet, page, l, j);
-        samples.push(json!({"layer":l.name,"source":[page.ids[i],page.ids[j]],"mix":f,"texture":page.texture}));
+        let (a, b, f) = if let Some(d) = page.detail.as_ref().filter(|_| detail) {
+            let (index, lo, hi, mix) = d.locate(i as f64 + f);
+            let texture = &d.textures[index];
+            let sheet = load_sheet(root, t, texture, d.dimensions())?;
+            samples.push(json!({"layer":l.name,"source":[d.id(index,lo),d.id(index,hi)],"mix":mix,"texture":texture,"detail":true}));
+            (
+                cell(&sheet, d.grid, d.tile, lo),
+                cell(&sheet, d.grid, d.tile, hi),
+                mix,
+            )
+        } else {
+            let sheet = atlas(root, t, l, page)?;
+            samples.push(json!({"layer":l.name,"source":[page.ids[i],page.ids[j]],"mix":f,"texture":page.texture}));
+            (tile(&sheet, page, l, i), tile(&sheet, page, l, j), f)
+        };
         for (x, y, p) in out.enumerate_pixels_mut() {
             let u = (((x as f64 + 0.5) / z + lo[0]) / l.scale + l.anchor[0] - l.crop[0] as f64)
                 / l.crop[2] as f64;
@@ -396,7 +438,7 @@ pub(super) fn inspect(h: &Host, name: &str, a: &Value) -> Res<Response> {
             .or_else(|| TIERS.into_iter().find(|t| report.tiers.contains_key(*t)))
             .ok_or("No baked tiers")?;
         let tier = report.tiers.get(key).ok_or("Tier not found")?;
-        validate_tier(&report, tier)?;
+        validate_tier(&report, key, tier)?;
         let c = &report.clock;
         let frame = a["frame"].as_f64().ok_or("Expected source frame")?;
         let width = int(a, "width", 512);
@@ -404,7 +446,14 @@ pub(super) fn inspect(h: &Host, name: &str, a: &Value) -> Res<Response> {
         {
             return Err("Source frame outside the clip or invalid width".into());
         }
-        return sprite(h, &project_dir(&dir, key)?, tier, frame, width as u32);
+        return sprite(
+            h,
+            &project_dir(&dir, key)?,
+            tier,
+            frame,
+            width as u32,
+            a["detail"] != false,
+        );
     }
     verify(&dir, &report, pick, || h.inspecting())?;
     let mut tiers = json!({});

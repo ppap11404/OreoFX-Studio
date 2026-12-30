@@ -147,6 +147,18 @@ check = cli("--root", str(shots), "--call", "battlefx_check",
             '{"path":"Moved","verify_sources":true}', "--read-only")
 assert check["verified"] and check["sources_checked"] == 96
 print("Offline BattleFX bake, three standalone mods, decoded preview and portable sources PASS", flush=True)
+stream = cli("--batch", "MCP/examples/battlefx-hd.json")
+detail = stream[7]["tiers"]["high"]["detail"]
+report = json.loads((shots / "BattlefieldHD/Bake.json").read_bytes())
+first, last = report["sources"][0]["visible_range"]
+assert detail["budget"]["mode"] == "all_frames"
+assert detail["tiles"][0]["source_frames"] == min(last+1, 95)-first+1
+assert detail["pages"] <= 96 and detail["pixels"] <= 96<<20
+assert detail["all_png_bytes"] <= 120<<20
+assert stream[8]["samples"][0]["detail"] and not stream[9]["samples"][0].get("detail")
+assert stream[8]["anchor"] == stream[9]["anchor"]
+assert (shots / "Enhanced.png").read_bytes() != (shots / "Fallback.png").read_bytes()
+print("Full source coverage, HD streaming sheets and spatially matched fallback PASS", flush=True)
 assert Image.open(shots / "TwinArdent.png").n_frames == 42
 assert Image.open(shots / "TwinEight.png").size == (768, 384)
 parts = json.loads((shots / "TwinParts/manifest.json").read_bytes())["components"]
