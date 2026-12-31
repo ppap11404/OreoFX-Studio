@@ -36,17 +36,17 @@ const request=async (params, timeout=120_000)=>{
 };
 const api={callTool:request,listTools:()=>client.listTools(undefined,{timeout:15_000})};
 async function connect(transport,readOnly=false){
-  client=new Client({name:'OreoFXTests',version:'10.0.1'});
+  client=new Client({name:'OreoFXTests',version:'10.1.0'});
   await client.connect(transport,{timeout:25_000});
   const list=await client.listTools(undefined,{timeout:15_000});
   assert.equal(list.nextCursor,undefined);
   const server=client.getServerVersion();
   assert.equal(server.name,'oreofx-studio');
-  assert.equal(server.version,'10.0.1');
+  assert.equal(server.version,'10.1.0');
   assert(client.getServerCapabilities().tools);
   const tools=list.tools;
   const names=tools.map(t=>t.name);
-  assert.equal(names.length,readOnly ? 66 : 164);
+  assert.equal(names.length,readOnly ? 69 : 168);
   assert.equal(new Set(names).size,names.length,'duplicate MCP tool name');
   for(const {name,description,inputSchema:s,annotations:a} of tools){
     assert(description?.length>10,name);
@@ -64,7 +64,7 @@ async function connect(transport,readOnly=false){
   const info=await call('session_info');
   assert.equal(info.read_only,readOnly);
   assert.equal(info.version,server.version);
-  assert.equal(info.ai_interface,'5.0');
+  assert.equal(info.ai_interface,'5.1');
   assert.equal(info.tools,tools.length);
   console.log(server,info.ai_interface,names.length,readOnly?'read-only tools':'tools');
   return names;
@@ -358,7 +358,7 @@ const {runV10}=await import('./mcp_v10.mjs');
 await runV10({call,emit,root,request,invoked,writableCatalog});
 if(!focused){
   assert.deepEqual(names.filter(k=>!invoked.has(k)),[]);
-  console.log('All 164 tools exercised, including rejection-only checks on both game launch routes');
+  console.log('All 168 tools exercised, including rejection-only checks on both game launch routes');
 }
 }finally{await client?.close()}
 const proc=spawn(exe,['--http','0','--root',root,'--project','sdk10.json','--read-only'],{stdio:['ignore','pipe','inherit'],windowsHide:true});

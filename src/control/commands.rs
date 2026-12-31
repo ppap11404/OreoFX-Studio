@@ -77,6 +77,7 @@ fn execute(h: &Host, n: &str, a: &Value, out: Option<&str>) -> Res<Value> {
                     | "effect_deliver"
                     | "effect_resume"
                     | "weapon_export"
+                    | "battlefx_bake"
             ))
     {
         while result["state"] == "running" {
@@ -170,7 +171,7 @@ pub(crate) fn run(all: &[String]) -> Res<()> {
     }
     if mode == "--help" {
         println!(
-            "Oreo Workbench 10.0.1\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
+            "Oreo Workbench 10.1.0\n--stdio | --http [port] | --config | --tools\n--call NAME [JSON] | --batch STEPS.json\n--preview PROJECT.json [--frame N] [--out image.png]\n--render PROJECT.json [--directions 8|16|32] [--sequence] [--out PATH]\n--analyze PROJECT.json | --new OUTPUT.json [--preset N]\nOptions: --root FOLDER --project FILE --read-only --draft --width N"
         );
         return Ok(());
     }

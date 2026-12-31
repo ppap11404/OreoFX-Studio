@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Workbench 10.0.1, public AI interface 5.0. Uses the official SDK client
+// Workbench 10.1.0, public AI interface 5.1. Uses the official SDK client
 // opened by mcp.mjs and an isolated workspace. Never launches a game.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,10 +11,12 @@ const readTools = [
   'scene_pass','field_info','field_probe','field_slice','simulation_graph_get','module_compile',
   'particle_inspect','particle_trace','event_trace','performance_profile','simulation_validate',
   'simulation_compare','render_passes','collision_probe','weapon_inspect',
+  'battlefx_plan','battlefx_check','battlefx_frame',
 ];
 const writeTools = [
   'scene_object','fluid_settings','field_write','field_bake','simulation_graph_set','simulation_patch',
   'behavior_save','module_load','material_set','fracture_mesh','sprite_optimize','weapon_create','weapon_export',
+  'battlefx_bake',
 ];
 const templates = ['armor','chrono','collapse','mushroom','naval','salvo','tesla','twin','weapon'];
 const close = (a,b,eps=0.0001) => assert(Number.isFinite(a) && Math.abs(a-b)<eps, a+' differs from '+b);
@@ -100,7 +102,7 @@ function checkCatalog(tools){
     assert.equal(t.annotations.readOnlyHint,readTools.includes(name),name);
     const props=t.inputSchema.properties;
     assert.equal(Object.hasOwn(props,'if_revision'),writeTools.includes(name),name);
-    if(writeTools.includes(name)&&!['behavior_save','weapon_export'].includes(name)){
+    if(writeTools.includes(name)&&!['behavior_save','weapon_export','battlefx_bake'].includes(name)){
       assert.equal(props.dry_run?.type,'boolean',name+' missing dry_run');
     }
   }
@@ -114,7 +116,7 @@ async function graphTests({call,root}){
   await call('project_create',{preset:0});
   await call('timeline_set',{size:256,frames:24,first:0,last:23});
   await call('simulation_set',{grid:128});
-  const info=await call('effect_info',{min_interface:'5.0'});
+  const info=await call('effect_info',{min_interface:'5.1'});
   for(const key of ['programmable_simulation','particle_events','gpu_particles','field_channels',
     'materials','fracture','scene_objects','weapon_pipeline'])assert(info.features.includes(key),key);
   const caps=await call('simulation_graph_get',{compact:true,vocabulary:true});
@@ -308,7 +310,75 @@ export async function runV10(ctx) {
   await sceneTests(ctx);
   await weaponTests(ctx);
   await rollbackTests(ctx);
+  await battleFXTests(ctx);
   for(const name of [...readTools,...writeTools])assert(ctx.invoked.has(name),name+' untested');
+}
+
+async function battleFXTests({call,emit,root}){
+  const before=await inspect(call);
+  const pathName='forge-sdk';
+  const options={
+    project:'sdk-particles.json',effect:'Primer',first:2,last:9,impact:4,
+    binding:{event:'start',cell:[48,48]},anchor:[100,131],
+    budgets:{low:{frames:4,impact_frames:1,edge:80}}
+  };
+  const plan=await call('battlefx_plan',options);
+  assert.equal(plan.format,'oreo.fx/1');
+  assert.deepEqual(plan.layers[0].anchor,options.anchor);
+  assert.equal(plan.layers[0].first,2);
+  assert.equal(plan.layers[0].count,8);
+  await rejected(call,'battlefx_bake',{...options,path:pathName,if_revision:'stale'},/stale/i);
+  await rejected(call,'battlefx_bake',{...options,path:'../outside'});
+  await rejected(call,'battlefx_plan',{layers:[{directory:'../outside'}]});
+  await rejected(call,'battlefx_plan',{layers:[{directory:'.',ignored:1}]});
+  assert(!fs.existsSync(path.join(root,pathName)));
+  const baked=await emit('battlefx_bake',{...options,path:pathName,if_revision:before.revision});
+  assert.equal(baked.verified,true);
+  assert.equal(baked.state,'completed');
+  for(const tier of ['low','medium','high']){
+    const book=readJSON(root,pathName+'/'+tier+'/BattleFX.json');
+    assert.equal(book.effects.Primer.duration,baked.clock.duration);
+    assert.equal(book.bindings[0].event,'start');
+    assert.equal(book.materials.B_Studio_00.shader,'Baked.fx.wgsl');
+    assert(baked.tiers[tier].pixels<=plan.tiers[tier].pixels);
+  }
+  assert.equal((await call('battlefx_check',{path:pathName,verify_sources:true})).sources_checked,8);
+  const preview=await call('battlefx_frame',{path:pathName,tier:'high',frame:3.5,width:160},false,'forge-interpolated');
+  assert.equal(preview.source,'atlas_preview');
+  assert.deepEqual(preview.samples[0].source,[3,4]);
+  await rejected(call,'battlefx_bake',{...options,path:pathName},/exists/i);
+  await rejected(call,'battlefx_frame',{path:pathName,frame:10});
+  await rejected(call,'battlefx_plan',{...options,detail:{rate:5}});
+  await rejected(call,'battlefx_plan',{...options,detail:{layers:['Unknown']}});
+  const detailPlan={
+    layers:[{directory:pathName+'/Frames',name:'Impact',prefix:'FX_'}],
+    effect:'Detail', tiers:['high','medium'],detail:{layers:['Impact'],rate:2,mode:'all_frames'},
+    budgets:{high:{edge:48,frames:5,impact_frames:1}},impact:2
+  };
+  assert.deepEqual((await call('battlefx_plan',detailPlan)).detail.layers,['Impact']);
+  const hd=await emit('battlefx_bake',{...detailPlan,path:'forge-detail'});
+  assert.equal(hd.verified,true);
+  assert(hd.tiers.high.detail.pages>=1 && hd.tiers.high.detail.pixels<=96*1024*1024);
+  assert.equal(hd.tiers.high.detail.budget.mode,'all_frames');
+  assert(hd.tiers.high.detail.tiles[0].source_frames>=hd.sources[0].visible_frames);
+  assert(!hd.tiers.medium.detail);
+  for(const tier of ['high','medium']){
+    const book=readJSON(root,'forge-detail/'+tier+'/BattleFX.json');
+    const first=Object.values(book.materials)[0];
+    if(tier==='high'){
+      assert.equal(first.detail.rate,2);
+      assert(first.detail.pages.length>0);
+    }else assert(!first.detail);
+  }
+  const args={path:'forge-detail',tier:'high',frame:3.5,width:160};
+  const enhanced=await call('battlefx_frame',args,false,'forge-detail');
+  const base=await call('battlefx_frame',{...args,detail:false},false,'forge-fallback');
+  assert.equal(enhanced.samples[0].detail,true);
+  assert(!base.samples[0].detail);
+  assert.deepEqual(enhanced.anchor,base.anchor);
+  assert.equal((await call('battlefx_check',{path:'forge-detail',verify_sources:true})).sources_checked,8);
+  assert.deepEqual(await inspect(call),before);
+  console.log('BattleFX native bake, RGBA reimport, detail pages and fallback PASS');
 }
 
 async function materialTests({call,root}){
@@ -568,7 +638,7 @@ export async function runReadOnly({call,root,names,writableCatalog,focused}){
     assert.match(await call(t.name,options,true),/read.only session/i,t.name);
     refused++;
   }
-  assert.equal(refused,98);
+  assert.equal(refused,99);
   for(const name of canSave)assert.match(await call(name,{out:'forbidden.json'},true),/read.only/i);
   assert(!fs.existsSync(path.join(root,'forbidden.json')));
   const cases={
@@ -586,7 +656,7 @@ export async function runReadOnly({call,root,names,writableCatalog,focused}){
     procedural_check:{script:{version:1,ops:[{op:'curve',parameter:'smoke',from:0,to:4,step:2,percent:'=100*(1-t)'}]}},
     analyze_quality:{frames:[1,2],width:96},reference_profile:{path:'sdk-particles.png'},
     cache_status:{},render_estimate:{first:1,last:4},event_inspect:{},liquid_info:{layer:1,frames:[0,2]},
-    effect_info:{min_interface:'5.0'},game_test_info:{},fluid_info:{},stage_info:{frame:2},
+    effect_info:{min_interface:'5.1'},game_test_info:{},fluid_info:{},stage_info:{frame:2},
     scene_pass:{pass:'normals',frame:2,width:96},motion_library:{},glb_inspect:{frame:2},
     glb_compare:{modes:['lit','normals'],width:128},field_info:{},
     field_probe:{source:'bank',channel:'wind',frame:2,point:[0,0,0]},
@@ -596,6 +666,9 @@ export async function runReadOnly({call,root,names,writableCatalog,focused}){
     simulation_compare:{other:system,last:7},render_passes:{frame:2,width:96,pass:'particles'},
     collision_probe:{point:[0,0.4,0]},weapon_inspect:{},light_info:{},effect_phases:{samples:8,width:96},
     style_catalog:{},
+    battlefx_plan:{project:'sdk-particles.json'},
+    battlefx_check:{path:'forge-sdk',verify_sources:true},
+    battlefx_frame:{path:'forge-sdk',tier:'medium',frame:4,width:128},
   };
   if(!focused){
     const gallery={path:'v3-variants'};
@@ -637,7 +710,7 @@ export async function runConsole({cli,cliOptions,exe,studio,root,writableCatalog
     assert.equal(result.stdout.trim(),'');
   };
   const full=cli('--tools'), ro=cli('--tools','--read-only');
-  assert.equal(ro.length,66);
+  assert.equal(ro.length,69);
   assert.deepEqual(full,writableCatalog);
   for(const tool of ro){
     assert(tool.annotations.readOnlyHint);
@@ -646,8 +719,8 @@ export async function runConsole({cli,cliOptions,exe,studio,root,writableCatalog
   const config=cli('--config','--root',root,'--read-only').mcpServers.oreofx;
   assert.equal(path.resolve(config.command),path.resolve(exe));
   assert.deepEqual(config.args,['--stdio','--root',root,'--read-only']);
-  assert.equal(invoke('session_info').tools,164);
-  assert.equal(invoke('session_info',{},'--read-only').tools,66);
+  assert.equal(invoke('session_info').tools,168);
+  assert.equal(invoke('session_info',{},'--read-only').tools,69);
   assert.equal(invoke('particle_trace',{id:1,last:10},'--project','sdk10.json').death.frame,9);
   const preview=invoke('render_passes',{width:96,pass:'velocity',frame:2},'--project','sdk-particles.json','--out','cli-motion.png');
   assert.equal(preview.image,'cli-motion.png');

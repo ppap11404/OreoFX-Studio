@@ -1,0 +1,12 @@
+[
+  {"name":"session_info","arguments":{}},
+  {"name":"project_get","arguments":{"compact":true}},
+  {"name":"parameter_list","arguments":{"names":["zoom","offset","shading.sun"]}},
+  {"name":"effect_info","arguments":{"min_interface":"5.1"}},
+  {"name":"project_create","arguments":{"example":"TenMushroom"}},
+  {"name":"battlefx_plan","arguments":{"effect":"VolcanicHD","impact":5,"scale":0.68,"binding":{"event":"start","cell":[48,48],"delay":12},"tiers":["high"],"budgets":{"high":{"edge":192}},"detail":{"mode":"all_frames","rate":3}}},
+  {"name":"battlefx_bake","arguments":{"path":"BattlefieldHD","effect":"VolcanicHD","impact":5,"scale":0.68,"binding":{"event":"start","cell":[48,48],"delay":12},"tiers":["high"],"budgets":{"high":{"edge":192}},"detail":{"mode":"all_frames","rate":3}}},
+  {"name":"battlefx_check","arguments":{"path":"BattlefieldHD","verify_sources":true}},
+  {"name":"battlefx_frame","arguments":{"path":"BattlefieldHD","frame":24,"width":512},"out":"Enhanced.png"},
+  {"name":"battlefx_frame","arguments":{"path":"BattlefieldHD","frame":24,"width":512,"detail":false},"out":"Fallback.png"}
+]

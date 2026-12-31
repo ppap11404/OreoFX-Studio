@@ -1,4 +1,8 @@
-# Oreo 素材工作台 10.0 · AI 接入
+# Oreo 素材工作台 10.1 · AI 接入
+
+[全帧高清示例](examples/battlefx-hd.json) 为支持材质 `detail` 的工坊生成可流式读取的增强页，并回读同一帧的高清和基础两种画质。确认目标支持后再启用该选项。
+
+**输出到游戏工坊**　[BattleFX 样例](examples/battlefx.json) 从内置体积工程完成三档烘焙、文件校验和第 24 帧回读。在空工作区运行 `OreoFX-MCP.exe --root . --batch <脚本路径>`。外部 RGBA 序列、同轴分层和触发绑定见[工作流](../docs/BATTLEFX.md)。
 
 **直接创作武器特效**　见 [ten.json](examples/ten.json) 和 [v10 操作说明](../docs/TEN.md)。批处理从内置双炮 GLB 开始，试算一次修改，检查发射点、粒子状态和光照，生成分组动画，回读合成成片。粒子逻辑用 `simulation_graph_set`，图像后期用 `graph_set`。已有系统优先用 `simulation_patch` 和 `material_set`，保持贴图和碎片数据。
 
@@ -7,7 +11,7 @@
 模型和动作的完整示例见 [workbench.json](examples/workbench.json)。从一个空工作目录运行，生成 FLIP 水体网格、带蒙皮的动作、右手装配、材质对照、八方向预览和透明动画。[工作台入门](../docs/WORKBENCH.md) 提供运行命令、连接方式和坐标约定。
 
 
-先调 `session_info`、`project_get`、`parameter_list`，再用 `effect_info {"min_interface":"5.0"}` 确认功能。[完整流程](../docs/STUDIO4.md) 涵盖水体、原子修订、视觉评审和交付。[工作示例](examples/studio4.json) 在批处理模式下生成一套水下爆炸和候选对照表。实机探针需要另行准备本机游戏，示例不会启动游戏。
+先调 `session_info`、`project_get`、`parameter_list`，再用 `effect_info {"min_interface":"5.1"}` 确认功能。[完整流程](../docs/STUDIO4.md) 涵盖水体、原子修订、视觉评审和交付。[工作示例](examples/studio4.json) 在批处理模式下生成一套水下爆炸和候选对照表。实机探针需要另行准备本机游戏，示例不会启动游戏。
 
 程序自带 MCP 服务与命令行。运行时无需安装 Python、Node 或 Rust。渲染需要本机 GPU，首次导入 ABC 和转换 OpenVDB 文件需要 Blender。可先让 AI 执行一条具体的任务。
 
@@ -35,7 +39,7 @@ Copy-Item .\MCP\examples\ai.json $work
 
 该示例保存工程基线、搜索参数、复核两个候选，再输出透明脉冲动画、双地形预演和逐帧验收报告。再试请使用新目录。详见 [AI 工作流](../docs/AI.md)、[程序化脚本](../docs/CREATIVE.md)、[缓存与估算](../docs/CACHE.md) 和 [视觉验收](../docs/VISION.md)。
 
-`session_info` 的工具界面版本为 `ai_interface:"5.0"`，应用版本为 10.0.1。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
+`session_info` 的工具界面版本为 `ai_interface:"5.1"`，应用版本为 10.1.0。打开已有工程可先用 `project_get {"compact":true}` 和 `parameter_list {"names":["zoom","fire"]}` 控制返回量。用 `if_revision` 保护编辑，先在内存试算一次 `project_patch`，通过后只生成一步撤销。无需安装模型服务，接入的 AI 客户端负责提出方案、查看输出和解释反馈。
 
 ## 分层工程
 
@@ -86,7 +90,7 @@ Copy-Item .\MCP\examples\ai.json $work
 
 ## 调参和验收
 
-便携包 MCP/tools.json 由可执行文件生成，列出 164 个工具的输入类型，只读服务开放其中 66 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
+便携包 MCP/tools.json 由可执行文件生成，列出 168 个工具的输入类型，只读服务开放其中 69 个。参数名、当前值及范围用 parameter_list 查询。随包 Skills/oreofx-studio 目录可整体复制到支持技能的客户端。详细说明见 [参数与曲线](../Skills/oreofx-studio/references/parameters.md) 和 [动画与导出](../Skills/oreofx-studio/references/animation.md)。
 
 compare_reference 对比图片第一帧和当前渲染的可见边界、平均颜色和透明度平均绝对误差。透明图适合比较轮廓，不透明图片的边界是整张图。auto_fit 最多尝试五次，仅修改 zoom，按目标最大边比例和触边惩罚选取结果。颜色、流动、形状和时间曲线由接入的 AI 看预览后判断和调整。不同模拟精度会改变形态，定稿时请关闭 draft。
 

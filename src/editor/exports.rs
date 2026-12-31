@@ -11,6 +11,7 @@ pub(super) const FORMATS: [&str; 3] = ["APNG 动画", "PNG 序列", "单帧 PNG"
 enum Tab {
     #[default]
     Image,
+    BattleFx,
     Queue,
     Sprite,
     Volume,
@@ -72,7 +73,7 @@ impl Editor {
         };
         let toggle = ui
             .add(action(&label).min_size(vec2(86., 28.)))
-            .on_hover_text("图像、队列、模型动作、VDB、序列封装与参考数据   ·   Ctrl + E")
+            .on_hover_text("图像、BattleFX、队列、模型动作、VDB、序列封装与参考数据   ·   Ctrl + E")
             .clicked()
             || ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::E));
         if toggle {
@@ -123,6 +124,7 @@ impl Editor {
                 ui.horizontal_wrapped(|ui| {
                     for (tab, name) in [
                         (Tab::Image, "图像"),
+                        (Tab::BattleFx, "BattleFX"),
                         (Tab::Queue, "队列"),
                         (Tab::Sprite, "SHP"),
                         (Tab::Volume, "VDB 体积"),
@@ -204,6 +206,7 @@ impl Editor {
                                 show_sheet =
                                     self.batch.queue_ui(ui, &self.p, self.image_format(), free);
                             }
+                            Tab::BattleFx => self.battlefx_ui(ui, free),
                             Tab::Sprite => self.sprite_ui(ui, free),
                             Tab::Volume => self.volume_ui(ui, free),
                             Tab::Motion => self.motion_export_ui(ui, free),
@@ -333,6 +336,20 @@ impl Editor {
         });
     }
 
+    fn battlefx_ui(&mut self, ui: &mut Ui, free: bool) {
+        self.scope_ui(ui);
+        self.frame_range(ui);
+        ui.label(format!(
+            "当前方向  {} × {}    {} fps    {}³ 模拟",
+            self.p.size, self.p.size, self.p.fps, self.p.grid
+        ));
+        ui.weak("自动裁边，保留原画布中心。每个画质目录均为独立的 Oreo 工坊工程，内含透明图集与播放曲线。");
+        ui.weak("默认监听 BakedFX 信号。可在游戏工坊改绑命中事件，或用 AI 工具 battlefx_bake 指定锚点和触发方式。");
+        if ui.add_enabled(free && !self.dead, action("烘焙三档工程…")).clicked() {
+            self.export(Render::BattleFx);
+        }
+    }
+
     fn volume_ui(&mut self, ui: &mut Ui, free: bool) {
         let id = self.studio.active;
         let allowed = if id == 0 {
@@ -456,6 +473,7 @@ impl Editor {
         self.playing = false;
         let base = format!("FX_{:02}_{}", self.p.preset + 1, self.p.seed);
         let path = match &render {
+            Render::BattleFx => folder(&format!("{base}_BattleFX")),
             Render::Sprite(_) => folder(&format!("{base}_SHP")),
             Render::Image(fmt) if *fmt == Format::Sequence || export.scene.faces > 1 => {
                 folder(&base)
@@ -480,7 +498,9 @@ impl Editor {
     fn start_render(&mut self, mut p: Project, render: Render, path: PathBuf) {
         let config = matches!(render, Render::Image(Format::Animation)) && p.scene.faces == 1;
         let size = p.size;
-        let message = if matches!(render, Render::Sprite(_)) {
+        let message = if matches!(render, Render::BattleFx) {
+            "正在烘焙 BattleFX 图集与播放曲线"
+        } else if matches!(render, Render::Sprite(_)) {
             // A classic sprite contains the currently previewed direction.
             p.yaw = (p.yaw + p.scene.angle()).rem_euclid(360.);
             p.scene.faces = 1;

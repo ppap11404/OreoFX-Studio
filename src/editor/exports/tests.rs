@@ -95,6 +95,7 @@ fn one_entry_on_compact_layout_and_export_settings_are_undoable() {
     }
     click(&ctx, &mut e, "导出");
     for (label, tab) in [
+        ("BattleFX", Tab::BattleFx),
         ("VDB 体积", Tab::Volume),
         ("序列封装", Tab::Pack),
         ("参考数据", Tab::Reference),
@@ -103,6 +104,9 @@ fn one_entry_on_compact_layout_and_export_settings_are_undoable() {
     ] {
         click(&ctx, &mut e, label);
         assert_eq!(e.exports.tab, tab);
+        if tab==Tab::BattleFx {
+            assert!(locate(&ctx, &mut e, "烘焙三档工程…").y<595.);
+        }
     }
     assert_eq!(e.p, p);
     assert!(e.history.is_empty());
@@ -220,6 +224,13 @@ fn render_from_panel_preserves_scene_and_exports_both_palettes() {
         &[0, 0, 0, 1, 0, 1, 3, 0]
     );
     assert_eq!(e.p, p);
+    let out = render(&mut e, Render::BattleFx, "baked-fx");
+    for tier in ["low","medium","high"] {
+        assert!(out.join(tier).join("BattleFX.json").is_file());
+    }
+    assert!(out.join("Bake.json").is_file());
+    assert_eq!(e.p, p);
+    assert!(e.config.is_empty());
     let out = render(&mut e, Render::Image(Format::Still(4)), "faces");
     for i in 0..8 {
         assert!(out.join(format!("D{i:02}.png")).is_file());

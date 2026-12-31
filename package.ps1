@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version = "10.0.1"
+$version = "10.1.0"
 $name = "Oreo-Workbench-v$version-win64"
 $dir = New-Item -ItemType Directory -Path $OutDir -Force
 $root = Join-Path $dir.FullName $name
@@ -28,9 +28,9 @@ $server = Join-Path $root "OreoFX-MCP.exe"
 $toolList = (& $server --tools) -join [Environment]::NewLine
 if ($LASTEXITCODE -ne 0) { throw "MCP schema generation failed." }
 $tools = $toolList | ConvertFrom-Json
-if ($tools.Count -ne 164 -or ($tools.name | Sort-Object -Unique).Count -ne 164) { throw "Unexpected MCP tool catalog." }
+if ($tools.Count -ne 168 -or ($tools.name | Sort-Object -Unique).Count -ne 168) { throw "Unexpected MCP tool catalog." }
 $readOnly = (& $server --tools --read-only) -join [Environment]::NewLine | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $readOnly.Count -ne 66) { throw "Unexpected read-only tool catalog." }
+if ($LASTEXITCODE -ne 0 -or $readOnly.Count -ne 69) { throw "Unexpected read-only tool catalog." }
 [System.IO.File]::WriteAllText((Join-Path $root 'MCP/tools.json'), $toolList, [System.Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath README.md -Destination (Join-Path $root 'README.txt')
 Copy-Item -LiteralPath LICENSE -Destination (Join-Path $root 'LICENSE')
@@ -61,6 +61,9 @@ $checks = Join-Path $root "tools/oreo-game-test"
 New-Item -ItemType Directory -Path $checks -Force | Out-Null
 Copy-Item -LiteralPath 'tools/oreo-game-test/Test-OreoFXWater.ps1' -Destination $checks
 $qa = Join-Path $root "tools/ten-acceptance"
+$forge = Join-Path $root "tools/battlefx"
+New-Item -ItemType Directory -Path $forge -Force | Out-Null
+Copy-Item -LiteralPath 'tools/battlefx/verify_forge.py' -Destination $forge
 New-Item -ItemType Directory -Path $qa -Force | Out-Null
 foreach ($asset in 'gallery.py','game_size.py','review.py','review.html','playtest.json') {
     Copy-Item -LiteralPath (Join-Path 'tools/ten-acceptance' $asset) -Destination $qa

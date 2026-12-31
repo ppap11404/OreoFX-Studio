@@ -569,6 +569,7 @@ fn catalog() -> impl Iterator<Item = &'static Entry> {
         super::fields10::TOOLS,
         super::v10::TOOLS,
         super::production::TOOLS,
+        super::battlefx::TOOLS,
     ]
     .into_iter()
     .flatten()
@@ -576,6 +577,9 @@ fn catalog() -> impl Iterator<Item = &'static Entry> {
 
 fn arguments((name, ro, _, fields): &Entry) -> Value {
     let mut value = input(fields);
+    if matches!(*name, "battlefx_plan" | "battlefx_bake") {
+        super::battlefx::describe(&mut value);
+    }
     if !ro
         && !matches!(
             *name,
